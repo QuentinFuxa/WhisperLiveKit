@@ -113,8 +113,8 @@ def build_parser():
         "--diarization-backend",
         type=str,
         default="sortformer",
-        choices=["sortformer", "diart"],
-        help="The diarization backend to use. diart is deprecated; use sortformer.",
+        choices=["sortformer", "diart", "mlx-sortformer"],
+        help="The diarization backend to use. diart is deprecated; use sortformer or mlx-sortformer.",
     )
 
     parser.add_argument(
