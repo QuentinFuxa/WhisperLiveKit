@@ -15,6 +15,7 @@ Provides subcommands:
 
 import importlib.util
 import logging
+import os
 import platform
 import sys
 
@@ -163,10 +164,12 @@ BACKENDS = [
 # Whisper model sizes available across backends
 WHISPER_SIZES = [
     "tiny", "tiny.en", "base", "base.en", "small", "small.en",
-    "medium", "medium.en", "large-v1", "large-v2", "large-v3", "large-v3-turbo",
+    "medium", "medium.en", "large-v1", "large-v2", "large-v3", "large",
+    "large-v3-turbo", "turbo",
 ]
 
-# Faster-Whisper uses Systran HuggingFace repos
+# Repo ids faster-whisper downloads for each size. Used only when the package
+# is not importable; _faster_whisper_repos() prefers its own table.
 FASTER_WHISPER_REPOS = {
     "tiny": "Systran/faster-whisper-tiny",
     "tiny.en": "Systran/faster-whisper-tiny.en",
@@ -179,8 +182,20 @@ FASTER_WHISPER_REPOS = {
     "large-v1": "Systran/faster-whisper-large-v1",
     "large-v2": "Systran/faster-whisper-large-v2",
     "large-v3": "Systran/faster-whisper-large-v3",
-    "large-v3-turbo": "Systran/faster-distil-whisper-large-v3",
+    "large": "Systran/faster-whisper-large-v3",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
 }
+
+
+def _faster_whisper_repos() -> dict:
+    """Map model names to the repo ids faster-whisper loads at runtime."""
+    try:
+        from faster_whisper.utils import _MODELS
+    except Exception:
+        return FASTER_WHISPER_REPOS
+    return _MODELS
+
 
 # MLX Whisper repos from model_mapping.py
 MLX_WHISPER_REPOS = {
@@ -254,6 +269,17 @@ def _check_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
+def _whisper_cache_dir() -> str:
+    """Directory where the whisper backend keeps its .pt checkpoints."""
+    default = os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(os.getenv("XDG_CACHE_HOME", default), "whisper")
+
+
+def _whisper_checkpoint_key(url: str) -> str:
+    """Catalog key for a checkpoint URL, as _scan_downloaded_models reports it."""
+    return f"openai/whisper-{os.path.basename(url).rsplit('.', 1)[0]}"
+
+
 def _scan_downloaded_models() -> dict:
     """Scan HuggingFace and Whisper caches to find downloaded models.
 
@@ -272,8 +298,7 @@ def _scan_downloaded_models() -> dict:
         pass
 
     # 2. Scan native Whisper cache (~/.cache/whisper)
-    import os
-    whisper_cache = os.path.join(os.getenv("XDG_CACHE_HOME", os.path.join(os.path.expanduser("~"), ".cache")), "whisper")
+    whisper_cache = _whisper_cache_dir()
     if os.path.isdir(whisper_cache):
         for f in os.listdir(whisper_cache):
             if f.endswith(".pt"):
@@ -336,7 +361,7 @@ def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
     if family == "whisper":
         # Check all whisper backends
         repos = [
-            FASTER_WHISPER_REPOS.get(name),
+            _faster_whisper_repos().get(name),
             MLX_WHISPER_REPOS.get(name),
             f"openai/whisper-{name}",
         ]
@@ -474,6 +499,16 @@ def _hf_download(repo_id: str, label: str):
     return path
 
 
+def _whisper_download(repo_id: str, label: str):
+    """Download the .pt checkpoint the whisper backend loads at runtime."""
+    from whisperlivekit.whisper import _MODELS, _download
+    url = _MODELS[repo_id.removeprefix("openai/whisper-")]
+    print(f"  Downloading {label} ({url})...")
+    path = _download(url, _whisper_cache_dir(), False)
+    print(f"  Saved to: {path}")
+    return path
+
+
 def _resolve_pull_target(spec: str):
     """Parse a pull spec like 'faster-whisper:large-v3' or 'base' into (backend, size/repo).
 
@@ -528,9 +563,10 @@ def _resolve_pull_target(spec: str):
     if backend_part:
         # Specific backend requested
         if backend_part == "faster-whisper":
-            repo = FASTER_WHISPER_REPOS.get(size_part)
+            repos = _faster_whisper_repos()
+            repo = repos.get(size_part)
             if not repo:
-                print(f"  Unknown size: {size_part}. Available: {', '.join(FASTER_WHISPER_REPOS.keys())}")
+                print(f"  Unknown size: {size_part}. Available: {', '.join(repos)}")
                 return []
             targets.append(("faster-whisper", repo, f"Faster Whisper {size_part}"))
         elif backend_part == "mlx-whisper":
@@ -540,8 +576,12 @@ def _resolve_pull_target(spec: str):
                 return []
             targets.append(("mlx-whisper", repo, f"MLX Whisper {size_part}"))
         elif backend_part == "whisper":
-            # OpenAI whisper downloads on first use; we can at least pull HF version
-            targets.append(("whisper", f"openai/whisper-{size_part}", f"Whisper {size_part}"))
+            from whisperlivekit.whisper import _MODELS as whisper_urls
+            url = whisper_urls.get(size_part)
+            if not url:
+                print(f"  Unknown size: {size_part}. Available: {', '.join(whisper_urls)}")
+                return []
+            targets.append(("whisper", _whisper_checkpoint_key(url), f"Whisper {size_part}"))
         else:
             print(f"  Unknown backend: {backend_part}")
             return []
@@ -555,13 +595,13 @@ def _resolve_pull_target(spec: str):
                 if repo:
                     targets.append(("mlx-whisper", repo, f"MLX Whisper {size_part}"))
             if _module_available("faster_whisper"):
-                repo = FASTER_WHISPER_REPOS.get(size_part)
+                repo = _faster_whisper_repos().get(size_part)
                 if repo:
                     targets.append(("faster-whisper", repo, f"Faster Whisper {size_part}"))
 
             if not targets:
                 # Fallback: download for any available backend
-                repo = FASTER_WHISPER_REPOS.get(size_part)
+                repo = _faster_whisper_repos().get(size_part)
                 if repo:
                     targets.append(("faster-whisper", repo, f"Faster Whisper {size_part}"))
         else:
@@ -586,7 +626,10 @@ def cmd_pull(spec: str):
 
     for backend_id, repo_id, label in targets:
         try:
-            _hf_download(repo_id, label)
+            if backend_id == "whisper":
+                _whisper_download(repo_id, label)
+            else:
+                _hf_download(repo_id, label)
         except Exception as e:
             print(f"  Failed to download {label}: {e}")
             return 1
@@ -1213,10 +1256,18 @@ def cmd_rm(spec: str):
             continue
 
         try:
-            # Try HuggingFace cache first
+            # Native whisper cache — the plain .pt file the runtime loads
+            path = downloaded.get(repo_id)
+            if path and os.path.isfile(path):
+                size = os.path.getsize(path)
+                size_str = f"{size / 1e6:.0f} MB"
+                os.remove(path)
+                print(f"  Deleted {label} ({path})", file=sys.stderr)
+                print(f"  Freed {size_str}", file=sys.stderr)
+                continue
+
             from huggingface_hub import scan_cache_dir
             cache_info = scan_cache_dir()
-            deleted = False
 
             for repo in cache_info.repos:
                 if repo.repo_id == repo_id:
@@ -1227,19 +1278,7 @@ def cmd_rm(spec: str):
                     print(f"  Deleting {label} ({repo_id})...", file=sys.stderr)
                     strategy.execute()
                     print(f"  Freed {size_str}", file=sys.stderr)
-                    deleted = True
                     break
-
-            if not deleted:
-                # Native whisper cache — plain file
-                import os
-                path = downloaded.get(repo_id)
-                if path and os.path.isfile(path):
-                    size = os.path.getsize(path)
-                    size_str = f"{size / 1e6:.0f} MB"
-                    os.remove(path)
-                    print(f"  Deleted {label} ({path})", file=sys.stderr)
-                    print(f"  Freed {size_str}", file=sys.stderr)
 
         except Exception as e:
             print(f"  Failed to delete {label}: {e}", file=sys.stderr)

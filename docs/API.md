@@ -302,6 +302,7 @@ Download models for offline use.
 ```bash
 wlk pull base                      # Download for best available backend
 wlk pull faster-whisper:large-v3   # Specific backend + model
+wlk pull whisper:large-v3-turbo    # .pt checkpoint for the whisper backend
 wlk pull voxtral                   # Voxtral HF model
 wlk pull qwen3-vllm-metal:0.6b    # Qwen3-ASR vLLM Metal 0.6B
 ```
