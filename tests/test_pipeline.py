@@ -411,6 +411,44 @@ async def test_short_pause_no_silence(backend, medium_sample):
 
 @pytest.mark.parametrize("backend", AVAILABLE_BACKENDS)
 @pytest.mark.asyncio
+async def test_finalize_commits_mid_stream_and_session_continues(backend, medium_sample):
+    """Play 6s -> finalize -> play the rest. The flush commits the pending
+    words without closing the session, and later audio is still transcribed."""
+    from whisperlivekit.test_harness import TestHarness
+
+    async with TestHarness(**backend_kwargs(backend), stream_events=True) as h:
+        player = h.load_audio(medium_sample)
+
+        await player.play(6.0, speed=0)
+        await h.drain(8.0 if backend in BATCH_FLUSH_BACKENDS else 3.0)
+
+        flushed = await h.finalize(timeout=60)
+        words_at_flush = flushed.committed_word_count
+        assert words_at_flush > 0, f"Nothing committed at finalize for {backend}"
+        assert not flushed.buffer_transcription.strip(), (
+            f"[{backend}] finalize left a pending buffer: "
+            f"'{flushed.buffer_transcription}'"
+        )
+
+        await player.play(speed=0)
+        await h.drain(8.0 if backend in BATCH_FLUSH_BACKENDS else 3.0)
+        result = await h.finish(timeout=60)
+
+        assert result.committed_word_count > words_at_flush, (
+            f"[{backend}] audio after finalize was not transcribed"
+        )
+        assert result.timing_valid, f"Invalid timing: {result.timing_errors()}"
+        wer = result.wer(medium_sample.reference)
+        assert wer < 0.50, f"WER too high for {backend}: {wer:.2%}"
+
+        logger.info(
+            "[%s] finalize: at_flush=%d, at_finish=%d, WER=%.2f%%",
+            backend, words_at_flush, result.committed_word_count, wer * 100,
+        )
+
+
+@pytest.mark.parametrize("backend", AVAILABLE_BACKENDS)
+@pytest.mark.asyncio
 async def test_abrupt_cutoff(backend, medium_sample):
     """Cut audio mid-stream -> no crash, partial text preserved."""
     from whisperlivekit.test_harness import TestHarness

@@ -29,6 +29,7 @@ from whisperlivekit.timed_objects import (
     ASRToken,
     AudioStreamEvent,
     ChangeSpeaker,
+    FlushRequest,
     FrontData,
     HypothesisTail,
     Silence,
@@ -254,6 +255,7 @@ class AudioProcessor:
         self,
         kind: str,
         timestamp: float,
+        ref: Optional[int] = None,
     ) -> None:
         """Publish only after results_formatter yields the matching state."""
         pending_queue = getattr(self, "_stream_events_after_snapshot", None)
@@ -262,7 +264,7 @@ class AudioProcessor:
         acknowledged = asyncio.get_running_loop().create_future()
         await pending_queue.put(
             (
-                AudioStreamEvent(kind=kind, timestamp=float(timestamp)),
+                AudioStreamEvent(kind=kind, timestamp=float(timestamp), ref=ref),
                 acknowledged,
             )
         )
@@ -619,6 +621,7 @@ class AudioProcessor:
 
         coalesce_min_s = resolve_coalesce_min_s(getattr(self.args, "asr_coalesce_min_s", 0.0))
         deferred_audio_s = 0.0
+        audio_since_boundary = False
 
         while True:
             try:
@@ -679,6 +682,7 @@ class AudioProcessor:
                             silence_processed_upto,
                         )
                         asr_processing_logs += " + Silence starting"
+                        audio_since_boundary = False
                     if item.has_ended:
                         asr_processing_logs += f" + Silence of = {item.duration:.2f}s"
                         cumulative_pcm_duration_stream_time += item.duration
@@ -704,8 +708,29 @@ class AudioProcessor:
                         speaker_processed_upto,
                     )
                     asr_processing_logs += f" + Speaker {item.speaker}"
+                    audio_since_boundary = False
+                elif isinstance(item, FlushRequest):
+                    # A pause may already have flushed this utterance; calling the
+                    # backend again would only repeat that boundary.
+                    if audio_since_boundary or self.transcription.get_buffer().text.strip():
+                        flush = (
+                            getattr(self.transcription, "flush_utterance", None)
+                            or self.transcription.start_silence
+                        )
+                        flushed, flush_processed_upto = (
+                            await self._run_counted_transcription_call(flush)
+                        )
+                        new_tokens = new_tokens + (flushed or [])
+                        current_audio_processed_upto = max(
+                            current_audio_processed_upto,
+                            flush_processed_upto,
+                        )
+                    audio_since_boundary = False
+                    asr_processing_logs += " + Flush requested"
+                    logger.info(asr_processing_logs)
                 elif isinstance(item, np.ndarray):
                     pcm_array = item
+                    audio_since_boundary = True
                     logger.info(asr_processing_logs)
                     cumulative_pcm_duration_stream_time += len(pcm_array) / self.sample_rate
                     stream_time_end_of_current_pcm = cumulative_pcm_duration_stream_time
@@ -772,6 +797,12 @@ class AudioProcessor:
                     await self._emit_stream_event_after_snapshot(
                         "silence_transcription_ready",
                         item.start or 0.0,
+                    )
+                if isinstance(item, FlushRequest):
+                    await self._emit_stream_event_after_snapshot(
+                        "flush_complete",
+                        current_audio_processed_upto,
+                        ref=item.ref,
                     )
                 if isinstance(item, Silence) and self.translation_queue:
                     # The silence-start ASR call can commit the final words of
@@ -1088,6 +1119,27 @@ class AudioProcessor:
             if getattr(self, "processing_error", None):
                 raise RuntimeError(self.processing_error) from None
             raise
+
+    async def request_flush(self, ref: Optional[int] = None) -> bool:
+        """Commit the pending ASR hypothesis without ending the session.
+
+        Audio submitted before the request is transcribed first, and audio
+        submitted afterwards is processed normally. A ``flush_complete``
+        stream event carrying ``ref`` follows the snapshot that holds the
+        flushed words. Returns False when there is nothing to flush into.
+        """
+        if self.is_stopping or not self.transcription_queue:
+            return False
+        if self.audio_input.decoder is None:
+            # Raw PCM shorter than one chunk is still waiting in the input buffer.
+            await self.audio_input.drain(final=True)
+        try:
+            await self.transcription_queue.put(FlushRequest(ref=ref))
+        except PipelineClosed:
+            if getattr(self, "processing_error", None):
+                raise RuntimeError(self.processing_error) from None
+            raise
+        return True
 
     async def handle_pcm_data(self) -> None:
         await self.audio_input.drain()

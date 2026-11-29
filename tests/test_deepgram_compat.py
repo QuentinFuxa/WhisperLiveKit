@@ -1027,6 +1027,181 @@ async def test_endpoint_flush_does_not_invent_a_second_speech_started():
     ]
 
 
+def _final_flags(websocket):
+    return [
+        (_transcript(message), message["speech_final"], message["from_finalize"])
+        for message in _results(websocket, final=True)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_finalize_flushes_pending_words_once_and_the_stream_continues():
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(websocket, _options())
+    hello = _token(0.1, 0.5, "hello")
+    world = _token(0.6, 0.9, "world")
+    again = _token(1.2, 1.5, "again")
+
+    await adapter.process_update(FrontData(lines=[_speech_line(hello)]))
+    await adapter.process_update(FrontData(lines=[_speech_line(hello, world)]))
+    ref = adapter.begin_finalize()
+    await adapter.process_stream_event(AudioStreamEvent("audio_advanced", 1.0))
+    # Not answered until the flushed words are in an observed snapshot.
+    assert _final_flags(websocket) == [("hello", False, False)]
+
+    await adapter.process_stream_event(
+        AudioStreamEvent("flush_complete", 0.9, ref=ref)
+    )
+    assert _final_flags(websocket) == [
+        ("hello", False, False),
+        ("world", False, True),
+    ]
+
+    await adapter.process_update(
+        FrontData(lines=[_speech_line(hello, world, again)])
+    )
+    await adapter.finish_stream(2.0)
+    assert _final_flags(websocket) == [
+        ("hello", False, False),
+        ("world", False, True),
+        ("again", False, False),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_each_finalize_gets_one_answer_in_request_order():
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(websocket, _options())
+    hello = _token(0.1, 0.5, "hello")
+
+    await adapter.process_update(FrontData(lines=[_speech_line(hello)]))
+    first = adapter.begin_finalize()
+    second = adapter.begin_finalize()
+    await adapter.process_stream_event(
+        AudioStreamEvent("flush_complete", 0.5, ref=second)
+    )
+    assert not _results(websocket, final=True)
+
+    await adapter.process_stream_event(
+        AudioStreamEvent("flush_complete", 0.5, ref=first)
+    )
+    # The second request had nothing left to flush and is still acknowledged.
+    assert _final_flags(websocket) == [
+        ("hello", False, True),
+        ("", False, True),
+    ]
+    assert _results(websocket, final=True)[-1]["channel"]["alternatives"][0][
+        "words"
+    ] == []
+
+
+@pytest.mark.asyncio
+async def test_finalize_waits_for_diarization_until_its_deadline():
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(websocket, _options())
+    hello = _token(0.0, 0.5, "hello")
+    world = _token(0.6, 0.9, "world")
+
+    await adapter.process_update(
+        FrontData(
+            lines=[_speech_line(hello, speaker=1)],
+            remaining_time_diarization=0.4,
+        )
+    )
+    ref = adapter.begin_finalize()
+    await adapter.process_stream_event(
+        AudioStreamEvent("flush_complete", 0.5, ref=ref)
+    )
+    assert not _results(websocket, final=True)
+
+    await adapter.process_update(
+        FrontData(
+            lines=[_speech_line(hello, speaker=2)],
+            remaining_time_diarization=0.0,
+        )
+    )
+    assert _final_flags(websocket) == [("hello", False, True)]
+    first = _results(websocket, final=True)[0]
+    assert first["channel"]["alternatives"][0]["words"][0]["speaker"] == 1
+
+    await adapter.process_update(
+        FrontData(
+            lines=[_speech_line(hello, world, speaker=2)],
+            remaining_time_diarization=0.4,
+        )
+    )
+    late = adapter.begin_finalize()
+    await adapter.process_stream_event(
+        AudioStreamEvent("flush_complete", 0.9, ref=late)
+    )
+    assert _final_flags(websocket) == [("hello", False, True)]
+    await adapter.expire_finalize(late)
+    assert _final_flags(websocket) == [
+        ("hello", False, True),
+        ("world", False, True),
+    ]
+    await adapter.expire_finalize(late)
+    assert len(_results(websocket, final=True)) == 2
+
+
+@pytest.mark.asyncio
+async def test_expired_finalize_is_answered_once_and_late_words_stay_ordinary():
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(websocket, _options())
+    hello = _token(0.1, 0.5, "hello")
+
+    ref = adapter.begin_finalize()
+    await adapter.expire_finalize(ref)
+    assert _final_flags(websocket) == [("", False, True)]
+
+    await adapter.process_update(FrontData(lines=[_speech_line(hello)]))
+    await adapter.process_stream_event(
+        AudioStreamEvent("flush_complete", 0.5, ref=ref)
+    )
+    await adapter.finish_stream(1.0)
+    assert _final_flags(websocket) == [
+        ("", False, True),
+        ("hello", False, False),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_finalize_does_not_swallow_the_pause_endpoint():
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(websocket, _options(endpointing_ms=300))
+    hello = _token(0.0, 0.5, "hello")
+
+    await adapter.process_update(FrontData(lines=[_speech_line(hello)]))
+    await adapter.process_stream_event(AudioStreamEvent("silence_started", 0.5))
+    ref = adapter.begin_finalize()
+    await adapter.process_stream_event(
+        AudioStreamEvent("flush_complete", 0.5, ref=ref)
+    )
+    assert _final_flags(websocket) == [("hello", False, True)]
+
+    await adapter.process_stream_event(
+        AudioStreamEvent("silence_transcription_ready", 0.5)
+    )
+    await adapter.process_stream_event(AudioStreamEvent("audio_advanced", 0.8))
+    assert _final_flags(websocket) == [
+        ("hello", False, True),
+        ("", True, False),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_close_stream_settles_a_pending_finalize_without_duplicates():
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(websocket, _options())
+    hello = _token(0.1, 0.5, "hello")
+
+    adapter.begin_finalize()
+    await adapter.process_update(FrontData(lines=[_speech_line(hello)]))
+    await adapter.finish_stream(1.0)
+
+    assert _final_flags(websocket) == [("hello", False, True)]
+
+
 @pytest.mark.asyncio
 async def test_metadata_and_results_include_current_sdk_fields():
     websocket = RecordingWebSocket()
@@ -1063,6 +1238,7 @@ class DelayedFinalProcessor:
         self.cleanup_called = False
         self.create_tasks_calls = 0
         self.processed = []
+        self.flush_refs = []
         type(self).instances.append(self)
 
     async def create_tasks(self):
@@ -1082,8 +1258,111 @@ class DelayedFinalProcessor:
         if not data:
             self.stop.set()
 
+    async def request_flush(self, ref=None):
+        self.flush_refs.append(ref)
+        await self.kwargs["stream_event_queue"].put(
+            AudioStreamEvent("flush_complete", 0.0, ref=ref)
+        )
+        return True
+
     async def cleanup(self):
         self.cleanup_called = True
+
+
+class RefusedFlushProcessor(DelayedFinalProcessor):
+    async def request_flush(self, ref=None):
+        self.flush_refs.append(ref)
+        return False
+
+
+class UnansweredFlushProcessor(DelayedFinalProcessor):
+    async def request_flush(self, ref=None):
+        self.flush_refs.append(ref)
+        return True
+
+
+@pytest.mark.asyncio
+async def test_finalize_keeps_the_session_open_until_close_stream(monkeypatch):
+    from whisperlivekit import audio_processor as audio_processor_module
+
+    DelayedFinalProcessor.instances = []
+    monkeypatch.setattr(audio_processor_module, "AudioProcessor", DelayedFinalProcessor)
+    websocket = RecordingWebSocket(
+        {"endpointing": "false"},
+        [
+            {"type": "websocket.receive", "text": '{"type":"Finalize"}'},
+            {"type": "websocket.receive", "bytes": b"\x00\x00"},
+            {"type": "websocket.receive", "text": '{"type":"Finalize"}'},
+            {"type": "websocket.receive", "text": '{"type":"CloseStream"}'},
+        ],
+    )
+
+    await handle_deepgram_websocket(
+        websocket,
+        transcription_engine=object(),
+        config=SimpleNamespace(vac=True, backend="fake"),
+    )
+
+    processor = DelayedFinalProcessor.instances[0]
+    assert processor.flush_refs == [1, 2]
+    assert processor.processed == [b"\x00\x00", b""]
+    assert websocket.closed[0] == 1000
+    assert [message["type"] for message in websocket.sent] == [
+        "Metadata",
+        "Results",
+        "Results",
+        "Results",
+        "Metadata",
+    ]
+    assert _final_flags(websocket) == [
+        ("", False, True),
+        ("", False, True),
+        ("tail", False, False),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "processor_class",
+    [RefusedFlushProcessor, UnansweredFlushProcessor],
+)
+async def test_finalize_is_answered_when_the_flush_cannot_complete(
+    monkeypatch,
+    processor_class,
+):
+    from whisperlivekit import audio_processor as audio_processor_module
+    from whisperlivekit import deepgram_compat
+
+    DelayedFinalProcessor.instances = []
+    monkeypatch.setattr(audio_processor_module, "AudioProcessor", processor_class)
+    monkeypatch.setattr(deepgram_compat, "_FINALIZE_TIMEOUT_S", 0.01)
+    websocket = RecordingWebSocket(
+        {"endpointing": "false"},
+        [{"type": "websocket.receive", "text": '{"type":"Finalize"}'}],
+    )
+
+    session = asyncio.create_task(
+        handle_deepgram_websocket(
+            websocket,
+            transcription_engine=object(),
+            config=SimpleNamespace(vac=True, backend="fake"),
+        )
+    )
+    async with asyncio.timeout(2):
+        while not _results(websocket, final=True):
+            await asyncio.sleep(0.005)
+    assert _final_flags(websocket) == [("", False, True)]
+    assert websocket.closed is None
+
+    websocket.incoming.put_nowait(
+        {"type": "websocket.receive", "text": '{"type":"CloseStream"}'}
+    )
+    await asyncio.wait_for(session, timeout=2)
+    assert websocket.closed[0] == 1000
+    assert _final_flags(websocket) == [
+        ("", False, True),
+        ("tail", False, False),
+    ]
 
 
 @pytest.mark.asyncio
@@ -1340,10 +1619,6 @@ async def test_ordered_results_are_sent_before_later_stream_error(monkeypatch):
             {"type": "websocket.receive", "bytes": b""},
             "Empty binary frames",
         ),
-        (
-            {"type": "websocket.receive", "text": '{"type":"Finalize"}'},
-            "Finalize is not supported",
-        ),
     ],
 )
 async def test_unsupported_terminal_inputs_fail_explicitly(
@@ -1429,7 +1704,11 @@ async def test_audio_processor_emits_sample_clock_silence_events():
 
 
 @pytest.mark.asyncio
-async def test_transcription_ready_event_waits_for_matching_snapshot():
+@pytest.mark.parametrize(
+    ("kind", "ref"),
+    [("silence_transcription_ready", None), ("flush_complete", 7)],
+)
+async def test_transcription_ready_event_waits_for_matching_snapshot(kind, ref):
     from whisperlivekit.audio_processor import AudioProcessor
     from whisperlivekit.metrics_collector import SessionMetrics
     from whisperlivekit.timed_objects import State
@@ -1455,10 +1734,7 @@ async def test_transcription_ready_event_waits_for_matching_snapshot():
 
     processor.get_current_state = get_current_state
     barrier = asyncio.create_task(
-        processor._emit_stream_event_after_snapshot(
-            "silence_transcription_ready",
-            1.25,
-        )
+        processor._emit_stream_event_after_snapshot(kind, 1.25, ref=ref)
     )
     await asyncio.sleep(0)
     assert not barrier.done()
@@ -1475,8 +1751,9 @@ async def test_transcription_ready_event_waits_for_matching_snapshot():
             break
         await asyncio.sleep(0)
     assert processor.stream_event_queue.get_nowait() == AudioStreamEvent(
-        "silence_transcription_ready",
+        kind,
         1.25,
+        ref=ref,
     )
     await asyncio.wait_for(barrier, timeout=1)
     resume.cancel()
@@ -1557,6 +1834,12 @@ async def test_current_deepgram_sdk_receives_typed_exactly_once_close_stream(
             initial = await asyncio.wait_for(connection.recv(), timeout=2)
             assert isinstance(initial, ListenV1Metadata)
             assert initial.transaction_key == "deprecated"
+
+            await connection.send_finalize()
+            flushed = await asyncio.wait_for(connection.recv(), timeout=2)
+            assert isinstance(flushed, ListenV1Results)
+            assert flushed.is_final and flushed.from_finalize
+            assert flushed.channel.alternatives[0].transcript == ""
 
             await connection.send_close_stream()
             while True:
