@@ -600,6 +600,15 @@ def _add_diarization_cli_arguments(parser):
     """Add the diarization options shared by in-process CLI commands."""
     parser.add_argument("--diarization", action="store_true", help="Enable speaker diarization")
     parser.add_argument(
+        "--sortformer-model-path",
+        default=None,
+        help=(
+            "Local Sortformer .nemo file, a directory containing exactly one "
+            ".nemo file, or a NeMo/Hugging Face model ID. Default: the "
+            "server's default Sortformer checkpoint."
+        ),
+    )
+    parser.add_argument(
         "--sortformer-max-speakers",
         type=int,
         choices=range(1, 5),
@@ -617,6 +626,8 @@ def _apply_diarization_cli_kwargs(parsed, kwargs):
     """Pass shared diarization CLI options into the pipeline config."""
     if parsed.diarization:
         kwargs["diarization"] = True
+    if parsed.sortformer_model_path is not None:
+        kwargs["sortformer_model_path"] = parsed.sortformer_model_path
     if parsed.sortformer_max_speakers is not None:
         kwargs["sortformer_max_speakers"] = parsed.sortformer_max_speakers
 

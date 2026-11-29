@@ -436,6 +436,12 @@ including overlapping activity, but WhisperLiveKit currently resolves each
 diarization frame and ASR token to one speaker. This option does not add
 simultaneous-speaker output.
 
+The default checkpoint is `nvidia/diar_streaming_sortformer_4spk-v2` (CC-BY-4.0).
+`--sortformer-model-path nvidia/diar_streaming_sortformer_4spk-v2.1` selects the
+newer checkpoint, which loads with the same NeMo 3.0 install but is distributed
+under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
+The two have not been compared on WhisperLiveKit's streaming configuration.
+
 | Canary backend options (only used with `--backend canary`) | Description | Default |
 |-----------|-------------|---------|
 | `--canary-model` | HuggingFace/NGC model id or local `.nemo` path | `nvidia/canary-1b-v2` |

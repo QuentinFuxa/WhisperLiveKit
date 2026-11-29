@@ -128,10 +128,12 @@ def test_sortformer_fixture_matches_official_librispeech_bytes(
 
 _MODEL_PATH = _local_sortformer_model()
 _NEMO_AVAILABLE = importlib.util.find_spec("nemo") is not None
+# A checkpoint named explicitly is a request to run: fail rather than skip.
+_MODEL_REQUESTED = bool(os.environ.get("WLK_SORTFORMER_MODEL_PATH"))
 
 
 @pytest.mark.skipif(
-    not _NEMO_AVAILABLE or _MODEL_PATH is None,
+    not _MODEL_REQUESTED and (not _NEMO_AVAILABLE or _MODEL_PATH is None),
     reason=(
         "requires NeMo and a cached Sortformer 4spk model, or set "
         "WLK_SORTFORMER_MODEL_PATH"
