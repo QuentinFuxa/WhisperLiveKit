@@ -495,6 +495,7 @@ class TestHarness:
     def __init__(self, **kwargs: Any):
         kwargs.setdefault("pcm_input", True)
         self._engine_kwargs = kwargs
+        self._engine = None
         self._processor = None
         self._results_gen = None
         self._collect_task = None
@@ -517,6 +518,7 @@ class TestHarness:
             _engine_cache[cache_key] = TranscriptionEngine(**self._engine_kwargs)
 
         engine = _engine_cache[cache_key]
+        self._engine = engine
 
         self._processor = AudioProcessor(transcription_engine=engine)
         try:
@@ -546,6 +548,11 @@ class TestHarness:
                 self._on_update(self._state)
 
     # ── Properties ──
+
+    @property
+    def engine(self):
+        """The shared TranscriptionEngine, for driving another session on it."""
+        return self._engine
 
     @property
     def state(self) -> TestState:

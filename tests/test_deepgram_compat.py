@@ -339,11 +339,28 @@ async def test_transcript_preserves_source_spacing_and_punctuation(parts, expect
 
 
 @pytest.mark.asyncio
-async def test_late_terminal_punctuation_is_emitted_once_after_final_word():
+@pytest.mark.parametrize(
+    ("first", "late", "tokens_carry_spacing", "late_words"),
+    [
+        ("hello", ",", False, []),
+        # A pause finalized the start of a word; its remainder must not be lost.
+        (" plant", "able", True, [("able", 0.4, 0.45)]),
+    ],
+)
+async def test_late_terminal_punctuation_is_emitted_once_after_final_word(
+    first,
+    late,
+    tokens_carry_spacing,
+    late_words,
+):
     websocket = RecordingWebSocket()
-    adapter = DeepgramAdapter(websocket, _options(endpointing_ms=100))
-    hello = _token(0.0, 0.4, "hello")
-    comma = _token(0.4, 0.45, ",")
+    adapter = DeepgramAdapter(
+        websocket,
+        _options(endpointing_ms=100),
+        tokens_carry_spacing=tokens_carry_spacing,
+    )
+    hello = _token(0.0, 0.4, first)
+    comma = _token(0.4, 0.45, late)
 
     await adapter.process_update(FrontData(lines=[_speech_line(hello)]))
     await adapter.process_stream_event(AudioStreamEvent("silence_started", 0.4))
@@ -355,10 +372,87 @@ async def test_late_terminal_punctuation_is_emitted_once_after_final_word():
     await adapter.process_update(FrontData(lines=[_speech_line(hello, comma)]))
 
     finals = _results(websocket, final=True)
-    assert [_transcript(message) for message in finals] == ["hello", ","]
+    assert [_transcript(message) for message in finals] == [
+        first.strip(),
+        late,
+    ]
     assert finals[0]["speech_final"] is True
     assert finals[1]["speech_final"] is False
-    assert finals[1]["channel"]["alternatives"][0]["words"] == []
+    assert [
+        (word["word"], word["start"], word["end"])
+        for word in finals[1]["channel"]["alternatives"][0]["words"]
+    ] == late_words
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tokens_carry_spacing", "expected"),
+    [
+        # SimulStreaming decodes "plantable" over two inference steps.
+        (True, ["made", "plantable", "provision"]),
+        # Bare tokens carry no boundary information: each one is a word.
+        (False, ["made", "plant", "able", "provision"]),
+    ],
+)
+async def test_word_decoded_over_two_steps_is_finalized_whole(
+    tokens_carry_spacing,
+    expected,
+):
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(
+        websocket,
+        _options(endpointing_ms=None),
+        tokens_carry_spacing=tokens_carry_spacing,
+    )
+    tokens = [
+        _token(0.0, 0.2, " made"),
+        _token(0.2, 0.5, " plant"),
+        _token(0.5, 0.8, "able"),
+        _token(0.8, 1.2, " provision"),
+    ]
+
+    for count in range(2, len(tokens) + 1):
+        await adapter.process_update(
+            FrontData(lines=[_speech_line(*tokens[:count])])
+        )
+    await adapter.finish_stream(1.2)
+
+    finals = _results(websocket, final=True)
+    words = [
+        word
+        for message in finals
+        for word in message["channel"]["alternatives"][0]["words"]
+    ]
+    assert [word["word"] for word in words] == expected
+    if tokens_carry_spacing:
+        assert [_transcript(message) for message in finals] == expected
+        assert [(word["start"], word["end"]) for word in words] == [
+            (0.0, 0.2),
+            (0.2, 0.8),
+            (0.8, 1.2),
+        ]
+        interims = [_transcript(m) for m in _results(websocket, final=False)]
+        assert "plant able" not in " ".join(interims)
+
+
+@pytest.mark.asyncio
+async def test_wide_script_tokens_stay_separate_words():
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(
+        websocket,
+        _options(endpointing_ms=None),
+        tokens_carry_spacing=True,
+    )
+    tokens = [_token(0.0, 0.2, "你"), _token(0.2, 0.4, "好")]
+
+    await adapter.process_update(FrontData(lines=[_speech_line(*tokens)]))
+    await adapter.finish_stream(0.4)
+
+    result = _results(websocket, final=True)[0]
+    assert _transcript(result) == "你好"
+    assert [
+        word["word"] for word in result["channel"]["alternatives"][0]["words"]
+    ] == ["你", "好"]
 
 
 @pytest.mark.asyncio
@@ -1116,6 +1210,42 @@ async def test_close_stream_drains_results_before_summary_and_close(monkeypatch)
     ]
     assert _transcript(websocket.sent[1]) == "tail"
     assert websocket.sent[-1]["duration"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_session_separator_selects_whole_word_finals(monkeypatch):
+    from whisperlivekit import audio_processor as audio_processor_module
+
+    class PieceProcessor(DelayedFinalProcessor):
+        sep = ""
+
+        async def create_tasks(self):
+            self.create_tasks_calls += 1
+
+            async def results():
+                await self.stop.wait()
+                plant = _token(0.0, 0.3, " plant")
+                able = _token(0.3, 0.5, "able")
+                yield FrontData(lines=[_speech_line(plant)])
+                yield FrontData(lines=[_speech_line(plant, able)])
+
+            return results()
+
+    monkeypatch.setattr(audio_processor_module, "AudioProcessor", PieceProcessor)
+    websocket = RecordingWebSocket(
+        {"endpointing": "false"},
+        [{"type": "websocket.receive", "text": '{"type":"CloseStream"}'}],
+    )
+
+    await handle_deepgram_websocket(
+        websocket,
+        transcription_engine=object(),
+        config=SimpleNamespace(vac=True, backend="fake"),
+    )
+
+    assert [
+        _transcript(message) for message in _results(websocket, final=True)
+    ] == ["plantable"]
 
 
 @pytest.mark.asyncio
