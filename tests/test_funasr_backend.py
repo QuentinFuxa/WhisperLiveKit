@@ -299,3 +299,22 @@ def test_wlk_cli_runs_funasr_without_fake_huggingface_pull(capsys):
     assert _resolve_run_spec("funasr") == ("funasr", None)
     assert _resolve_pull_target("funasr") == []
     assert capsys.readouterr().out == ""
+
+
+def test_wlk_run_selects_every_server_backend_and_catalog_model(capsys):
+    from whisperlivekit.cli import MODEL_CATALOG, _resolve_pull_target, _resolve_run_spec
+    from whisperlivekit.parse_args import build_parser
+
+    backend_option = next(a for a in build_parser()._actions if a.dest == "backend")
+    backends = set(backend_option.choices) - {"auto"}
+
+    # A backend missing from the CLI table is passed on as `--model <name>`.
+    for backend in backends:
+        assert _resolve_run_spec(backend) == (backend, None)
+
+    # Every name `wlk models` lists must be a spec `wlk run`/`wlk pull` accept.
+    for entry in MODEL_CATALOG:
+        selected_backend, _ = _resolve_run_spec(entry["name"])
+        assert selected_backend is None or selected_backend in backends
+        _resolve_pull_target(entry["name"])
+    assert capsys.readouterr().out == ""

@@ -145,6 +145,25 @@ BACKENDS = [
         "devices": ["cuda"],
     },
     {
+        "id": "qwen3-streaming",
+        "name": "Qwen3 Streaming",
+        "module": "qwen_asr",
+        "install": "pip install 'whisperlivekit[qwen3-streaming]'",
+        "description": "Qwen3-ASR through HF Transformers with a bounded-recompute audio cache",
+        "streaming": "native",
+        "devices": ["cuda", "mps", "cpu"],
+    },
+    {
+        "id": "canary",
+        "name": "Canary",
+        "module": "nemo",
+        "install": "pip install 'whisperlivekit[canary]'",
+        "description": "NVIDIA Canary-1b-v2 through NeMo with LocalAgreement",
+        "policy": "localagreement",
+        "streaming": "chunk",
+        "devices": ["cuda", "cpu"],
+    },
+    {
         "id": "openai-api",
         "name": "OpenAI API",
         "module": "openai",
@@ -207,9 +226,16 @@ QWEN3_REPOS = {
     "0.6b": "Qwen/Qwen3-ASR-0.6B",
 }
 QWEN3_ALIGNER_REPO = "Qwen/Qwen3-ForcedAligner-0.6B"
+NEMOTRON_MLX_REPO = "mlx-community/nemotron-3.5-asr-streaming-0.6b"
+CANARY_REPO = "nvidia/canary-1b-v2"
+# NeMo loads only <repo name>.nemo from the Hugging Face cache.
+CANARY_CHECKPOINT = "canary-1b-v2.nemo"
+# FunASR downloads through ModelScope, not Hugging Face.
+FUNASR_MODELSCOPE_ID = "iic/SenseVoiceSmall"
 
 # Model catalog: metadata for display in `wlk models`
-# params = approximate parameter count, disk = approximate download size
+# params = approximate parameter count, disk = approximate download size.
+# Optional fields are omitted when no published figure backs them.
 MODEL_CATALOG = [
     # Whisper family (available across faster-whisper, mlx-whisper, whisper backends)
     {"name": "tiny",            "family": "whisper", "params": "39M",   "disk": "75 MB",   "languages": 99,  "quality": "low",    "speed": "fastest"},
@@ -231,6 +257,13 @@ MODEL_CATALOG = [
     # Qwen3 vLLM GPU
     {"name": "qwen3-vllm:1.7b", "family": "qwen3-vllm", "params": "1.7B", "disk": "3.6 GB + aligner", "languages": 12, "quality": "good", "speed": "fast"},
     {"name": "qwen3-vllm:0.6b", "family": "qwen3-vllm", "params": "0.6B", "disk": "1.4 GB + aligner", "languages": 12, "quality": "fair", "speed": "fastest"},
+    # Qwen3 streaming (HF Transformers)
+    {"name": "qwen3-streaming:0.6b", "family": "qwen3-streaming", "params": "0.9B", "disk": "1.9 GB", "languages": 30},
+    {"name": "qwen3-streaming:1.7b", "family": "qwen3-streaming", "params": "2.3B", "disk": "4.7 GB", "languages": 30},
+    # Single-model backends
+    {"name": "nemotron-mlx-asr", "family": "nemotron-mlx-asr", "params": "600M", "disk": "1.3 GB"},
+    {"name": "canary", "family": "canary", "params": "978M", "disk": "6.4 GB", "languages": 25},
+    {"name": "funasr", "family": "funasr", "disk": "0.9 GB", "languages": 5},
 ]
 
 
@@ -328,6 +361,17 @@ def print_banner(config, host: str, port: int, ssl: bool = False):
 # `wlk models` subcommand
 # ---------------------------------------------------------------------------
 
+def _funasr_model_is_downloaded() -> bool:
+    """Check the ModelScope cache, which FunASR fills on first use."""
+    import os
+    default = os.path.join(os.path.expanduser("~"), ".cache", "modelscope")
+    models = os.path.join(os.path.expanduser(os.getenv("MODELSCOPE_CACHE") or default), "models")
+    owner, name = FUNASR_MODELSCOPE_ID.split("/")
+    # Current layout, then the older one the SDK still reads.
+    candidates = (os.path.join(models, f"{owner}--{name}"), os.path.join(models, owner, name))
+    return any(os.path.isdir(path) for path in candidates)
+
+
 def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
     """Check if a model catalog entry has been downloaded."""
     name = model_entry["name"]
@@ -354,6 +398,15 @@ def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
             QWEN3_REPOS.get(size, "") in downloaded
             and QWEN3_ALIGNER_REPO in downloaded
         )
+    elif family == "qwen3-streaming":
+        size = name.split(":")[1] if ":" in name else "0.6b"
+        return QWEN3_REPOS.get(size, "") in downloaded
+    elif family == "nemotron-mlx-asr":
+        return NEMOTRON_MLX_REPO in downloaded
+    elif family == "canary":
+        return CANARY_REPO in downloaded
+    elif family == "funasr":
+        return _funasr_model_is_downloaded()
     return False
 
 
@@ -370,6 +423,8 @@ def _best_backend_for_model(model_entry: dict) -> str:
         return "qwen3-vllm-metal"
     elif family == "qwen3-vllm":
         return "qwen3-vllm"
+    elif family in ("qwen3-streaming", "nemotron-mlx-asr", "canary", "funasr"):
+        return family
     elif family == "whisper":
         if is_apple and _module_available("mlx_whisper"):
             return "mlx-whisper"
@@ -430,7 +485,7 @@ def cmd_models():
         # Skip platform-incompatible models
         if name == "voxtral-mlx" and not is_apple_silicon:
             continue
-        if m["family"] == "qwen3-vllm-metal" and not is_apple_silicon:
+        if m["family"] in ("qwen3-vllm-metal", "nemotron-mlx-asr") and not is_apple_silicon:
             continue
 
         is_dl = _model_is_downloaded(m, downloaded)
@@ -440,11 +495,12 @@ def cmd_models():
         else:
             status = "\033[90mavailable\033[0m "
 
-        langs = str(m["languages"]) if m["languages"] < 99 else "99+"
+        languages = m.get("languages")
+        langs = "-" if languages is None else str(languages) if languages < 99 else "99+"
 
         print(
-            f"  {name:<20} {m['params']:>7}  {m['disk']:>8}  "
-            f"{m['quality']:<8} {m['speed']:<8} {langs:>5}  {status}"
+            f"  {name:<20} {m.get('params', '-'):>7}  {m.get('disk', '-'):>8}  "
+            f"{m.get('quality', '-'):<8} {m.get('speed', '-'):<8} {langs:>5}  {status}"
         )
 
     # --- Quick start ---
@@ -469,7 +525,9 @@ def _hf_download(repo_id: str, label: str):
     """Download a HuggingFace model repo to the local cache."""
     from huggingface_hub import snapshot_download
     print(f"  Downloading {label} ({repo_id})...")
-    path = snapshot_download(repo_id)
+    # The Canary repo also carries a safetensors copy the backend never loads.
+    allow_patterns = [CANARY_CHECKPOINT] if repo_id == CANARY_REPO else None
+    path = snapshot_download(repo_id, allow_patterns=allow_patterns)
     print(f"  Saved to: {path}")
     return path
 
@@ -499,6 +557,22 @@ def _resolve_pull_target(spec: str):
 
     if size_part == "voxtral-mlx" or backend_part == "voxtral-mlx":
         targets.append(("voxtral-mlx", VOXTRAL_MLX_REPO, "Voxtral Mini (MLX)"))
+        return targets
+
+    if spec == "nemotron-mlx-asr":
+        targets.append(("nemotron-mlx-asr", NEMOTRON_MLX_REPO, "Nemotron 3.5 ASR (MLX)"))
+        return targets
+
+    if spec == "canary":
+        targets.append(("canary", CANARY_REPO, "Canary-1b-v2"))
+        return targets
+
+    if spec == "qwen3-streaming" or backend_part == "qwen3-streaming":
+        qwen_size = size_part if backend_part else "0.6b"
+        if qwen_size not in QWEN3_REPOS:
+            print("  qwen3-streaming supports 0.6b and 1.7b")
+            return []
+        targets.append(("qwen3-streaming", QWEN3_REPOS[qwen_size], f"Qwen3-ASR {qwen_size}"))
         return targets
 
     # Handle qwen3-vllm-metal
@@ -567,7 +641,11 @@ def _resolve_pull_target(spec: str):
         else:
             print(f"  Unknown model: {spec}")
             print(f"  Available sizes: {', '.join(WHISPER_SIZES)}")
-            print("  Other models: voxtral, voxtral-mlx, qwen3-vllm:1.7b, qwen3-vllm:0.6b, qwen3-vllm-metal:1.7b, qwen3-vllm-metal:0.6b")
+            print(
+                "  Other models: voxtral, voxtral-mlx, nemotron-mlx-asr, canary, "
+                "qwen3-streaming:0.6b, qwen3-streaming:1.7b, qwen3-vllm:1.7b, qwen3-vllm:0.6b, "
+                "qwen3-vllm-metal:1.7b, qwen3-vllm-metal:0.6b"
+            )
             return []
 
     return targets
@@ -1146,11 +1224,13 @@ def cmd_run(args: list):
             None,
         )
         if catalog_match:
-            print(
-                f"\n  Model: {catalog_match['name']} "
-                f"({catalog_match['params']} params, {catalog_match['disk']})",
-                file=sys.stderr,
+            details = ", ".join(
+                text for text in (
+                    f"{catalog_match['params']} params" if "params" in catalog_match else "",
+                    catalog_match.get("disk", ""),
+                ) if text
             )
+            print(f"\n  Model: {catalog_match['name']} ({details})", file=sys.stderr)
             if backend_flag:
                 print(f"  Backend: {backend_flag}", file=sys.stderr)
             else:

@@ -245,6 +245,8 @@ wlk run voxtral                        # Pull voxtral + start server
 wlk run large-v3                       # Pull large-v3 + start server
 wlk run faster-whisper:base            # Specific backend + model
 wlk run qwen3-vllm-metal:0.6b          # Qwen3-ASR on Apple Silicon
+wlk run qwen3-streaming:0.6b --lan en  # Qwen3-ASR through HF Transformers
+wlk run canary --lan auto              # Canary-1b-v2 through NeMo
 wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 ```
 
