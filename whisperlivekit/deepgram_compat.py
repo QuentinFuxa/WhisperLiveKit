@@ -265,7 +265,27 @@ def _span_to_words(
     return words
 
 
-def _line_to_words(line: Any) -> list[dict[str, Any]]:
+def _continues_word(previous: dict[str, Any], piece: dict[str, Any]) -> bool:
+    """True when a token resumes the previous word instead of starting one.
+
+    Applies to backends whose tokens carry their own spacing: a word decoded
+    over two inference steps arrives as " plant" then "able".
+    """
+    before = str(previous.get("_source_text") or "")[-1:]
+    after = str(piece.get("_source_text") or "")[:1]
+    return (
+        before.isalnum()
+        and after.isalnum()
+        and not _is_wide_character(before)
+        and not _is_wide_character(after)
+    )
+
+
+def _line_to_words(
+    line: Any,
+    *,
+    tokens_carry_spacing: bool = False,
+) -> list[dict[str, Any]]:
     """Convert one Segment or serialized line without losing real token times."""
     if isinstance(line, dict):
         if line.get("speaker") == -2:
@@ -282,16 +302,22 @@ def _line_to_words(line: Any) -> list[dict[str, Any]]:
     speaker = _speaker_index(getattr(line, "speaker", 1))
     tokens = getattr(line, "tokens", None) or []
     if tokens:
-        words = []
+        words: list[dict[str, Any]] = []
         for token in tokens:
-            words.extend(
-                _span_to_words(
-                    token.text,
-                    float(token.start or 0.0),
-                    float(token.end or token.start or 0.0),
-                    speaker,
-                )
-            )
+            for word in _span_to_words(
+                token.text,
+                float(token.start or 0.0),
+                float(token.end or token.start or 0.0),
+                speaker,
+            ):
+                if tokens_carry_spacing and words and _continues_word(words[-1], word):
+                    whole = words[-1]
+                    whole["word"] += word["word"]
+                    whole["punctuated_word"] += word["punctuated_word"]
+                    whole["end"] = max(float(whole["end"]), float(word["end"]))
+                    whole["_source_text"] += word["_source_text"]
+                else:
+                    words.append(word)
         return words
     return _span_to_words(
         getattr(line, "text", ""),
@@ -348,6 +374,8 @@ def _append_word(
 
 def _extract_update(
     update: FrontData | dict[str, Any],
+    *,
+    tokens_carry_spacing: bool = False,
 ) -> tuple[list[dict[str, Any]], str, list[_SilenceBoundary], float]:
     if isinstance(update, FrontData):
         lines = update.lines
@@ -387,7 +415,10 @@ def _extract_update(
             )
             group_start = len(words)
         else:
-            for word in _line_to_words(line):
+            for word in _line_to_words(
+                line,
+                tokens_carry_spacing=tokens_carry_spacing,
+            ):
                 _append_word(words, word, group_start)
     try:
         diarization_lag = max(0.0, float(remaining_time_diarization or 0.0))
@@ -460,8 +491,11 @@ class DeepgramAdapter:
         websocket: WebSocket,
         options: Optional[DeepgramOptions] = None,
         config: Any = None,
+        *,
+        tokens_carry_spacing: bool = False,
     ) -> None:
         self.websocket = websocket
+        self.tokens_carry_spacing = tokens_carry_spacing
         self.options = options or DeepgramOptions(
             language=None,
             interim_results=False,
@@ -848,14 +882,20 @@ class DeepgramAdapter:
 
     async def process_update(self, update: FrontData | dict[str, Any]) -> None:
         """Reconcile one complete WLK snapshot and emit only protocol deltas."""
-        words, buffer, boundaries, diarization_lag = _extract_update(update)
+        words, buffer, boundaries, diarization_lag = _extract_update(
+            update,
+            tokens_carry_spacing=self.tokens_carry_spacing,
+        )
         async with self._lock:
             previous = self._observed_words
             common = _common_prefix_length(previous, words)
             if common < self._emitted_count:
-                late_punctuation = []
-                punctuation_only_revision = len(words) >= self._emitted_count
-                if punctuation_only_revision:
+                # A finalized word may still grow: punctuation attaches to it,
+                # or the rest of a word cut by a forced final arrives. The
+                # addition is sent as its own final; the prefix stays as sent.
+                late_suffixes: list[tuple[list[dict[str, Any]], Optional[str]]] = []
+                suffix_only_revision = len(words) >= self._emitted_count
+                if suffix_only_revision:
                     for index in range(common, self._emitted_count):
                         old_word = previous[index]
                         new_word = words[index]
@@ -872,29 +912,46 @@ class DeepgramAdapter:
                             if new_punctuated.startswith(old_punctuated)
                             else ""
                         )
-                        if (
-                            old_plain != new_plain
-                            or not delta
-                            or not all(
-                                character.isspace()
-                                or unicodedata.category(character).startswith("P")
-                                for character in delta
-                            )
-                        ):
-                            punctuation_only_revision = False
+                        if not delta or not new_plain.startswith(old_plain):
+                            suffix_only_revision = False
                             break
-                        late_punctuation.append(delta)
+                        if old_plain != new_plain:
+                            late_suffixes.append(
+                                (
+                                    [
+                                        {
+                                            **new_word,
+                                            "word": new_plain[len(old_plain):],
+                                            "punctuated_word": delta,
+                                            "start": old_word["end"],
+                                            "_source_text": delta,
+                                        }
+                                    ],
+                                    None,
+                                )
+                            )
+                        elif all(
+                            character.isspace()
+                            or unicodedata.category(character).startswith("P")
+                            for character in delta
+                        ):
+                            late_suffixes.append(([], delta.strip()))
+                        else:
+                            suffix_only_revision = False
+                            break
 
-                if punctuation_only_revision:
-                    for delta in late_punctuation:
+                if suffix_only_revision:
+                    for late_words, transcript in late_suffixes:
                         await self.websocket.send_json(
                             self._result_message(
-                                [],
+                                late_words,
                                 is_final=True,
                                 speech_final=False,
-                                transcript=delta.strip(),
+                                transcript=transcript,
                             )
                         )
+                        if late_words:
+                            self._last_final_word_end = float(late_words[-1]["end"])
                     common = self._emitted_count
                 else:
                     logger.error(
@@ -1043,7 +1100,14 @@ async def handle_deepgram_websocket(
         logger.warning("Deepgram-compatible WebSocket rejected: %s", exc)
         return
 
-    adapter = DeepgramAdapter(websocket, options, config)
+    adapter = DeepgramAdapter(
+        websocket,
+        options,
+        config,
+        # Segment text is the plain concatenation of token text, so a backend
+        # with an empty separator puts the word boundaries on its tokens.
+        tokens_carry_spacing=getattr(audio_processor, "sep", None) == "",
+    )
     try:
         await websocket.accept()
         logger.info("Deepgram-compatible WebSocket opened")

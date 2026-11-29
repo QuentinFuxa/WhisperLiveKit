@@ -217,6 +217,11 @@ frame is rejected and is not treated as EOF.
 - `UtteranceEnd`: finalized-word gap reached when configured
 - `SpeechStarted`: VAD speech begins when `vad_events=true`
 
+Final results contain whole words. When a backend emits one word over several
+tokens, they are published as a single word spanning those tokens. The last word
+of the transcript stays interim until the next word starts, a pause endpoint is
+reached, or the stream closes.
+
 **Limitations vs Deepgram:**
 - Self-hosted authentication uses the optional WLK API token rather than a
   Deepgram project key
