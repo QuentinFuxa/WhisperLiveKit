@@ -86,8 +86,8 @@ curl http://localhost:8000/v1/audio/transcriptions -F file=@audio.wav
 # Works with the OpenAI Python SDK
 client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 
-# Deepgram-compatible WebSocket
-# See docs/API.md for supported options and current SDK setup
+# Deepgram-compatible WebSocket, also used by Pipecat and LiveKit Agents
+# See docs/API.md for supported options and docs/integrations.md for agents
 
 # Native WebSocket for real-time streaming
 ws://localhost:8000/asr
@@ -103,7 +103,9 @@ Per-session WebSocket query parameters:
 | `mode` | `?mode=diff` | incremental snapshot/diff protocol instead of resending the full state (experimental, for integrators building their own client, see `diff_protocol.py`); the bundled web UI uses `full` |
 | `token` | `?token=...` | API token when the server runs with `--api-token` (also accepted as an `Authorization: Bearer` header) |
 
-See [docs/API.md](docs/API.md) for the complete API reference.
+See [docs/API.md](docs/API.md) for the complete API reference, and
+[docs/integrations.md](docs/integrations.md) to use WhisperLiveKit as the
+speech-to-text stage of a Pipecat or LiveKit Agents voice agent.
 For a native SwiftUI macOS client, see [macos/WhisperLiveKitMac](macos/WhisperLiveKitMac).
 
 > - See [here](whisperlivekit/whisper/tokenizer.py) for the list of all available languages.

@@ -120,6 +120,7 @@ curl http://localhost:8000/health
 ### WS /v1/listen
 
 Compatibility-oriented subset of Deepgram's Live Transcription WebSocket.
+To use it from Pipecat or LiveKit Agents, see [integrations.md](integrations.md).
 The adapter is verified with `deepgram-sdk==7.8.1`. Install that version and use
 only the parameters and messages documented below.
 
