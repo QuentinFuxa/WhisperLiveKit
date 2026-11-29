@@ -189,13 +189,26 @@ a final result and is deduplicated for that word timestamp.
 **Client Messages:**
 - Binary audio frames
 - `{"type": "KeepAlive"}`: keep the connection alive without advancing audio time
+- `{"type": "Finalize"}`: commit the pending hypothesis now and keep the
+  session open
 - `{"type": "CloseStream"}`: drain pending audio, receive final Results and
   summary Metadata, then close
 
-Deepgram's non-terminal `Finalize` control is rejected explicitly. WLK backends
-currently expose only a terminal flush, so accepting more audio afterward would
-silently lose it. Send `CloseStream` when the audio is complete. An empty binary
-frame is also rejected and is not treated as EOF.
+`Finalize` is ordered with the audio: everything submitted before it is
+transcribed first, then the words the backend had not committed yet are sent as
+final. Each request is answered by exactly one `Results` message with
+`is_final=true` and `from_finalize=true`; its transcript is empty when nothing
+was pending. The answer never sets `speech_final`: a pause endpoint is still
+reported separately. With diarization enabled the answer waits for speaker
+attribution. If the flush has not completed 2 seconds after the request, the
+answer is sent with what is available and the remaining words follow as
+ordinary final results.
+
+`Finalize` ends the current utterance for the ASR backend. Under LocalAgreement
+the next words are decoded without the audio that precedes them. Send it at a
+pause, as voice-agent frameworks do after their own end-of-turn detection; in
+the middle of a word it splits that word. Send `CloseStream` when the audio is complete. An empty binary
+frame is rejected and is not treated as EOF.
 
 **Server Messages:**
 - `Metadata`: request metadata and the final stream summary
@@ -210,7 +223,7 @@ frame is also rejected and is not treated as EOF.
 - Native ASR token timestamps are preserved when available; multi-word source
   tokens fall back to interpolation within their token span
 - Confidence scores are 0.0 (not available)
-- `Finalize` and channel-specific finalization are not supported
+- Channel-specific finalization is not supported
 
 ---
 

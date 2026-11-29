@@ -139,6 +139,41 @@ async def test_deferred_audio_survives_a_long_silence(sample):
 
 
 @pytest.mark.asyncio
+async def test_flush_request_commits_the_tail_and_the_clip_continues(sample):
+    """A flush commits what stopping at the same point would, deferred audio
+    included, and the rest of the clip is transcribed in the same session."""
+    from whisperlivekit.test_harness import TestHarness
+
+    stopped, _, _ = await _transcribe(sample, coalesce_s=COALESCE_S)
+
+    async with TestHarness(
+        **BASE,
+        asr_coalesce_min_s=COALESCE_S,
+        stream_events=True,
+    ) as h:
+        player = h.load_audio(sample)
+        await player.play_until(CUT_S, speed=1.0, chunk_duration=0.5)
+        flushed_state = await h.finalize(timeout=90)
+        flushed = flushed_state.committed_text.split()
+        pending = flushed_state.buffer_transcription
+        await player.play(speed=1.0, chunk_duration=0.5)
+        result = await h.finish(timeout=90)
+        final = result.text.split()
+
+    assert stopped, "baseline produced no text"
+    logger.info("stopped=%s", " ".join(stopped[-6:]))
+    logger.info("flushed=%s", " ".join(flushed[-6:]))
+    logger.info("final=%s", " ".join(final[-6:]))
+
+    assert not pending.strip(), f"flush left a pending buffer: '{pending}'"
+    assert flushed[-3:] == stopped[-3:], (
+        f"tail diverged: stop ended {stopped[-3:]}, flush ended {flushed[-3:]}"
+    )
+    assert final[:len(flushed)] == flushed, "flushed words were revised later"
+    assert len(final) > len(flushed), "audio after the flush was not transcribed"
+
+
+@pytest.mark.asyncio
 async def test_deferred_audio_survives_a_speaker_change(sample):
     """The second boundary pass must be emitted before new_speaker() resets."""
     baseline, baseline_calls, baseline_durations = (

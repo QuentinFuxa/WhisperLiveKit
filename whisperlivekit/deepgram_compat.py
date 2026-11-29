@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 _DEFAULT_ENDPOINTING_MS = 10
 _MIN_UTTERANCE_END_MS = 1000
 _MAX_UTTERANCE_END_MS = 5000
+_FINALIZE_TIMEOUT_S = 2.0
 _EVENTS_DONE = object()
 _LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})+")
 # Backends that resolve a region-tagged language themselves.
@@ -209,6 +210,11 @@ class _PauseState:
     transcription_ready: bool = False
     endpointed: bool = False
     resume_timestamp: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class _FinalizeTimeout:
+    ref: int
 
 
 @dataclass(frozen=True)
@@ -485,6 +491,10 @@ class DeepgramAdapter:
 
         self._last_final_word_end: Optional[float] = None
         self._utterance_end_sent_for: Optional[float] = None
+
+        self._finalize_ref = 0
+        self._pending_finalizes: list[int] = []
+        self._flushed_finalizes: set[int] = set()
 
     def _result_metadata(self) -> dict[str, Any]:
         return {
@@ -785,9 +795,55 @@ class DeepgramAdapter:
             await self._send_speech_started(pause.resume_timestamp)
         self._pauses.pop(self._pause_key(pause.start), None)
 
+    def begin_finalize(self) -> int:
+        """Register one client Finalize request and return its reference."""
+        self._finalize_ref += 1
+        self._pending_finalizes.append(self._finalize_ref)
+        return self._finalize_ref
+
+    async def expire_finalize(self, ref: int) -> None:
+        """Answer a Finalize request whose flush did not complete in time."""
+        async with self._lock:
+            if ref in self._pending_finalizes:
+                await self._answer_finalizes(through=ref)
+
+    async def _answer_finalizes(self, through: Optional[int] = None) -> None:
+        """Send one ``from_finalize`` result per request, in request order.
+
+        A request is answered once its flush is in the observed words and
+        diarization has attributed them. Requests up to ``through`` are
+        answered with whatever can be emitted now.
+        """
+        while self._pending_finalizes:
+            ref = self._pending_finalizes[0]
+            forced = through is not None and ref <= through
+            if not forced and (
+                ref not in self._flushed_finalizes
+                or self._remaining_time_diarization > 0.0
+            ):
+                return
+            self._pending_finalizes.pop(0)
+            self._flushed_finalizes.discard(ref)
+            sent = await self._emit_final_until(
+                len(self._observed_words),
+                speech_final=False,
+                from_finalize=True,
+                force=True,
+            )
+            if not sent:
+                await self.websocket.send_json(
+                    self._result_message(
+                        [],
+                        is_final=True,
+                        speech_final=False,
+                        from_finalize=True,
+                    )
+                )
+
     async def _evaluate_timers(self) -> None:
         for pause in list(self._pauses.values()):
             await self._complete_pause_if_ready(pause)
+        await self._answer_finalizes()
         await self._evaluate_utterance_end()
 
     async def process_update(self, update: FrontData | dict[str, Any]) -> None:
@@ -915,6 +971,9 @@ class DeepgramAdapter:
                     pause.resume_timestamp = event.timestamp
                     await self._complete_pause_if_ready(pause)
                 self._in_speech = True
+            elif event.kind == "flush_complete":
+                if event.ref in self._pending_finalizes:
+                    self._flushed_finalizes.add(event.ref)
             elif event.kind != "audio_advanced":
                 logger.debug("Unknown audio stream event: %s", event.kind)
             await self._evaluate_timers()
@@ -923,6 +982,7 @@ class DeepgramAdapter:
         """Freeze any remaining suffix after AudioProcessor has fully drained."""
         async with self._lock:
             self._audio_time = max(self._audio_time, duration)
+            await self._answer_finalizes(through=self._finalize_ref)
             await self._emit_final_until(
                 len(self._observed_words),
                 speech_final=False,
@@ -1036,6 +1096,8 @@ async def handle_deepgram_websocket(
                         return
                     if isinstance(event, AudioStreamEvent):
                         await adapter.process_stream_event(event)
+                    elif isinstance(event, _FinalizeTimeout):
+                        await adapter.expire_finalize(event.ref)
                     else:
                         await adapter.process_update(event)
                 finally:
@@ -1048,8 +1110,13 @@ async def handle_deepgram_websocket(
 
     results_task = asyncio.create_task(consume_results())
     events_task = asyncio.create_task(consume_events())
+    finalize_timers: set[asyncio.Task] = set()
     server_closed = False
     client_disconnected = False
+
+    async def expire_finalize_later(ref: int) -> None:
+        await asyncio.sleep(_FINALIZE_TIMEOUT_S)
+        await event_queue.put(_FinalizeTimeout(ref))
 
     async def drain_and_close() -> None:
         nonlocal server_closed
@@ -1139,13 +1206,14 @@ async def handle_deepgram_websocket(
                 await drain_and_close()
                 break
             if message_name == "Finalize":
-                await adapter.send_error(
-                    "Finalize is not supported by WhisperLiveKit because its ASR "
-                    "flush is terminal. Send CloseStream to flush and close."
-                )
-                await websocket.close(code=4400, reason="Finalize is unsupported")
-                server_closed = True
-                break
+                ref = adapter.begin_finalize()
+                if await audio_processor.request_flush(ref=ref):
+                    timer = asyncio.create_task(expire_finalize_later(ref))
+                    finalize_timers.add(timer)
+                    timer.add_done_callback(finalize_timers.discard)
+                else:
+                    await event_queue.put(_FinalizeTimeout(ref))
+                continue
             logger.debug("Unknown Deepgram control message: %s", message_name)
 
     except WebSocketDisconnect:
@@ -1162,9 +1230,10 @@ async def handle_deepgram_websocket(
                 await websocket.close(code=1011, reason="internal error")
             server_closed = True
     finally:
-        for task in (results_task, events_task):
+        tasks = (results_task, events_task, *finalize_timers)
+        for task in tasks:
             if not task.done():
                 task.cancel()
-        await asyncio.gather(results_task, events_task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         await audio_processor.cleanup()
         logger.info("Deepgram-compatible WebSocket cleaned up")
