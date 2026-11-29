@@ -120,11 +120,11 @@ curl http://localhost:8000/health
 ### WS /v1/listen
 
 Compatibility-oriented subset of Deepgram's Live Transcription WebSocket.
-The adapter is verified with `deepgram-sdk==7.7.0`. Install that version and use
+The adapter is verified with `deepgram-sdk==7.8.1`. Install that version and use
 only the parameters and messages documented below.
 
 ```bash
-pip install deepgram-sdk==7.7.0
+pip install deepgram-sdk==7.8.1
 ```
 
 ```python
@@ -158,7 +158,11 @@ async with deepgram.listen.v1.connect(
 
 **Supported Query Parameters:**
 
-- `language`: per-session source language
+- `language`: per-session source language. A region-tagged value such as
+  `en-US` or `pt_BR` selects its language (`en`, `pt`); the region is kept
+  only for backends that resolve it themselves (`nemotron-mlx-asr`).
+  `multi` selects automatic language detection. A malformed tag is rejected
+  when the connection opens
 - `context`: WLK extension for per-session terminology, names, or phrase-list
   text used as decoder context
 - `model`: accepted for SDK compatibility; the server's configured WLK backend

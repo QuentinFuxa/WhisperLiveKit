@@ -106,6 +106,89 @@ def test_deepgram_options_parse_supported_values(params, expected):
     ) == expected
 
 
+_LIVEKIT_PLUGIN_QUERY = {
+    "model": "nova-3",
+    "language": "en-US",
+    "punctuate": "true",
+    "smart_format": "false",
+    "no_delay": "true",
+    "interim_results": "true",
+    "encoding": "linear16",
+    "vad_events": "true",
+    "sample_rate": "16000",
+    "channels": "1",
+    "endpointing": "25",
+    "filler_words": "true",
+    "profanity_filter": "false",
+    "numerals": "false",
+    "mip_opt_out": "false",
+}
+_PIPECAT_SERVICE_QUERY = {
+    "model": "nova-3-general",
+    "language": "en",
+    "interim_results": "true",
+    "punctuate": "true",
+    "smart_format": "false",
+    "diarize": "false",
+    "detect_entities": "false",
+    "dictation": "false",
+    "numerals": "false",
+    "encoding": "linear16",
+    "channels": "1",
+    "multichannel": "false",
+    "sample_rate": "16000",
+}
+
+
+@pytest.mark.parametrize(
+    ("params", "language", "endpointing_ms", "vad_events"),
+    [
+        (_LIVEKIT_PLUGIN_QUERY, "en", 25, True),
+        (_PIPECAT_SERVICE_QUERY, "en", 10, False),
+    ],
+    ids=["livekit-agents-deepgram-plugin", "pipecat-deepgram-service"],
+)
+def test_stock_voice_agent_plugin_queries_open_a_pcm_session(
+    params,
+    language,
+    endpointing_ms,
+    vad_events,
+):
+    options = DeepgramOptions.from_query_params(params, vac_enabled=True)
+
+    assert options.language == language
+    assert options.pcm_input is True
+    assert options.interim_results is True
+    assert options.endpointing_ms == endpointing_ms
+    assert options.vad_events is vad_events
+
+
+@pytest.mark.parametrize(
+    ("raw", "keep_region", "expected"),
+    [
+        (None, False, None),
+        ("fr", False, "fr"),
+        ("auto", False, "auto"),
+        ("en-US", False, "en"),
+        ("pt_BR", False, "pt"),
+        ("zh-Hant-TW", False, "zh"),
+        ("multi", False, "auto"),
+        ("Multi", True, "auto"),
+        ("en-GB", True, "en-GB"),
+    ],
+)
+def test_client_language_tags_map_to_the_session_language(raw, keep_region, expected):
+    params = {} if raw is None else {"language": raw}
+
+    options = DeepgramOptions.from_query_params(
+        params,
+        vac_enabled=True,
+        keep_language_region=keep_region,
+    )
+
+    assert options.language == expected
+
+
 def test_linear16_options_select_exact_pcm_contract():
     options = DeepgramOptions.from_query_params(
         {
@@ -146,6 +229,8 @@ def test_context_option_is_preserved_for_the_session_processor():
             "supports sample_rate=16000 only",
         ),
         ({"channels": "2"}, "supports channels=1 only"),
+        ({"language": "en-"}, "language must be a language code"),
+        ({"language": "e-US"}, "language must be a language code"),
     ],
 )
 def test_deepgram_options_reject_invalid_values(params, message):
@@ -1205,6 +1290,43 @@ async def test_handshake_disconnect_still_cleans_up_processor(monkeypatch):
 
     assert DelayedFinalProcessor.instances[0].cleanup_called
     assert websocket.closed[0] == 1011
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("backend", "requested", "session_language"),
+    [
+        ("faster-whisper", "en-US", "en"),
+        ("nemotron-mlx-asr", "en-GB", "en-GB"),
+    ],
+)
+async def test_session_language_keeps_the_region_only_for_backends_that_resolve_it(
+    monkeypatch,
+    backend,
+    requested,
+    session_language,
+):
+    from whisperlivekit import audio_processor as audio_processor_module
+
+    class DisconnectOnAccept(RecordingWebSocket):
+        async def accept(self):
+            raise RuntimeError("client left during handshake")
+
+    DelayedFinalProcessor.instances = []
+    monkeypatch.setattr(
+        audio_processor_module,
+        "AudioProcessor",
+        DelayedFinalProcessor,
+    )
+    websocket = DisconnectOnAccept({"endpointing": "false", "language": requested})
+
+    await handle_deepgram_websocket(
+        websocket,
+        transcription_engine=object(),
+        config=SimpleNamespace(vac=True, backend=backend),
+    )
+
+    assert DelayedFinalProcessor.instances[0].kwargs["language"] == session_language
 
 
 @pytest.mark.asyncio

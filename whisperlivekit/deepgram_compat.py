@@ -29,6 +29,9 @@ _DEFAULT_ENDPOINTING_MS = 10
 _MIN_UTTERANCE_END_MS = 1000
 _MAX_UTTERANCE_END_MS = 5000
 _EVENTS_DONE = object()
+_LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})+")
+# Backends that resolve a region-tagged language themselves.
+_REGION_AWARE_BACKENDS = frozenset({"nemotron-mlx-asr"})
 
 
 def _parse_time_str(value: Any) -> float:
@@ -77,6 +80,31 @@ def _parse_positive_integer(raw: Any, name: str) -> int:
     return parsed
 
 
+def _normalize_language(raw: Any, *, keep_region: bool) -> Optional[str]:
+    """Map a Deepgram language value to the session language WLK expects.
+
+    Deepgram clients send BCP-47 tags such as ``en-US`` and ``multi`` for
+    multilingual audio. WLK backends take a bare language code, except those
+    that resolve the region themselves.
+    """
+    if raw is None:
+        return None
+    value = str(raw).strip()
+    if not value:
+        return None
+    if value.casefold() == "multi":
+        return "auto"
+    if "-" not in value and "_" not in value:
+        return value
+    if not _LANGUAGE_TAG.fullmatch(value):
+        raise ValueError(
+            "language must be a language code such as en, a tag such as en-US, or multi."
+        )
+    if keep_region:
+        return value
+    return re.split(r"[-_]", value, maxsplit=1)[0].lower()
+
+
 @dataclass(frozen=True)
 class DeepgramOptions:
     """Supported per-connection Deepgram query options."""
@@ -95,7 +123,12 @@ class DeepgramOptions:
         params: Mapping[str, str],
         *,
         vac_enabled: bool,
+        keep_language_region: bool = False,
     ) -> "DeepgramOptions":
+        language = _normalize_language(
+            params.get("language"),
+            keep_region=keep_language_region,
+        )
         interim_results = _parse_bool(params, "interim_results", False)
         vad_events = _parse_bool(params, "vad_events", False)
 
@@ -152,7 +185,7 @@ class DeepgramOptions:
                 raise ValueError("WhisperLiveKit supports channels=1 only.")
 
         return cls(
-            language=params.get("language"),
+            language=language,
             interim_results=interim_results,
             vad_events=vad_events,
             endpointing_ms=endpointing_ms,
@@ -928,6 +961,7 @@ async def handle_deepgram_websocket(
         options = DeepgramOptions.from_query_params(
             websocket.query_params,
             vac_enabled=bool(getattr(config, "vac", True)),
+            keep_language_region=getattr(config, "backend", None) in _REGION_AWARE_BACKENDS,
         )
     except ValueError as exc:
         await _reject_connection(websocket, str(exc))
