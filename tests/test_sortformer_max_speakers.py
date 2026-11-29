@@ -3,6 +3,7 @@
 import importlib
 import sys
 import threading
+import warnings
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -223,6 +224,16 @@ def test_config_rejects_sortformer_option_with_diart():
             diarization_backend="diart",
             sortformer_max_speakers=2,
         )
+
+
+def test_config_warns_only_when_diart_is_selected_for_diarization():
+    with pytest.warns(FutureWarning, match="diart diarization backend is deprecated"):
+        WhisperLiveKitConfig(diarization=True, diarization_backend="diart")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        WhisperLiveKitConfig(diarization=True)
+        WhisperLiveKitConfig(diarization_backend="diart")
 
 
 def test_checkpoint_limit_is_validated_at_session_creation(sortformer_module):

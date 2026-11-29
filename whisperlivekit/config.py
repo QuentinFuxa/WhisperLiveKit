@@ -1,6 +1,7 @@
 """Typed configuration for the WhisperLiveKit pipeline."""
 import logging
 import math
+import warnings
 from dataclasses import dataclass, field, fields
 from typing import Optional
 
@@ -238,6 +239,14 @@ class WhisperLiveKitConfig:
                 raise ValueError(
                     "sortformer_max_speakers requires diarization_backend=sortformer."
                 )
+        if self.diarization and self.diarization_backend == "diart":
+            warnings.warn(
+                "The diart diarization backend is deprecated and may be removed in a "
+                "future release: Diart 0.9.2 requires NumPy below 2 and Python 3.12 "
+                "or older. Use diarization_backend=sortformer.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         # .en model suffix forces English for Whisper-family backends.
         if (

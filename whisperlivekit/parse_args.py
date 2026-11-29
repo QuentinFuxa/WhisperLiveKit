@@ -112,7 +112,7 @@ def build_parser():
         type=str,
         default="sortformer",
         choices=["sortformer", "diart"],
-        help="The diarization backend to use.",
+        help="The diarization backend to use. diart is deprecated; use sortformer.",
     )
 
     parser.add_argument(
