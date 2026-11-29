@@ -187,6 +187,7 @@ def test_client_language_tags_map_to_the_session_language(raw, keep_region, expe
     )
 
     assert options.language == expected
+    assert options.multilingual is (str(raw).casefold() == "multi")
 
 
 def test_linear16_options_select_exact_pcm_contract():
@@ -303,6 +304,51 @@ async def test_line_growth_and_pause_emit_every_word_once():
     assert [_transcript(message) for message in finals] == ["hello", "world"]
     assert [message["speech_final"] for message in finals] == [False, True]
     assert " ".join(filter(None, map(_transcript, finals))) == "hello world"
+
+
+@pytest.mark.parametrize(
+    ("multilingual", "expected_languages"),
+    [(True, ["fr", "en"]), (False, None)],
+)
+@pytest.mark.asyncio
+async def test_results_carry_backend_confidence_and_detected_languages(
+    multilingual,
+    expected_languages,
+):
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(
+        websocket,
+        _options(language="auto", multilingual=multilingual),
+    )
+    tokens = [
+        ASRToken(0.1, 0.4, "bonjour", probability=0.9, detected_language="fr"),
+        ASRToken(0.5, 0.8, "à", probability=0.7, detected_language="fr"),
+        ASRToken(0.9, 1.2, "tous", probability=0.8, detected_language="fr"),
+        ASRToken(1.3, 1.6, "hello", probability=0.6, detected_language="en"),
+        ASRToken(1.7, 1.9, "there", detected_language="not a code"),
+    ]
+
+    await adapter.process_update(FrontData(lines=[_speech_line(*tokens[:4])]))
+    await adapter.finish_stream(1.6)
+    scored = _results(websocket, final=True)[-1]["channel"]["alternatives"][0]
+
+    assert [word["confidence"] for word in scored["words"]] == [0.9, 0.7, 0.8, 0.6]
+    assert scored["confidence"] == 0.75
+    assert scored.get("languages") == expected_languages
+    assert all("_language" not in word for word in scored["words"])
+
+    websocket = RecordingWebSocket()
+    adapter = DeepgramAdapter(
+        websocket,
+        _options(language="auto", multilingual=multilingual),
+    )
+    await adapter.process_update(FrontData(lines=[_speech_line(*tokens[3:])]))
+    await adapter.finish_stream(1.9)
+    partly_scored = _results(websocket, final=True)[-1]["channel"]["alternatives"][0]
+
+    assert [word["confidence"] for word in partly_scored["words"]] == [0.6, 0.0]
+    assert partly_scored["confidence"] == 0.0
+    assert partly_scored.get("languages") == (["en"] if multilingual else None)
 
 
 @pytest.mark.asyncio

@@ -162,8 +162,9 @@ async with deepgram.listen.v1.connect(
 - `language`: per-session source language. A region-tagged value such as
   `en-US` or `pt_BR` selects its language (`en`, `pt`); the region is kept
   only for backends that resolve it themselves (`nemotron-mlx-asr`).
-  `multi` selects automatic language detection. A malformed tag is rejected
-  when the connection opens
+  `multi` selects automatic language detection, and results then carry
+  `languages` when the backend reports the language it detected. A malformed
+  tag is rejected when the connection opens
 - `context`: WLK extension for per-session terminology, names, or phrase-list
   text used as decoder context
 - `model`: accepted for SDK compatibility; the server's configured WLK backend
@@ -228,7 +229,9 @@ reached, or the stream closes.
   Deepgram project key
 - Native ASR token timestamps are preserved when available; multi-word source
   tokens fall back to interpolation within their token span
-- Confidence scores are 0.0 (not available)
+- `confidence` is the backend's word probability when it provides one
+  (LocalAgreement with `faster-whisper` or `whisper`) and 0.0 otherwise. The
+  result-level value is the mean over its words, or 0.0 if any word has none
 - Channel-specific finalization is not supported
 
 ---

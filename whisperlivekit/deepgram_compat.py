@@ -15,6 +15,7 @@ import re
 import time
 import unicodedata
 import uuid
+from collections import Counter
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
@@ -117,6 +118,7 @@ class DeepgramOptions:
     utterance_end_ms: Optional[int]
     pcm_input: Optional[bool] = None
     context: Optional[str] = None
+    multilingual: bool = False
 
     @classmethod
     def from_query_params(
@@ -193,6 +195,7 @@ class DeepgramOptions:
             utterance_end_ms=utterance_end_ms,
             pcm_input=True if encoding == "linear16" else None,
             context=params.get("context"),
+            multilingual=str(params.get("language") or "").strip().casefold() == "multi",
         )
 
 
@@ -230,11 +233,31 @@ def _speaker_index(value: Any) -> int:
     return max(0, speaker - 1)
 
 
+def _confidence(probability: Any) -> float:
+    """A backend word probability as a Deepgram confidence; 0.0 when unknown."""
+    if isinstance(probability, bool) or not isinstance(probability, (int, float)):
+        return 0.0
+    if not 0.0 < probability <= 1.0:
+        return 0.0
+    return round(float(probability), 4)
+
+
+def _language_code(value: Any) -> Optional[str]:
+    """A detected language as a code clients can parse, or None."""
+    code = str(value or "").strip()
+    if re.fullmatch(r"[A-Za-z]{2,3}", code) or _LANGUAGE_TAG.fullmatch(code):
+        return code.replace("_", "-")
+    return None
+
+
 def _span_to_words(
     text: str,
     start: float,
     end: float,
     speaker: int,
+    *,
+    confidence: float = 0.0,
+    language: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     """Split one timestamped source span into Deepgram word objects."""
     source_text = str(text or "")
@@ -254,10 +277,11 @@ def _span_to_words(
                 "word": piece,
                 "start": round(word_start, 3),
                 "end": round(word_end, 3),
-                "confidence": 0.0,
+                "confidence": confidence,
                 "punctuated_word": piece,
                 "speaker": speaker,
                 "_source_text": source_text[previous_end:match.end()],
+                "_language": language,
             }
         )
         previous_end = match.end()
@@ -295,6 +319,7 @@ def _line_to_words(
             _parse_time_str(line.get("start", 0.0)),
             _parse_time_str(line.get("end", 0.0)),
             _speaker_index(line.get("speaker", 1)),
+            language=_language_code(line.get("detected_language")),
         )
 
     if line.is_silence():
@@ -309,12 +334,15 @@ def _line_to_words(
                 float(token.start or 0.0),
                 float(token.end or token.start or 0.0),
                 speaker,
+                confidence=_confidence(getattr(token, "probability", None)),
+                language=_language_code(getattr(token, "detected_language", None)),
             ):
                 if tokens_carry_spacing and words and _continues_word(words[-1], word):
                     whole = words[-1]
                     whole["word"] += word["word"]
                     whole["punctuated_word"] += word["punctuated_word"]
                     whole["end"] = max(float(whole["end"]), float(word["end"]))
+                    whole["confidence"] = min(whole["confidence"], word["confidence"])
                     whole["_source_text"] += word["_source_text"]
                 else:
                     words.append(word)
@@ -324,6 +352,7 @@ def _line_to_words(
         float(getattr(line, "start", 0.0) or 0.0),
         float(getattr(line, "end", 0.0) or 0.0),
         speaker,
+        language=_language_code(getattr(line, "detected_language", None)),
     )
 
 
@@ -587,6 +616,32 @@ class DeepgramAdapter:
         else:
             start = self._last_final_word_end or self._audio_time
             end = start
+        confidences = [float(word.get("confidence") or 0.0) for word in words]
+        alternative: dict[str, Any] = {
+            "transcript": transcript,
+            # The mean word confidence, or 0.0 as soon as one word has none.
+            "confidence": (
+                round(sum(confidences) / len(confidences), 4)
+                if confidences and all(confidences)
+                else 0.0
+            ),
+            "words": [
+                {
+                    key: value
+                    for key, value in word.items()
+                    if not key.startswith("_")
+                }
+                for word in words
+            ],
+        }
+        if self.options.multilingual:
+            counts = Counter(
+                word["_language"] for word in words if word.get("_language")
+            )
+            if counts:
+                alternative["languages"] = [
+                    language for language, _ in counts.most_common()
+                ]
         return {
             "type": "Results",
             "channel_index": [0, 1],
@@ -595,22 +650,7 @@ class DeepgramAdapter:
             "is_final": is_final,
             "speech_final": speech_final,
             "from_finalize": from_finalize,
-            "channel": {
-                "alternatives": [
-                    {
-                        "transcript": transcript,
-                        "confidence": 0.0,
-                        "words": [
-                            {
-                                key: value
-                                for key, value in word.items()
-                                if not key.startswith("_")
-                            }
-                            for word in words
-                        ],
-                    }
-                ]
-            },
+            "channel": {"alternatives": [alternative]},
             "metadata": self._result_metadata(),
         }
 

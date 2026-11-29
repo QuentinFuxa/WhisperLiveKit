@@ -62,7 +62,10 @@ events from WLK's VAC.
 - `language` selects the session language of the configured backend; a region
   tag such as `en-US` is reduced to its language, and `multi` requests language
   detection. A language the backend does not support closes the session.
-- `confidence` is `0.0` and the `languages` field is not sent.
+- `confidence` is the backend's word probability where one exists
+  (LocalAgreement with `faster-whisper` or `whisper`) and `0.0` otherwise.
+  `languages` is sent only for `language=multi`, when the backend reports the
+  language it detected.
 - Endpointing comes from WLK's VAC on the submitted audio, not from a model
   trained for turn detection.
 
