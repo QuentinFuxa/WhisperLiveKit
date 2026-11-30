@@ -17,7 +17,8 @@ The client reconstructs state by:
 1. On ``"snapshot"``: replace all state.
 2. On ``"diff"``:
    - If ``lines_pruned`` > 0: drop that many lines from the front.
-   - Append ``new_lines`` to the end.
+   - Keep the first ``n_lines - len(new_lines)`` lines, drop the rest, then
+     append ``new_lines`` (a changed line is sent again in ``new_lines``).
    - Replace ``buffer_*`` and ``remaining_time_*`` fields.
    - Use ``n_lines`` to verify sync (total expected line count).
 """
