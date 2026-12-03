@@ -11,7 +11,12 @@ display-correctness rules preserved:
   - identical consecutive provisionals are deduped (display noise);
   - the provisional's audio position is the ASR-side ``state.end_buffer``,
     the same fallback the final uses;
-  - a final in the same batch as a buffer suppresses the provisional;
+  - a NON-empty final in the same batch as a buffer suppresses the
+    provisional, while a returned-but-EMPTY stable translation does not —
+    that final has nothing to duplicate, so the draft still emits;
+  - the AlignAtt client's target-language partial reaches the recorder: that
+    backend declares ``provides_drafts`` (its buffer is target text), and the
+    shape is driven here against a fake sidecar, not assumed;
   - with no sink the loop emits nothing (the inert tap is passed on as no
     tap); with a sink the processor's tap reaches the loop.
 
@@ -21,8 +26,11 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from whisperlivekit.caption_events import EventTap
-from whisperlivekit.timed_objects import State, TimedText
+from whisperlivekit.timed_objects import ASRToken, State, TimedText
+from whisperlivekit.translation_alignatt import AlignAttTranslationClient
 from whisperlivekit.translation_processor import run_translation
 
 
@@ -124,6 +132,41 @@ def test_provisional_requires_provides_drafts():
     assert len(provs) == 1 and provs[0].text == "Today we will discuss"
 
 
+def test_provisional_from_the_alignatt_client_reaches_the_recorder():
+    """AlignAtt's buffer is TARGET text, so its partial must be recorded.
+
+    ``AlignAttTranslationClient.process()`` returns ``(None, _buffer())`` while
+    the sidecar streams acceptance: the buffer holds ``_emitted_partial``, the
+    target prefix the sidecar already committed to. Driven here against the
+    fake sidecar from ``test_translation_alignatt`` so the buffer is the real
+    client's (target) text rather than a mock asserting it.
+
+    Fails if the client stops declaring ``provides_drafts`` (the gate then
+    blocks its target partial and the recorder sees only the final), or if a
+    backend's buffer text stops reaching the recorder at all.
+    """
+    pytest.importorskip("websockets")
+    from tests.test_translation_alignatt import FakeSidecar, make_client
+
+    sidecar = FakeSidecar()
+    client = make_client(sidecar)
+    try:
+        log, _ = _run([ASRToken(start=0.0, end=0.4, text="Hello")], client)
+        recorded = [(e.type, e.text) for e in log.events]
+        # 'HELLO' is the client's own buffer text (the sidecar's accepted
+        # target prefix) — the same text state.new_translation_buffer carries.
+        assert recorded == [
+            ("translation_provisional", "HELLO"),
+            ("translation_final", "HELLO [F]"),
+        ], recorded
+    finally:
+        sidecar.stop()
+        client.close()
+
+    # the declaration itself, not just this backend's current behavior
+    assert getattr(AlignAttTranslationClient, "provides_drafts", False) is True
+
+
 def test_provisional_dedupe_identical_consecutive():
     tr = _Tr()
     draft = _tr("Today we will discuss")
@@ -201,6 +244,37 @@ def test_final_suppresses_provisional_in_same_batch():
     tr.next_result = (_tr("Final text."), _tr("partial next"))
     log, _ = _run([object()], tr)
     assert [e.type for e in log.events] == ["translation_final"]
+
+
+def test_empty_stable_translation_does_not_swallow_the_draft():
+    """A draft-capable backend can return an EMPTY stable translation in the
+    same batch as a non-empty translated buffer. That final has nothing to
+    duplicate, so it must not consume the update: the buffer is what the live
+    UI renders, and the recorder has to see the same text.
+
+    Fails if the emission branch keys off ``new_translation is not None``
+    instead of a final with text: observed red at head a634955 —
+    ``state.new_translation_buffer`` held 'bonjour' while the recorder got [].
+    """
+
+    class _EmptyFinalWithDraft:
+        provides_drafts = True
+
+        def insert_tokens(self, tokens):
+            pass
+
+        def process(self):
+            return (TimedText(text=""), TimedText(text="bonjour"))
+
+        def validate_buffer_and_reset(self):
+            return (None, None)
+
+    log, state = _run([object()], _EmptyFinalWithDraft())
+    # the value the live UI renders
+    assert state.new_translation_buffer.text == "bonjour"
+    assert [(e.type, e.text) for e in log.events] == [
+        ("translation_provisional", "bonjour")
+    ]
 
 
 def test_state_still_updated():

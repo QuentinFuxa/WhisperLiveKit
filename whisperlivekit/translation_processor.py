@@ -69,6 +69,13 @@ async def run_translation(queue, translation, state, lock, event_tap=None) -> No
 
             # caption events: finalized translation(s) + provisional draft.
             if event_tap is not None:
+                # Only a final that CARRIES TEXT suppresses the draft in the
+                # same batch — that final is what the draft would duplicate on
+                # screen. A backend may hand back an empty stable translation
+                # as a placeholder next to a non-empty buffer; that empty final
+                # has nothing to duplicate and must not consume the buffer the
+                # live UI is showing.
+                emitted_final = False
                 if new_translation is not None:
                     _items = new_translation if isinstance(new_translation, (list, tuple)) else [new_translation]
                     for _tr in _items:
@@ -78,12 +85,13 @@ async def run_translation(queue, translation, state, lock, event_tap=None) -> No
                                 getattr(_tr, "end", None) or state.end_buffer,
                                 _text,
                             )
-                elif new_translation_buffer is not None:
+                            emitted_final = True
+                if not emitted_final and new_translation_buffer is not None:
                     # A backend can return a provisional buffer with no finalized
-                    # translation (None). Forward the buffer so the display shows
-                    # the provisional draft before the final arrives — but ONLY
-                    # when the backend actually produces drafts (provides_drafts),
-                    # for the reason in the gate above.
+                    # translation (None or an empty one). Forward the buffer so the
+                    # display shows the provisional draft before the final arrives —
+                    # but ONLY when the backend actually produces drafts
+                    # (provides_drafts), for the reason in the gate above.
                     _prov_text = (new_translation_buffer.text or "").strip()
                     if _prov_text and provides_drafts and _prov_text != last_mt_prov:
                         last_mt_prov = _prov_text

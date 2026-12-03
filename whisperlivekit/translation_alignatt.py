@@ -99,7 +99,21 @@ class _Utterance:
 
 
 class AlignAttTranslationClient:
-    """One WebSocket session against alignatt-mt-server (sync, thread-driven)."""
+    """One WebSocket session against alignatt-mt-server (sync, thread-driven).
+
+    ``provides_drafts`` is True because this client's buffer is TARGET-language
+    text, not source: ``_buffer()`` wraps ``_emitted_partial``, the accepted
+    target prefix the sidecar has already committed to (see
+    ``_process_inner``), so the words that went in never come back out of it.
+    That makes it showable as a provisional in the caption stream, unlike the
+    base MLX backend whose buffer holds untranslated source. The capability is
+    declared here so the emission loop reads a fact about the backend instead
+    of guessing from private attributes at the call site.
+    """
+
+    # Display contract: the caption stream's provisional gate
+    # (translation_processor.run_translation) reads this.
+    provides_drafts = True
 
     def __init__(self, engine: AlignAttRemoteEngine, target_language: str,
                  source_language: str | None = None):
