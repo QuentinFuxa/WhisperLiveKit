@@ -1,5 +1,5 @@
 {
-  "benchmark_version": "3.2",
+  "benchmark_version": "3.3",
   "timestamp": "2026-11-21T20:35:24-0800",
   "system_info": {
     "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
@@ -51,12 +51,12 @@
     "rss_peak_bytes": "largest process RSS sampled every 50 ms, including startup; not an exact high-water mark",
     "mlx_peak_bytes": "MLX allocator peak since per-sample reset; separate from RSS, do not add them",
     "quality": "NFC, lowercase, punctuation-normalized WER; Chinese uses CER with whitespace removed",
-    "chrf": "per-row chrF: sacrebleu's CHRF(char_order=6, word_order=0, beta=2) for the translation against the same sentence_id's reference in the target language, whitespace removed and case and punctuation kept; null without a translation hypothesis and reference",
-    "corpus_chrf": "the report's chrF: character n-gram counts summed over every scored row of the language pair, scored once as sacrebleu scores a corpus; the headline quality figure",
-    "avg_chrf": "unweighted mean of the per-row chrf values, kept for inspection only; it overweights short rows and is not corpus chrF",
-    "translation_reference": "reference of the same sentence_id in the target language, joined from the corpus manifest",
-    "final_translation_time_s": "last committed line that first showed a translation, since feed start; paced runs only",
-    "provisional_lead_s": "final_translation_time_s minus first_translation_time_s, so how long drafting ran before the translation settled; null unless the backend drafted provisional text",
+    "chrf": "per-row chrF: sacrebleu's CHRF(char_order=6, word_order=0, beta=2) for the translation against the same sentence_id's reference in the target language, whitespace removed and case and punctuation kept; a reference with an empty translation is a 0% measurement, and null means the row was not scored at all (no reference for the target language, or the row already speaks it)",
+    "corpus_chrf_by_pair": "the report's chrF, keyed by source->target language: character n-gram counts summed over that pair's scored rows, scored once as sacrebleu scores a corpus; n_rows counts the rows that entered, n_unscored the rows with that target language that contributed nothing",
+    "avg_chrf": "unweighted mean of the per-row chrf values, kept for inspection only; it overweights short rows and mixes source languages, and is not corpus chrF",
+    "translation_reference": "reference of the same sentence_id in the target language, joined from the corpus manifest; empty when the row already speaks the target language",
+    "final_translation_time_s": "the moment the last of the row's lines took the translation text the row reports, since feed start, so a revised line moves it to when its final text appeared; paced runs only",
+    "provisional_lead_s": "final_translation_time_s minus the first provisional translation the backend published; null unless the configured backend drafts and the run actually published a draft",
     "asr_call_p95_ms": "last 4096 inference calls per sample, not word latency",
     "model_revisions": "explicit local artifacts are hashed; floating Hub aliases are not resolved"
   },
@@ -73,7 +73,13 @@
     "avg_wer": 0.11952861952861953,
     "weighted_wer": 0.13725490196078433,
     "weighted_cer": null,
-    "corpus_chrf": 8.591371459868263,
+    "corpus_chrf_by_pair": {
+      "en->zh": {
+        "corpus_chrf": 8.591371459868263,
+        "n_rows": 3,
+        "n_unscored": 0
+      }
+    },
     "avg_chrf": 8.571983865128734,
     "first_translation_p95_s": 7.850492528825998,
     "final_translation_p95_s": 7.850492528825998,

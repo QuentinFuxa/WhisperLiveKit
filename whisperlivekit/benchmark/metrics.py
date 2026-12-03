@@ -129,31 +129,50 @@ class BenchmarkReport:
         """Unweighted mean of the per-row chrF values, for inspection.
 
         Not the report's chrF: averaging per-sentence scores overweights short
-        rows. Read :attr:`corpus_chrf` for the score to quote.
+        rows, and one mean over several source languages is a score for none of
+        them. Read :attr:`corpus_chrf_by_pair` for the scores to quote.
         """
         values = [r.chrf for r in self.successful_results if r.chrf is not None]
         return sum(values) / len(values) if values else None
 
     @property
-    def corpus_chrf(self) -> Optional[float]:
-        """chrF over every scored row, from character n-gram counts summed over the pair.
+    def corpus_chrf_by_pair(self) -> Dict[str, Dict[str, Any]]:
+        """Corpus chrF for each (source language, target language) pair.
 
-        This is sacrebleu's corpus score for the language pair: the per-order
-        match counts of each row are added up first and the F-score is taken
-        over the totals. Taking the mean of the per-row scores instead would
-        weight a four-character row like a forty-character one.
+        sacrebleu's corpus score for one pair: the per-order [hypothesis,
+        reference, match] counts of that pair's scored rows are added up first
+        and the F-score is taken over the totals, the way @Goldloli's #482 does
+        it (``corpus_chrf_by_language`` there). Taking the mean of the per-row
+        scores instead would weight a four-character row like a
+        forty-character one, and one figure over every row would score a
+        translation nobody ran: an en->fr row at 100 beside a de->fr row at 0
+        is neither 49.46 nor a score for either pair.
+
+        Each value carries ``n_rows`` (scored rows whose sums entered it) and
+        ``n_unscored`` (rows with this target language that entered nothing:
+        no reference for it, or the row already speaks it). Rows without a
+        target language are the ASR half of the run and appear nowhere here.
         """
         from whisperlivekit.metrics import CHRF_CHAR_ORDER, chrf_score, chrf_statistics
 
-        scored = [r for r in self.successful_results if r.chrf is not None]
-        if not scored:
-            return None
-        totals = [0] * (3 * CHRF_CHAR_ORDER)
-        for result in scored:
+        pairs: Dict[str, Dict[str, Any]] = {}
+        totals: Dict[str, List[int]] = {}
+        for result in self.successful_results:
+            if not result.target_language:
+                continue
+            key = f"{result.language}->{result.target_language}"
+            record = pairs.setdefault(key, {"corpus_chrf": None, "n_rows": 0, "n_unscored": 0})
+            if result.chrf is None:
+                record["n_unscored"] += 1
+                continue
+            record["n_rows"] += 1
+            sums = totals.setdefault(key, [0] * (3 * CHRF_CHAR_ORDER))
             for index, count in enumerate(chrf_statistics(result.translation_reference,
                                                           result.translation)):
-                totals[index] += count
-        return chrf_score(totals)
+                sums[index] += count
+        for key, sums in totals.items():
+            pairs[key]["corpus_chrf"] = chrf_score(sums)
+        return pairs
 
     def percentile(self, field_name, quantile=.95):
         values = sorted(value for r in self.successful_results
@@ -166,7 +185,7 @@ class BenchmarkReport:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            "benchmark_version": "3.2",
+            "benchmark_version": "3.3",
             "timestamp": self.timestamp,
             "system_info": self.system_info,
             "config": {"asr": describe_asr_config(self.backend, self.model_size),
@@ -184,12 +203,12 @@ class BenchmarkReport:
                 "rss_peak_bytes": "largest process RSS sampled every 50 ms, including startup; not an exact high-water mark",
                 "mlx_peak_bytes": "MLX allocator peak since per-sample reset; separate from RSS, do not add them",
                 "quality": "NFC, lowercase, punctuation-normalized WER; Chinese uses CER with whitespace removed",
-                "chrf": "per-row chrF: sacrebleu's CHRF(char_order=6, word_order=0, beta=2) for the translation against the same sentence_id's reference in the target language, whitespace removed and case and punctuation kept; null without a translation hypothesis and reference",
-                "corpus_chrf": "the report's chrF: character n-gram counts summed over every scored row of the language pair, scored once as sacrebleu scores a corpus; the headline quality figure",
-                "avg_chrf": "unweighted mean of the per-row chrf values, kept for inspection only; it overweights short rows and is not corpus chrF",
-                "translation_reference": "reference of the same sentence_id in the target language, joined from the corpus manifest",
-                "final_translation_time_s": "last committed line that first showed a translation, since feed start; paced runs only",
-                "provisional_lead_s": "final_translation_time_s minus first_translation_time_s, so how long drafting ran before the translation settled; null unless the backend drafted provisional text",
+                "chrf": "per-row chrF: sacrebleu's CHRF(char_order=6, word_order=0, beta=2) for the translation against the same sentence_id's reference in the target language, whitespace removed and case and punctuation kept; a reference with an empty translation is a 0% measurement, and null means the row was not scored at all (no reference for the target language, or the row already speaks it)",
+                "corpus_chrf_by_pair": "the report's chrF, keyed by source->target language: character n-gram counts summed over that pair's scored rows, scored once as sacrebleu scores a corpus; n_rows counts the rows that entered, n_unscored the rows with that target language that contributed nothing",
+                "avg_chrf": "unweighted mean of the per-row chrf values, kept for inspection only; it overweights short rows and mixes source languages, and is not corpus chrF",
+                "translation_reference": "reference of the same sentence_id in the target language, joined from the corpus manifest; empty when the row already speaks the target language",
+                "final_translation_time_s": "the moment the last of the row's lines took the translation text the row reports, since feed start, so a revised line moves it to when its final text appeared; paced runs only",
+                "provisional_lead_s": "final_translation_time_s minus the first provisional translation the backend published; null unless the configured backend drafts and the run actually published a draft",
                 "asr_call_p95_ms": "last 4096 inference calls per sample, not word latency",
                 "model_revisions": "explicit local artifacts are hashed; floating Hub aliases are not resolved",
             },
@@ -206,7 +225,7 @@ class BenchmarkReport:
                 "avg_wer": self.avg_wer,
                 "weighted_wer": self.weighted_wer,
                 "weighted_cer": self.weighted_cer,
-                "corpus_chrf": self.corpus_chrf,
+                "corpus_chrf_by_pair": self.corpus_chrf_by_pair,
                 "avg_chrf": self.avg_chrf,
                 "first_translation_p95_s": self.percentile("first_translation_time_s"),
                 "final_translation_p95_s": self.percentile("final_translation_time_s"),
@@ -330,6 +349,18 @@ def drafts_provisional_text(config: Dict[str, Any]) -> bool:
     if backend in _ALWAYS_DRAFTING_BACKENDS:
         return True
     return backend in _SIMULTANEOUS_MLX_BACKENDS and bool(config.get("mlx_llm_mt_simultaneous", False))
+
+
+def same_language(source: str, target: str) -> bool:
+    """Whether a row already speaks the language it would be translated into.
+
+    The FLEURS manifest is parallel, so every Chinese row has a Chinese
+    sibling: under a Chinese target the join offers such a row its own text,
+    and scoring it would report chrF 100 for a translation that never happened.
+    Codes are compared as written, which is what the manifest and
+    ``--target-language`` both use.
+    """
+    return bool(source) and source == target
 
 
 def describe_translation_config(config: Dict[str, Any],

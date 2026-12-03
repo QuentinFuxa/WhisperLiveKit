@@ -42,18 +42,27 @@ publishing a comparison. Keep downloads outside measured runs.
 
 ## Measurements
 
-JSON schema 3.2 includes hypotheses, references, WER/CER edit counts, errors,
+JSON schema 3.3 includes hypotheses, references, WER/CER edit counts, errors,
 audio hashes, effective configuration, dependency versions, hardware, source
 commit and dirty state. It adds the translation half of an
 audio-to-translation run: `target_language`, `translation`,
 `translation_reference`, `chrf`, `final_translation_time_s` and
-`provisional_lead_s` per row, `corpus_chrf` in the summary, and both halves of
-the configuration — `config.asr` with the backend and model that recognized the
-audio, `config.translation` with the source languages, target language, backend
-and model that translated it. Analyzer scripts under
+`provisional_lead_s` per row, `corpus_chrf_by_pair` in the summary, and both
+halves of the configuration — `config.asr` with the backend and model that
+recognized the audio, `config.translation` with the source languages, target
+language, backend and model that translated it. Analyzer scripts under
 `benchmarks/evaluations/` remain pinned to the 3.1 reports they were written for.
 Separate startup/warmup records do not contribute to measured quality or
 latency. All measured repetitions retain their sample IDs.
+
+Schema 3.3 replaces 3.2's single `summary.corpus_chrf` with
+`summary.corpus_chrf_by_pair`, keyed `source->target` and carrying `corpus_chrf`,
+`n_rows` and `n_unscored` for each pair; a 3.2 report's one figure is the score
+of the one pair it ran, and a mixed-language run's must be recomputed. It also
+changes three row-level meanings: a reference with an empty `translation` scores
+`0` instead of `null`, `final_translation_time_s` follows a revised line to the
+text the row reports, and `provisional_lead_s` is null unless a draft was
+actually published. The terminal summary prints one corpus chrF line per pair.
 
 Paced audio packets are sent when their final sample becomes available, using
 absolute deadlines. Processing and scheduler delays do not accumulate into
@@ -172,7 +181,11 @@ wlk bench --backend nemotron-mlx-asr --languages en --target-language zh \
 FLEURS is parallel, so the manifest load joins rows on `sentence_id`: an English
 recording's translation reference is the row of the same ID in the target
 language. No second corpus and no download. A row whose ID has no
-target-language sibling scores `null` instead of borrowing a reference.
+target-language sibling scores `null` instead of borrowing a reference, and so
+does a row that already speaks the target language: the join offers every
+Chinese row a Chinese reference under a Chinese target, and scoring a row
+against its own text would report chrF 100 for a translation nobody ran. Those
+rows stay in the report, counted as `n_unscored` in their pair.
 
 - **Translation:** the translation text of each committed line, joined. When no
   committed line carries one, the row falls back to the in-flight buffer, and on
@@ -185,24 +198,37 @@ target-language sibling scores `null` instead of borrowing a reference.
   character n-gram F-beta of the translation against the same `sentence_id`'s
   reference in the target language, with whitespace removed and case and
   punctuation kept. It scores ASR and MT together, so ASR errors flow into it.
-  The summary's `corpus_chrf` is the number to quote: sacrebleu's corpus score
-  for the pair, from the n-gram counts summed over every scored row. The per-row
-  `chrf` and their unweighted mean `avg_chrf` stay for inspection; a mean of
-  per-sentence scores is not a corpus score. The per-row value is null on a row
-  with no translation hypothesis or no translation reference.
+  The figure to quote is the summary's `corpus_chrf_by_pair`, one entry per
+  source/target pair: sacrebleu's corpus score for that pair, from the n-gram
+  counts summed over its scored rows. One row per pair is that row's score; a
+  run that feeds several source languages into one target gets one score each,
+  because a single figure over all of them is a score for none of them (an
+  en->fr row at 100 beside a de->fr row at 0 is not 49.46). The summing and the
+  per-pair keying are @Goldloli's method in #482 (`corpus_chrf_by_language`
+  there), carried across with attribution. The per-row `chrf` and their
+  unweighted mean `avg_chrf` stay for inspection; a mean of per-sentence scores
+  is not a corpus score.
+- **chrF null versus zero:** a row with a reference and an empty final output
+  scores **0**: a dropped translation is a measurement, and it has to show up in
+  its pair's corpus score. A row with no reference for the target language is
+  `null` and unscored, which is a different statement from a score of zero.
 - **First translation:** delay from feed start to the first provisional or
   committed translation. Paced runs only, like first visible text.
-- **Final translation:** the last committed line that first showed a
-  translation, also from feed start. A translation that keeps growing on one
-  line does not move it.
-- **Provisional lead:** final minus first translation time, so how long drafting
-  ran before the translation settled. It is null unless the **configured
-  backend drafts** — the default `nllb`, the alignatt server, or MLX with
-  `mlx_llm_mt_simultaneous` — which is the same convention as a null CER for
-  English: a property of the run, not a missing measurement. Those are all the
-  backends `--translation-backend` accepts, so a null here means the run's
-  translator did not draft: the MLX segment path returns completed sentences
-  only, and whatever source text it leaves in the buffer is not read as a draft.
+- **Final translation:** when the row's last line took the translation text the
+  row reports, also from feed start. A line whose translation is revised later
+  moves it to when the final text appeared; text that keeps growing inside one
+  snapshot does not move it again until the next change.
+- **Provisional lead:** final translation time minus the first provisional
+  translation the backend published, so how long drafting ran before the
+  translation settled. It is null unless the **configured backend drafts** — the
+  default `nllb`, the alignatt server, or MLX with `mlx_llm_mt_simultaneous` —
+  which is the same convention as a null CER for English: a property of the run,
+  not a missing measurement. Those are all the backends `--translation-backend`
+  accepts, so a null here means the run's translator did not draft: the MLX
+  segment path returns completed sentences only, and whatever source text it
+  leaves in the buffer is not read as a draft. A drafting backend that finishes
+  a short sample without ever publishing a draft also reports null — there was
+  no provisional translation for the lead to measure.
 
 An audio-to-translation run measures the whole cascade on the emitted output; it
 does not isolate the translation commit policy. The **realizable commit

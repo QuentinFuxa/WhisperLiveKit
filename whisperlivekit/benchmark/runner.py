@@ -15,6 +15,7 @@ from whisperlivekit.benchmark.metrics import (
     describe_translation_config,
     drafts_provisional_text,
     get_system_info,
+    same_language,
 )
 from whisperlivekit.benchmark.resources import ResourceMonitor
 
@@ -123,16 +124,25 @@ class BenchmarkRunner:
             return result
         kwargs = {**harness_kwargs, "lan": sample.language}
         feed_started = None
-        # First moment each committed line showed a translation: one half of the
-        # translation latency, taken with whether the backend drafts above.
+        # The text each line currently shows, and the moment it took that text:
+        # a line whose translation is revised later has to time the text the row
+        # reports, not the first translation that line ever showed.
+        line_translation_text = {}
         line_translation_times = {}
+        # First provisional translation the backend published. A drafting
+        # backend can finish a short sample without publishing one, and then the
+        # lead it would license does not exist.
+        first_provisional_time_s = None
 
         def observe(state):
+            nonlocal first_provisional_time_s
             if state.translation_error and state.translation_error not in result.translation_errors:
                 result.translation_errors.append(state.translation_error)
             if self.speed != 1:
                 return
             elapsed = time.perf_counter() - feed_started
+            if first_provisional_time_s is None and state.buffer_translation:
+                first_provisional_time_s = elapsed
             if state.committed_text and result.first_text_time_s is None:
                 result.first_text_time_s = elapsed
             if state.text and result.first_visible_time_s is None:
@@ -142,8 +152,13 @@ class BenchmarkRunner:
             ):
                 result.first_translation_time_s = elapsed
             for line in state.lines:
-                if _line_translation(line):
-                    line_translation_times.setdefault(str(line.get("start")), elapsed)
+                text = _line_translation(line)
+                if not text:
+                    continue
+                start = str(line.get("start"))
+                if line_translation_text.get(start) != text:
+                    line_translation_text[start] = text
+                    line_translation_times[start] = elapsed
 
         monitor = ResourceMonitor()
         try:
@@ -188,10 +203,12 @@ class BenchmarkRunner:
                                               or harness.state.buffer_translation)
                         if line_translation_times:
                             result.final_translation_time_s = max(line_translation_times.values())
-                        if drafting_backend and result.first_translation_time_s is not None \
+                        if drafting_backend and first_provisional_time_s is not None \
                                 and result.final_translation_time_s is not None:
-                            result.provisional_lead_s = (result.final_translation_time_s
-                                                         - result.first_translation_time_s)
+                            # A draft that arrived after the final text gave the
+                            # reader nothing, so the lead is zero, never negative.
+                            result.provisional_lead_s = max(
+                                result.final_translation_time_s - first_provisional_time_s, 0.0)
                     metrics = harness.metrics
                     result.processing_time_s = metrics.total_processing_time_s
                     result.rtf = result.processing_time_s / sample.duration if sample.duration > 0 else None
@@ -201,9 +218,13 @@ class BenchmarkRunner:
                     result.timing_valid, result.timing_monotonic = state.timing_valid, state.timing_monotonic
             if result.translation_errors:
                 raise RuntimeError("Translation failed: " + "; ".join(result.translation_errors))
-            if result.target_language:
+            if result.target_language and not same_language(sample.language, result.target_language):
                 result.translation_reference = sample.translation_references.get(result.target_language, "")
-                if result.translation.strip() and result.translation_reference.strip():
+                if result.translation_reference.strip():
+                    # A reference with an empty final output is a 0% measurement,
+                    # not a missing one: a dropped translation has to show up in
+                    # the pair's corpus score. A row with no reference for the
+                    # target language is not scored at all.
                     result.chrf = compute_chrf(result.translation_reference, result.translation)
             if sample.reference.strip():
                 if sample.language in {"zh", "cmn", "ja", "yue"}:

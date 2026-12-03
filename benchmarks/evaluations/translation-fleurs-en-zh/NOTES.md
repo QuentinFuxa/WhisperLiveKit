@@ -1,6 +1,6 @@
 # Audio-to-translation demonstration run
 
-Two schema 3.2 reports from the same machine (Apple Silicon, M-series, macOS),
+Two schema 3.3 reports from the same machine (Apple Silicon, M-series, macOS),
 made to show the `sentence_id` join, the chrF score and the translation latency
 fields on a real cascade, not to measure either backend.
 
@@ -63,13 +63,19 @@ samples of 7.2, 9.72 and 8.66 s, and the three Chinese references.
 ## What the numbers do and do not say
 
 chrF here is sacrebleu's, `CHRF(char_order=6, word_order=0, beta=2)`, and the
-figure to quote is the summary's `corpus_chrf`: the n-gram counts summed over
-all three rows and scored once, as sacrebleu scores a corpus.
+figure to quote is the summary's `corpus_chrf_by_pair` entry for this run's one
+source/target pair, `en->zh`: the n-gram counts summed over all three rows and
+scored once, as sacrebleu scores a corpus.
 
-| Report | `corpus_chrf` | Per-row `chrf` | `avg_chrf` |
+| Report | `corpus_chrf_by_pair["en->zh"]` | Per-row `chrf` | `avg_chrf` |
 |---|---|---|---|
-| `report.json` | 8.59 | 5.58, 14.67, 5.46 | 8.57 |
-| `report-simultaneous.json` | 9.32 | 8.76, 14.76, 5.49 | 9.67 |
+| `report.json` | 8.59 (3 scored rows) | 5.58, 14.67, 5.46 | 8.57 |
+| `report-simultaneous.json` | 9.32 (3 scored rows) | 8.76, 14.76, 5.49 | 9.67 |
+
+Both files were re-serialized at schema 3.3 from the rows they already record,
+so they carry the per-pair summary the code now writes; no audio was re-run and
+no measurement in this note changed. Every row payload is byte-identical to the
+3.2 file, and the pair figure is the 3.2 `corpus_chrf` value unchanged.
 
 The two aggregations are different numbers, which is the reason the summary
 carries both: `avg_chrf` is the unweighted mean of the per-row scores and stays
@@ -93,8 +99,8 @@ chrF that also lowercased and stripped punctuation.
 
 `provisional_lead_s` is null on all three rows of `report.json` and 1.36, 8.80
 and 6.84 s in `report-simultaneous.json`: the field needs a backend that drafts
-provisional text, so a null there is a property of the run, not a missing
-measurement. The drafting run shows the intended shape — on `fleurs_en_1921`
+provisional text *and* a run that published a draft, so a null there is a
+property of the run, not a missing measurement. The drafting run shows the intended shape — on `fleurs_en_1921`
 first translation at 2.45 s and final at 11.25 s inside a 9.72 s sample, with
 `final_translation_time_s >= first_translation_time_s` on every row.
 
