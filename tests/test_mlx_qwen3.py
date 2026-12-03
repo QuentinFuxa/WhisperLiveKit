@@ -310,6 +310,21 @@ def test_a_rewritten_span_is_appended_at_a_unit_boundary(
     assert glued not in held + delta
 
 
+@pytest.mark.parametrize(("held", "candidate"), [
+    ("very", "very very good"),
+    ("人", "人人都知道"),
+])
+def test_repetitions_survive_preview_and_final_commit(native, held, candidate):
+    online = MlxQwen3AsrOnlineProcessor(shared_asr())
+    native.script.append((candidate, held))
+    online.insert_audio_chunk(np.zeros(32000), 2.0)
+    committed, _ = online.process_iter()
+    assert text(committed) == held
+    assert text(committed) + online.get_buffer().text == candidate
+    final, _ = online.finish()
+    assert text(committed + final) == candidate
+
+
 def test_a_rewrite_that_keeps_the_last_held_word_does_not_repeat_it():
     # 1913's candidate keeps 'du' across the rewrite. Appending from the unit
     # count alone would send 'du' twice; a candidate unit equal to the last held

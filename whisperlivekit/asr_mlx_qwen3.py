@@ -137,6 +137,12 @@ def _append_only_delta(held: str, candidate: str) -> str:
     ``danss se trouvent``. A shared prefix that ends inside the held text is the
     common case, not an error: it means the model revised, not extended.
     """
+    if candidate.startswith(held):
+        suffix = candidate[len(held):]
+        # A new word or CJK character can legitimately repeat the previous one.
+        if not held or not suffix or suffix[0].isspace() or _CJK_UNIT_RE.match(suffix):
+            return suffix
+
     held_units = _split_text_units(held)
     candidate_units = _split_text_units(candidate)
     start = len(held_units)
