@@ -193,7 +193,13 @@ rows stay in the report, counted as `n_unscored` in their pair.
   the settled one, so the scored text can be a draft. The run's
   `config.translation` says which translator ran, and a non-null
   `provisional_lead_s` says that run drafted; a fallback draft is scored as it
-  stood at end of stream.
+  stood at end of stream. The fallback is taken only for target-language text: a
+  segment backend leaves the sentence it is still translating in the buffer, and
+  untranslated source is not a translation, so such a row reports what its
+  committed lines carry or nothing at all — never the source sentence in its own
+  language. A buffer counts as target text unless, once case, punctuation and
+  whitespace are removed, it is contained in the recognized source or contains
+  it, which is what an echo of that sentence looks like.
 - **chrF:** sacrebleu's chrF, `CHRF(char_order=6, word_order=0, beta=2)`: the
   character n-gram F-beta of the translation against the same `sentence_id`'s
   reference in the target language, with whitespace removed and case and
@@ -213,7 +219,10 @@ rows stay in the report, counted as `n_unscored` in their pair.
   its pair's corpus score. A row with no reference for the target language is
   `null` and unscored, which is a different statement from a score of zero.
 - **First translation:** delay from feed start to the first provisional or
-  committed translation. Paced runs only, like first visible text.
+  committed translation. Source text in the buffer does not count: a backend
+  that echoes the sentence it is still translating has published no translation
+  at that moment, so the clock starts at the first committed line translation or
+  the first target-language draft. Paced runs only, like first visible text.
 - **Final translation:** when the row's last line took the translation text the
   row reports, also from feed start. A line whose translation is revised later
   moves it to when the final text appeared; text that keeps growing inside one
@@ -223,12 +232,13 @@ rows stay in the report, counted as `n_unscored` in their pair.
   translation settled. It is null unless the **configured backend drafts** — the
   default `nllb`, the alignatt server, or MLX with `mlx_llm_mt_simultaneous` —
   which is the same convention as a null CER for English: a property of the run,
-  not a missing measurement. Those are all the backends `--translation-backend`
-  accepts, so a null here means the run's translator did not draft: the MLX
-  segment path returns completed sentences only, and whatever source text it
-  leaves in the buffer is not read as a draft. A drafting backend that finishes
-  a short sample without ever publishing a draft also reports null — there was
-  no provisional translation for the lead to measure.
+  not a missing measurement. A backend name is necessary but not sufficient: the
+  draft also has to be target text, because a drafting backend can leave the
+  source sentence in the buffer, and a lead timed from that reports a translation
+  the reader never had. A row whose buffer only ever held its source therefore
+  reports null, and so does a drafting backend that finishes a short sample
+  without ever publishing a draft — there was no provisional translation for the
+  lead to measure.
 
 An audio-to-translation run measures the whole cascade on the emitted output; it
 does not isolate the translation commit policy. The **realizable commit

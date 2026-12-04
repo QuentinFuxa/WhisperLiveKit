@@ -337,7 +337,9 @@ async def test_a_non_drafting_backend_leaves_the_provisional_lead_null(tmp_path,
     result = await runner._run_sample(sample, config, compute_wer)
     assert result.status == "ok"
     assert result.first_translation_time_s is not None and result.final_translation_time_s is not None
-    assert result.final_translation_time_s > result.first_translation_time_s
+    # The buffer held "Hello", the source sentence, so the first translation is
+    # the one the committed lines took: the two endpoints are the same moment.
+    assert result.first_translation_time_s == result.final_translation_time_s
     assert result.provisional_lead_s is None
     # The sidecar backend drafts, which is the answer the lead is gated on.
     assert drafts_provisional_text({**config, "translation_backend": "alignatt"})
@@ -359,6 +361,109 @@ async def test_the_nllb_backend_reports_a_measured_provisional_lead(tmp_path, mo
     assert result.provisional_lead_s == pytest.approx(
         result.final_translation_time_s - result.first_translation_time_s)
     assert result.provisional_lead_s > 0
+
+
+@pytest.mark.asyncio
+async def test_a_source_buffer_alone_reports_no_translation_and_no_first_time(
+        tmp_path, monkeypatch):
+    """The maintainer's case: English source in the buffer is not a zh translation."""
+    from whisperlivekit.benchmark.metrics import BenchmarkReport, drafts_provisional_text
+
+    hello = {"start": "0:00:00.00", "text": "Hello", "translation": ""}
+    sample, runner, compute_wer = _cascade_run(monkeypatch, tmp_path,
+                                               schedule=[(1.0, [hello], "Hello")])
+    # nllb drafts in principle, so "the backend does not draft" cannot be what
+    # keeps the source sentence out of the report: its buffer held source here.
+    config = dict(transcription=False, pcm_input=True, target_language="zh",
+                  translation_backend="nllb", nllb_backend="transformers", nllb_size="600M")
+    result = await runner._run_sample(sample, config, compute_wer)
+    assert result.status == "ok"
+    assert result.translation == ""
+    assert result.translation_reference == "你好世界"
+    # A reference with no translation is a 0% measurement, not an unscored row.
+    assert result.chrf == 0.0
+    # Nothing was translated, so no translation clock started and there is no lead.
+    assert result.first_translation_time_s is None
+    assert result.final_translation_time_s is None
+    assert result.provisional_lead_s is None
+    assert drafts_provisional_text(result.effective_config)
+    report = BenchmarkReport("whisper", "tiny", results=[result])
+    assert report.corpus_chrf_by_pair["en->zh"]["corpus_chrf"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_source_text_in_the_buffer_does_not_time_a_translation_that_arrives_later(
+        tmp_path, monkeypatch):
+    """The buffer pinned the first translation at 1.0 s and invented a 3.0 s lead."""
+    hello = {"start": "0:00:00.00", "text": "Hello", "translation": ""}
+    translated = {**hello, "translation": "你好"}
+    sample, runner, compute_wer = _cascade_run(monkeypatch, tmp_path, schedule=[
+        (1.0, [hello], "Hello"),
+        (4.0, [translated], ""),
+    ])
+    config = dict(transcription=False, pcm_input=True, target_language="zh",
+                  translation_backend="nllb", nllb_backend="transformers", nllb_size="600M")
+    result = await runner._run_sample(sample, config, compute_wer)
+    assert result.status == "ok"
+    assert result.translation == "你好"
+    assert result.chrf > 0
+    # The translation arrived at 4.0 s; the English buffer left earlier added nothing.
+    assert result.first_translation_time_s == pytest.approx(4.0)
+    assert result.final_translation_time_s == pytest.approx(4.0)
+    assert result.provisional_lead_s is None
+
+
+@pytest.mark.asyncio
+async def test_a_target_language_draft_in_the_buffer_is_still_the_translation(
+        tmp_path, monkeypatch):
+    """The rule rejects the source's language, not the buffer as a channel."""
+    hello = {"start": "0:00:00.00", "text": "Hello", "translation": ""}
+    sample, runner, compute_wer = _cascade_run(monkeypatch, tmp_path, schedule=[
+        (1.0, [hello], "你"),
+        (2.0, [hello], "你好"),
+    ])
+    config = dict(transcription=False, pcm_input=True, target_language="zh",
+                  translation_backend="nllb", nllb_backend="transformers", nllb_size="600M")
+    result = await runner._run_sample(sample, config, compute_wer)
+    assert result.status == "ok"
+    # No committed line carries a translation, so the buffer draft is the row's text.
+    assert result.translation == "你好"
+    assert result.chrf is not None and result.chrf > 0
+    # The draft started the clock at 1.0 s, which is what it is for.
+    assert result.first_translation_time_s == pytest.approx(1.0)
+
+
+@pytest.mark.asyncio
+async def test_a_buffer_holding_part_of_the_source_is_not_a_translation(tmp_path, monkeypatch):
+    """A segment backend's buffer holds the pending segment, which is source text."""
+    hello = {"start": "0:00:00.00", "text": "Hello"}
+    world = {"start": "0:00:02.00", "text": "World"}
+    sample, runner, compute_wer = _cascade_run(monkeypatch, tmp_path,
+                                               schedule=[(1.0, [hello, world], "World")])
+    config = dict(transcription=False, pcm_input=True, target_language="zh",
+                  translation_backend="nllb", nllb_backend="transformers", nllb_size="600M")
+    result = await runner._run_sample(sample, config, compute_wer)
+    assert result.status == "ok"
+    # "World" is the second word of "Hello World", not a Chinese translation of it.
+    assert result.translation == ""
+    assert result.first_translation_time_s is None
+    assert result.chrf == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_buffer_ahead_of_the_committed_lines_is_not_a_translation(tmp_path, monkeypatch):
+    """Source in the buffer can be longer than the lines ASR has committed."""
+    hello = {"start": "0:00:00.00", "text": "Hello"}
+    sample, runner, compute_wer = _cascade_run(monkeypatch, tmp_path,
+                                               schedule=[(1.0, [hello], "Hello World")])
+    config = dict(transcription=False, pcm_input=True, target_language="zh",
+                  translation_backend="nllb", nllb_backend="transformers", nllb_size="600M")
+    result = await runner._run_sample(sample, config, compute_wer)
+    assert result.status == "ok"
+    # The buffer opens with the committed line, so it is that sentence, not a draft.
+    assert result.translation == ""
+    assert result.first_translation_time_s is None
+    assert result.chrf == 0.0
 
 
 @pytest.mark.asyncio

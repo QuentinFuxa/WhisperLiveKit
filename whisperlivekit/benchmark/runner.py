@@ -36,6 +36,45 @@ def _committed_translation(lines) -> str:
     return " ".join(text for text in (_line_translation(line) for line in lines) if text)
 
 
+def _is_source_echo(text: str, source_text: str) -> bool:
+    """Whether text offered as a translation is the source sentence itself.
+
+    A segment backend leaves the sentence it is about to translate in
+    ``buffer_translation`` while it waits for the boundary that completes the
+    segment, so that buffer speaks the source language. Timing or scoring it
+    reports English source as a Chinese translation and credits a lead the
+    reader never had. The backend's name cannot decide this on its own, because
+    a drafting backend's buffer can hold source text too. Normalized characters
+    are what separates the two: text the source contains, or that contains the
+    whole source, is the same sentence, so it is not target text. A translation
+    that equals its source word for word (a short sentence of shared loanwords)
+    is read the same way: the row reports no translation rather than its source.
+    """
+    from whisperlivekit.metrics import normalize_text
+
+    spoken = "".join(normalize_text(source_text).split())
+    written = "".join(normalize_text(text).split())
+    if not spoken or not written:
+        return False
+    return written in spoken or spoken in written
+
+
+def _published_draft(state) -> str:
+    """The target-language draft the buffer holds, or "" when it holds source text."""
+    buffer = state.buffer_translation or ""
+    return "" if _is_source_echo(buffer, state.text) else buffer
+
+
+def _reported_translation(state) -> str:
+    """The translation a row reports: its committed line text, else the buffer.
+
+    The buffer is the fallback for a drafting backend whose last snapshot
+    carries provisional target text only. Untranslated source text there is not
+    a translation, so such a row reports none.
+    """
+    return _committed_translation(state.lines) or _published_draft(state)
+
+
 class BenchmarkRunner:
     def __init__(
         self, backend: str = "auto", model_size: str = "base",
@@ -141,14 +180,17 @@ class BenchmarkRunner:
             if self.speed != 1:
                 return
             elapsed = time.perf_counter() - feed_started
-            if first_provisional_time_s is None and state.buffer_translation:
+            # Untranslated source in the buffer is not a draft: nothing was
+            # translated at this moment, so it starts no translation clock.
+            draft = _published_draft(state)
+            if first_provisional_time_s is None and draft:
                 first_provisional_time_s = elapsed
             if state.committed_text and result.first_text_time_s is None:
                 result.first_text_time_s = elapsed
             if state.text and result.first_visible_time_s is None:
                 result.first_visible_time_s = elapsed
             if result.first_translation_time_s is None and (
-                state.buffer_translation or any(line.get("translation") for line in state.lines)
+                draft or any(line.get("translation") for line in state.lines)
             ):
                 result.first_translation_time_s = elapsed
             for line in state.lines:
@@ -199,8 +241,7 @@ class BenchmarkRunner:
                     finally:
                         result.wall_time_s = time.perf_counter() - feed_started
                         result.hypothesis = harness.state.committed_text or harness.state.text
-                        result.translation = (_committed_translation(harness.state.lines)
-                                              or harness.state.buffer_translation)
+                        result.translation = _reported_translation(harness.state)
                         if line_translation_times:
                             result.final_translation_time_s = max(line_translation_times.values())
                         if drafting_backend and first_provisional_time_s is not None \
