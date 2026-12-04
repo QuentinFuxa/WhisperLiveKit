@@ -492,6 +492,57 @@ async def test_pause_in_audio_commits_each_sentence_once(native):
     assert processor.state.buffer_transcription.text == ''
 
 
+@pytest.mark.asyncio
+async def test_a_case_only_redecode_keeps_a_repeated_word_through_finalization(native):
+    """A finalize decode that changes only capitalization keeps a repeated word.
+
+    held      = 'The report measures that'
+    candidate = 'the report measures that that committee'
+
+    The candidate extends the held text and differs from it only in the case of
+    its first letter. Read as a rewrite, the unit guard takes the second `that`
+    for a repeat of the last held unit and the client ends up with `that
+    committee`; comparing the shared prefix without case keeps it.
+    """
+    processor = _audio_processor(MlxQwen3AsrOnlineProcessor(shared_asr()))
+    native.script += [('The report measures that', 'The report measures that')]
+    native.finals += ['the report measures that that committee']
+    await _drive(processor, [
+        np.zeros(2 * 16000, dtype=np.float32),
+        Silence(start=2.0, is_starting=True),
+    ])
+
+    assert processor.processing_error is None
+    assert text(processor.state.tokens) == 'The report measures that that committee'
+    assert processor.state.buffer_transcription.text == ''
+
+
+@pytest.mark.asyncio
+async def test_an_insertion_inside_the_held_text_is_not_sent_twice(native):
+    """A re-decode that inserts words inside the held text re-sends no held span.
+
+    held      = 'alpha beta delta echo'
+    candidate = 'alpha beta xray yankee delta echo foxtrot'
+
+    Counting held units and appending the candidate's units beyond them lands
+    inside the re-stated tail, so the client reads `delta echo` twice and cannot
+    take it back; the append has to start past the run the client already holds.
+    """
+    processor = _audio_processor(MlxQwen3AsrOnlineProcessor(shared_asr()))
+    native.script += [('alpha beta delta echo', 'alpha beta delta echo')]
+    native.finals += ['alpha beta xray yankee delta echo foxtrot']
+    await _drive(processor, [
+        np.zeros(2 * 16000, dtype=np.float32),
+        Silence(start=2.0, is_starting=True),
+    ])
+
+    assert processor.processing_error is None
+    client = text(processor.state.tokens)
+    assert client == 'alpha beta delta echo foxtrot'
+    assert client.count('delta echo') == 1
+    assert processor.state.buffer_transcription.text == ''
+
+
 def _audio_processor(transcription) -> AudioProcessor:
     processor = object.__new__(AudioProcessor)
     processor.args = SimpleNamespace(asr_coalesce_min_s=0.0, diarization=False)

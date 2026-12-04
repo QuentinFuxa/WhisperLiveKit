@@ -14,7 +14,8 @@ be a prefix of ``text`` nor monotone across chunks (upstream issue #31), so a
 candidate that revises text clients already hold is appended to it instead of
 aborting the session. Committed tokens are append-only downstream, so the old
 wording stays and only the candidate's units beyond the ones clients hold are
-sent; aligning that append on units keeps two words from being glued together.
+sent; aligning that append on units keeps two words from being glued together,
+and a run of units a client already renders is not sent a second time.
 """
 from __future__ import annotations
 
@@ -136,8 +137,20 @@ def _append_only_delta(held: str, candidate: str) -> str:
     a rewritten span used to reach the client as ``montagnesD'une`` or
     ``danss se trouvent``. A shared prefix that ends inside the held text is the
     common case, not an error: it means the model revised, not extended.
+
+    Two re-decodes of text the client already renders decide what may follow.
+    A candidate that extends ``held`` contributes everything after it, compared
+    without case for the same reason ``_common_prefix_length`` is. A candidate
+    that instead rewrites ``held`` cannot send a run of units the client already
+    shows a second time, so the append starts past such a run.
     """
-    if candidate.startswith(held):
+    # Case at a segment start is not a revision: a window re-decode capitalises
+    # the first word of the same sentence, and only the case-sensitive reading
+    # treats that as a rewrite, after which the unit guard drops a word the
+    # candidate repeated at the seam (`The report measures that` + `the report
+    # measures that that committee` lost the second `that`).
+    extends = _common_prefix_length(held, candidate) == len(held)
+    if extends:
         suffix = candidate[len(held):]
         # A new word or CJK character can legitimately repeat the previous one.
         if not held or not suffix or suffix[0].isspace() or _CJK_UNIT_RE.match(suffix):
@@ -152,6 +165,14 @@ def _append_only_delta(held: str, candidate: str) -> str:
            and candidate_units[start].strip().casefold()
            == held_units[-1].strip().casefold()):
         start += 1
+    if not extends:
+        # An insertion inside the held text shifts the unit count, so the append
+        # starts inside the region the client renders and sends that region
+        # again (`alpha beta delta echo` + `alpha beta xray yankee delta echo
+        # foxtrot` re-sent `delta echo`). Start past a run of held units instead.
+        resent = _held_span_length(held_units, candidate_units[start:])
+        if resent > 1:
+            start += resent
     delta = "".join(candidate_units[start:])
     if not delta or not held or held[-1].isspace() or delta[0].isspace():
         return delta
@@ -159,6 +180,31 @@ def _append_only_delta(held: str, candidate: str) -> str:
         # CJK runs without separators; a space would split the sentence.
         return delta
     return " " + delta
+
+
+def _held_span_length(held_units: list[str], append_units: list[str]) -> int:
+    """Leading units of ``append_units`` that ``held_units`` already shows.
+
+    The longest run of ``append_units`` at its head that appears contiguously in
+    ``held_units``, compared without case. A run of one unit can be a single word
+    legitimately repeating at a seam; two or more consecutive units are a span
+    the client already renders, so the caller decides by the length.
+    """
+    held_keys = [unit.strip().casefold() for unit in held_units]
+    append_keys = [unit.strip().casefold() for unit in append_units]
+    longest = 0
+    for offset in range(len(held_keys)):
+        length = 0
+        while (
+            length < len(append_keys)
+            and offset + length < len(held_keys)
+            # A whitespace-only unit carries no text the client holds.
+            and append_keys[length]
+            and append_keys[length] == held_keys[offset + length]
+        ):
+            length += 1
+        longest = max(longest, length)
+    return longest
 
 
 def _split_text_units(text: str) -> list[str]:
