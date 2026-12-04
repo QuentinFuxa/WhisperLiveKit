@@ -13,7 +13,10 @@ display-correctness rules preserved:
     the same fallback the final uses;
   - a NON-empty final in the same batch as a buffer suppresses the
     provisional, while a returned-but-EMPTY stable translation does not —
-    that final has nothing to duplicate, so the draft still emits;
+    that final has nothing to duplicate, so the draft still emits. That case
+    is driven through a session built by the NLLW factory, because NLLW is the
+    backend that returns that shape and the pinned wheel declares no draft
+    capability itself;
   - the AlignAtt client's target-language partial reaches the recorder: that
     backend declares ``provides_drafts`` (its buffer is target text), and the
     shape is driven here against a fake sidecar, not assumed;
@@ -25,6 +28,7 @@ Run against mock translation objects — no live model.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -246,35 +250,112 @@ def test_final_suppresses_provisional_in_same_batch():
     assert [e.type for e in log.events] == ["translation_final"]
 
 
+class _StubNllwTokenizer:
+    """The tokenizer surface nllw 0.1.6's ``TranslationBackend`` reads while
+    it constructs: a target-language id, a token lookup, and the vocabulary it
+    scans for punctuation tokens (empty here, so the scan finds nothing)."""
+
+    vocab_size = 0
+
+    def convert_tokens_to_ids(self, token):
+        return 0
+
+    def convert_ids_to_tokens(self, ids):
+        return ["<t>"] * len(ids)
+
+    def decode(self, ids, skip_special_tokens=True):
+        return ""
+
+
+class _StubNllwTranslator:
+    """Device-bound model stand-in; the real one is an NLLB checkpoint."""
+
+    device = "cpu"
+
+    def to(self, device):
+        return self
+
+
+class _StubNllwTranslationModel:
+    """What an NLLW session reads off the shared model when it is built."""
+
+    model_name = "stub-nllb"
+    backend_type = "transformers"
+
+    def __init__(self):
+        self.translator = _StubNllwTranslator()
+
+    def get_tokenizer(self, input_language):
+        return _StubNllwTokenizer()
+
+
 def test_empty_stable_translation_does_not_swallow_the_draft():
-    """A draft-capable backend can return an EMPTY stable translation in the
-    same batch as a non-empty translated buffer. That final has nothing to
-    duplicate, so it must not consume the update: the buffer is what the live
-    UI renders, and the recorder has to see the same text.
+    """An empty stable translation beside a non-empty translated buffer must
+    not consume the update: the buffer is what the live UI renders, and the
+    recorder has to see the same text.
 
-    Fails if the emission branch keys off ``new_translation is not None``
-    instead of a final with text: observed red at head a634955 —
-    ``state.new_translation_buffer`` held 'bonjour' while the recorder got [].
+    NLLW is the backend that returns this shape (its buffer is target text),
+    and the pinned wheel declares no draft capability of its own, so the
+    session here is built by the factory — the earlier mock set the flag
+    itself, which is why it passed while the live path recorded nothing.
+
+    Fails if either factory stops declaring the capability (the recorder then
+    stays empty while ``state.new_translation_buffer`` holds 'bonjour'), and if
+    the emission branch keys off ``new_translation is not None`` instead of a
+    final that carries text.
     """
+    pytest.importorskip("nllw")
+    from whisperlivekit.core import online_translation_factory
+    from whisperlivekit.processing_queue import SENTINEL, ProcessingQueue
+    from whisperlivekit.translation import session_translation_factory
 
-    class _EmptyFinalWithDraft:
-        provides_drafts = True
+    args = SimpleNamespace(lan="en", target_language="fr")
+    model = _StubNllwTranslationModel()
+    session = online_translation_factory(args, model)
 
-        def insert_tokens(self, tokens):
-            pass
+    # only the model output is a stub: the real process() builds the two
+    # TimedTexts, the empty stable one and the buffered one
+    session.backend.translate = lambda *a, **k: ("", "bonjour")
+    # the stream ends with no further result, so the buffer under test stays
+    # the one the draft was read from
+    session.finish = lambda: (None, None)
 
-        def process(self):
-            return (TimedText(text=""), TimedText(text="bonjour"))
+    state = State()
 
-        def validate_buffer_and_reset(self):
-            return (None, None)
+    class _Sink:
+        """Records each event beside the live buffer text at that moment."""
 
-    log, state = _run([object()], _EmptyFinalWithDraft())
-    # the value the live UI renders
+        def __init__(self):
+            self.events = []
+
+        def emit(self, event):
+            self.events.append(
+                (event.type, event.text, state.new_translation_buffer.text)
+            )
+
+    sink = _Sink()
+
+    async def driver():
+        queue = ProcessingQueue("test")
+        await queue.put(ASRToken(start=0.0, end=0.9, text="bonjour"))
+        await queue.put(SENTINEL)
+        await run_translation(queue, session, state, asyncio.Lock(), EventTap(sink=sink))
+
+    asyncio.run(driver())
+    # both sides at once: the recorder and the live buffer carry 'bonjour'
+    drafts = [event for event in sink.events if event[0] == "translation_provisional"]
+    assert drafts == [("translation_provisional", "bonjour", "bonjour")], (
+        sink.events,
+        state.new_translation_buffer.text,
+    )
     assert state.new_translation_buffer.text == "bonjour"
-    assert [(e.type, e.text) for e in log.events] == [
-        ("translation_provisional", "bonjour")
-    ]
+
+    # the capability comes from the construction boundary, not from the wheel
+    assert session.provides_drafts is True
+    # both NLLW returns of the per-session factory: requested target and the
+    # rejection fallback
+    assert session_translation_factory(args, model, "fr").provides_drafts is True
+    assert session_translation_factory(args, model, "not-a-language").provides_drafts is True
 
 
 def test_state_still_updated():
