@@ -23,6 +23,7 @@ _NLLW_LANGUAGE_ALIASES = {
     "zh-hant": "zh-TW",
     "zh-hk": "zh-TW",
     "cmn-hant": "zh-TW",
+    "no": "nb",
 }
 
 
