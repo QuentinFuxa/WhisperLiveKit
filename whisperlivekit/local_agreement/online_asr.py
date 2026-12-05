@@ -409,6 +409,17 @@ class OnlineASRProcessor:
         self.buffer_time_offset = final_processed_upto
         return remaining_tokens, final_processed_upto
 
+    def flush_utterance(self) -> Tuple[List[ASRToken], float]:
+        """Commit the unagreed hypothesis and start a new utterance.
+
+        Unlike finish(), the processor stays usable: audio inserted afterwards
+        is transcribed from the current audio position.
+        """
+        remaining_tokens = list(self.transcript_buffer.buffer)
+        processed_upto = self.get_audio_buffer_end_time()
+        self.init(offset=processed_upto)
+        return remaining_tokens, processed_upto
+
     def concatenate_tokens(
         self,
         tokens: List[ASRToken],

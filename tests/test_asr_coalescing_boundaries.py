@@ -12,10 +12,12 @@ from whisperlivekit.audio_processor import (
     AudioProcessor,
     get_all_from_queue,
 )
+from whisperlivekit.caption_events import EventTap
 from whisperlivekit.metrics_collector import SessionMetrics
 from whisperlivekit.timed_objects import (
     ASRToken,
     ChangeSpeaker,
+    FlushRequest,
     Silence,
     State,
     Transcript,
@@ -55,6 +57,18 @@ class _SpeakerBoundaryBackend:
 
     def get_buffer(self):
         return Transcript()
+
+
+class _FlushBackend(_SpeakerBoundaryBackend):
+    """Backend with a dedicated flush, as LocalAgreement provides."""
+
+    def __init__(self):
+        super().__init__()
+        self.n_flushes = 0
+
+    def flush_utterance(self):
+        self.n_flushes += 1
+        return [ASRToken(0.0, self.end, "flushed tail")], self.end
 
 
 class _FinalDrainBackend:
@@ -113,6 +127,9 @@ def _processor_for(backend, *, translation=False):
     processor.is_stopping = False
     processor._any_asr_output = False
     processor._silent_backend_warned = False
+    processor.event_tap = EventTap()  # no-op sink; emission must not fail
+    processor._last_asr_prov = ""
+    processor.processing_error = None
     processor.tokens_alignment = SimpleNamespace(_retention_seconds=300.0)
     return processor
 
@@ -129,10 +146,14 @@ def _assert_asr_metrics(processor, *, calls, tokens):
 
 
 @pytest.mark.asyncio
-async def test_change_speaker_is_a_queue_boundary():
+@pytest.mark.parametrize(
+    "boundary",
+    [ChangeSpeaker(speaker=2, start=1), FlushRequest(ref=1)],
+    ids=["change-speaker", "flush-request"],
+)
+async def test_change_speaker_is_a_queue_boundary(boundary):
     queue = asyncio.Queue()
     before = np.ones(8, dtype=np.float32)
-    boundary = ChangeSpeaker(speaker=2, start=1)
     after = np.zeros(8, dtype=np.float32)
     for item in (before, boundary, after):
         await queue.put(item)
@@ -163,11 +184,17 @@ async def test_change_speaker_emits_second_pass_tokens_and_processed_position():
 
 
 @pytest.mark.asyncio
-async def test_silence_boundary_records_all_call_metrics_once():
+@pytest.mark.parametrize(
+    "boundary",
+    # A backend without flush_utterance() flushes through start_silence().
+    [Silence(start=0.2, is_starting=True), FlushRequest(ref=1)],
+    ids=["silence", "flush-request"],
+)
+async def test_silence_boundary_records_all_call_metrics_once(boundary):
     backend = _SpeakerBoundaryBackend()
     processor = _processor_for(backend)
     await processor.transcription_queue.put(np.zeros(3_200, dtype=np.float32))
-    await processor.transcription_queue.put(Silence(start=0.2, is_starting=True))
+    await processor.transcription_queue.put(boundary)
     await processor.transcription_queue.put(SENTINEL)
 
     await processor.transcription_processor()
@@ -177,6 +204,29 @@ async def test_silence_boundary_records_all_call_metrics_once():
     assert processor.state.end_transcription_processed == pytest.approx(0.2)
     # Deferred process_iter + start_silence + terminal finish.
     _assert_asr_metrics(processor, calls=3, tokens=1)
+
+
+@pytest.mark.asyncio
+async def test_flush_request_commits_once_and_later_audio_is_still_transcribed():
+    backend = _FlushBackend()
+    processor = _processor_for(backend)
+    await processor.transcription_queue.put(np.zeros(3_200, dtype=np.float32))
+    await processor.transcription_queue.put(FlushRequest(ref=1))
+    # Nothing arrived since the first flush: the backend is not called again.
+    await processor.transcription_queue.put(FlushRequest(ref=2))
+    await processor.transcription_queue.put(np.zeros(12_800, dtype=np.float32))
+    await processor.transcription_queue.put(SENTINEL)
+
+    await processor.transcription_processor()
+
+    assert backend.n_flushes == 1
+    assert [token.text for token in processor.state.tokens] == [
+        "flushed tail",
+        "speaker tail",
+    ]
+    assert processor.state.end_transcription_processed == pytest.approx(1.0)
+    # Deferred process_iter + flush + process_iter + terminal finish.
+    _assert_asr_metrics(processor, calls=4, tokens=2)
 
 
 @pytest.mark.asyncio
@@ -237,6 +287,49 @@ def test_local_agreement_new_speaker_returns_tokens_and_position():
     assert [token.text for token in tokens] == ["tail"]
     assert processed_upto == pytest.approx(0.2)
     assert processor.get_buffer().text == ""
+
+
+def test_local_agreement_flush_commits_the_unagreed_tail_and_restarts():
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+
+    class FakeASR:
+        sep = " "
+        tokenizer = None
+        confidence_validation = False
+        buffer_trimming = "segment"
+        buffer_trimming_sec = 15.0
+        n_transcribed = 0
+
+        def transcribe(self, audio, init_prompt=""):
+            self.n_transcribed += 1
+            return object()
+
+        def ts_words(self, result):
+            return [ASRToken(0.0, 0.2, "tail")]
+
+        def segments_end_ts(self, result):
+            return []
+
+    asr = FakeASR()
+    processor = OnlineASRProcessor(asr)
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    first_pass, _ = processor.process_iter()
+    tokens, processed_upto = processor.flush_utterance()
+
+    assert first_pass == []
+    assert [token.text for token in tokens] == ["tail"]
+    assert processed_upto == pytest.approx(0.2)
+    assert asr.n_transcribed == 1
+    assert processor.get_buffer().text == ""
+
+    # The next utterance starts at the flush position and needs its own
+    # two agreeing passes.
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    assert processor.process_iter() == ([], pytest.approx(0.4))
+    resumed, _ = processor.process_iter()
+    assert [(token.text, token.start) for token in resumed] == [
+        ("tail", pytest.approx(0.2))
+    ]
 
 
 @pytest.mark.asyncio

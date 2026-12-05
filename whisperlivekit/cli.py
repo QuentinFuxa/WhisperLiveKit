@@ -15,9 +15,11 @@ Provides subcommands:
 
 import importlib.util
 import logging
+import os
 import platform
 import sys
 
+from whisperlivekit.config import TRANSLATION_BACKENDS
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _subtitle_timestamp
 
 logger = logging.getLogger(__name__)
@@ -145,6 +147,25 @@ BACKENDS = [
         "devices": ["cuda"],
     },
     {
+        "id": "qwen3-streaming",
+        "name": "Qwen3 Streaming",
+        "module": "qwen_asr",
+        "install": "pip install 'whisperlivekit[qwen3-streaming]'",
+        "description": "Qwen3-ASR through HF Transformers with a bounded-recompute audio cache",
+        "streaming": "native",
+        "devices": ["cuda", "mps", "cpu"],
+    },
+    {
+        "id": "canary",
+        "name": "Canary",
+        "module": "nemo",
+        "install": "pip install 'whisperlivekit[canary]'",
+        "description": "NVIDIA Canary-1b-v2 through NeMo with LocalAgreement",
+        "policy": "localagreement",
+        "streaming": "chunk",
+        "devices": ["cuda", "cpu"],
+    },
+    {
         "id": "openai-api",
         "name": "OpenAI API",
         "module": "openai",
@@ -163,10 +184,12 @@ BACKENDS = [
 # Whisper model sizes available across backends
 WHISPER_SIZES = [
     "tiny", "tiny.en", "base", "base.en", "small", "small.en",
-    "medium", "medium.en", "large-v1", "large-v2", "large-v3", "large-v3-turbo",
+    "medium", "medium.en", "large-v1", "large-v2", "large-v3", "large",
+    "large-v3-turbo", "turbo",
 ]
 
-# Faster-Whisper uses Systran HuggingFace repos
+# Repo ids faster-whisper downloads for each size. Used only when the package
+# is not importable; _faster_whisper_repos() prefers its own table.
 FASTER_WHISPER_REPOS = {
     "tiny": "Systran/faster-whisper-tiny",
     "tiny.en": "Systran/faster-whisper-tiny.en",
@@ -179,8 +202,20 @@ FASTER_WHISPER_REPOS = {
     "large-v1": "Systran/faster-whisper-large-v1",
     "large-v2": "Systran/faster-whisper-large-v2",
     "large-v3": "Systran/faster-whisper-large-v3",
-    "large-v3-turbo": "Systran/faster-distil-whisper-large-v3",
+    "large": "Systran/faster-whisper-large-v3",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
 }
+
+
+def _faster_whisper_repos() -> dict:
+    """Map model names to the repo ids faster-whisper loads at runtime."""
+    try:
+        from faster_whisper.utils import _MODELS
+    except Exception:
+        return FASTER_WHISPER_REPOS
+    return _MODELS
+
 
 # MLX Whisper repos from model_mapping.py
 MLX_WHISPER_REPOS = {
@@ -207,9 +242,16 @@ QWEN3_REPOS = {
     "0.6b": "Qwen/Qwen3-ASR-0.6B",
 }
 QWEN3_ALIGNER_REPO = "Qwen/Qwen3-ForcedAligner-0.6B"
+NEMOTRON_MLX_REPO = "mlx-community/nemotron-3.5-asr-streaming-0.6b"
+CANARY_REPO = "nvidia/canary-1b-v2"
+# NeMo loads only <repo name>.nemo from the Hugging Face cache.
+CANARY_CHECKPOINT = "canary-1b-v2.nemo"
+# FunASR downloads through ModelScope, not Hugging Face.
+FUNASR_MODELSCOPE_ID = "iic/SenseVoiceSmall"
 
 # Model catalog: metadata for display in `wlk models`
-# params = approximate parameter count, disk = approximate download size
+# params = approximate parameter count, disk = approximate download size.
+# Optional fields are omitted when no published figure backs them.
 MODEL_CATALOG = [
     # Whisper family (available across faster-whisper, mlx-whisper, whisper backends)
     {"name": "tiny",            "family": "whisper", "params": "39M",   "disk": "75 MB",   "languages": 99,  "quality": "low",    "speed": "fastest"},
@@ -231,6 +273,13 @@ MODEL_CATALOG = [
     # Qwen3 vLLM GPU
     {"name": "qwen3-vllm:1.7b", "family": "qwen3-vllm", "params": "1.7B", "disk": "3.6 GB + aligner", "languages": 12, "quality": "good", "speed": "fast"},
     {"name": "qwen3-vllm:0.6b", "family": "qwen3-vllm", "params": "0.6B", "disk": "1.4 GB + aligner", "languages": 12, "quality": "fair", "speed": "fastest"},
+    # Qwen3 streaming (HF Transformers)
+    {"name": "qwen3-streaming:0.6b", "family": "qwen3-streaming", "params": "0.9B", "disk": "1.9 GB", "languages": 30},
+    {"name": "qwen3-streaming:1.7b", "family": "qwen3-streaming", "params": "2.3B", "disk": "4.7 GB", "languages": 30},
+    # Single-model backends
+    {"name": "nemotron-mlx-asr", "family": "nemotron-mlx-asr", "params": "600M", "disk": "1.3 GB"},
+    {"name": "canary", "family": "canary", "params": "978M", "disk": "6.4 GB", "languages": 25},
+    {"name": "funasr", "family": "funasr", "disk": "0.9 GB", "languages": 5},
 ]
 
 
@@ -254,6 +303,17 @@ def _check_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
+def _whisper_cache_dir() -> str:
+    """Directory where the whisper backend keeps its .pt checkpoints."""
+    default = os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(os.getenv("XDG_CACHE_HOME", default), "whisper")
+
+
+def _whisper_checkpoint_key(url: str) -> str:
+    """Catalog key for a checkpoint URL, as _scan_downloaded_models reports it."""
+    return f"openai/whisper-{os.path.basename(url).rsplit('.', 1)[0]}"
+
+
 def _scan_downloaded_models() -> dict:
     """Scan HuggingFace and Whisper caches to find downloaded models.
 
@@ -272,8 +332,7 @@ def _scan_downloaded_models() -> dict:
         pass
 
     # 2. Scan native Whisper cache (~/.cache/whisper)
-    import os
-    whisper_cache = os.path.join(os.getenv("XDG_CACHE_HOME", os.path.join(os.path.expanduser("~"), ".cache")), "whisper")
+    whisper_cache = _whisper_cache_dir()
     if os.path.isdir(whisper_cache):
         for f in os.listdir(whisper_cache):
             if f.endswith(".pt"):
@@ -328,6 +387,17 @@ def print_banner(config, host: str, port: int, ssl: bool = False):
 # `wlk models` subcommand
 # ---------------------------------------------------------------------------
 
+def _funasr_model_is_downloaded() -> bool:
+    """Check the ModelScope cache, which FunASR fills on first use."""
+    import os
+    default = os.path.join(os.path.expanduser("~"), ".cache", "modelscope")
+    models = os.path.join(os.path.expanduser(os.getenv("MODELSCOPE_CACHE") or default), "models")
+    owner, name = FUNASR_MODELSCOPE_ID.split("/")
+    # Current layout, then the older one the SDK still reads.
+    candidates = (os.path.join(models, f"{owner}--{name}"), os.path.join(models, owner, name))
+    return any(os.path.isdir(path) for path in candidates)
+
+
 def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
     """Check if a model catalog entry has been downloaded."""
     name = model_entry["name"]
@@ -336,7 +406,7 @@ def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
     if family == "whisper":
         # Check all whisper backends
         repos = [
-            FASTER_WHISPER_REPOS.get(name),
+            _faster_whisper_repos().get(name),
             MLX_WHISPER_REPOS.get(name),
             f"openai/whisper-{name}",
         ]
@@ -354,6 +424,15 @@ def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
             QWEN3_REPOS.get(size, "") in downloaded
             and QWEN3_ALIGNER_REPO in downloaded
         )
+    elif family == "qwen3-streaming":
+        size = name.split(":")[1] if ":" in name else "0.6b"
+        return QWEN3_REPOS.get(size, "") in downloaded
+    elif family == "nemotron-mlx-asr":
+        return NEMOTRON_MLX_REPO in downloaded
+    elif family == "canary":
+        return CANARY_REPO in downloaded
+    elif family == "funasr":
+        return _funasr_model_is_downloaded()
     return False
 
 
@@ -370,6 +449,8 @@ def _best_backend_for_model(model_entry: dict) -> str:
         return "qwen3-vllm-metal"
     elif family == "qwen3-vllm":
         return "qwen3-vllm"
+    elif family in ("qwen3-streaming", "nemotron-mlx-asr", "canary", "funasr"):
+        return family
     elif family == "whisper":
         if is_apple and _module_available("mlx_whisper"):
             return "mlx-whisper"
@@ -430,7 +511,7 @@ def cmd_models():
         # Skip platform-incompatible models
         if name == "voxtral-mlx" and not is_apple_silicon:
             continue
-        if m["family"] == "qwen3-vllm-metal" and not is_apple_silicon:
+        if m["family"] in ("qwen3-vllm-metal", "nemotron-mlx-asr") and not is_apple_silicon:
             continue
 
         is_dl = _model_is_downloaded(m, downloaded)
@@ -440,11 +521,12 @@ def cmd_models():
         else:
             status = "\033[90mavailable\033[0m "
 
-        langs = str(m["languages"]) if m["languages"] < 99 else "99+"
+        languages = m.get("languages")
+        langs = "-" if languages is None else str(languages) if languages < 99 else "99+"
 
         print(
-            f"  {name:<20} {m['params']:>7}  {m['disk']:>8}  "
-            f"{m['quality']:<8} {m['speed']:<8} {langs:>5}  {status}"
+            f"  {name:<20} {m.get('params', '-'):>7}  {m.get('disk', '-'):>8}  "
+            f"{m.get('quality', '-'):<8} {m.get('speed', '-'):<8} {langs:>5}  {status}"
         )
 
     # --- Quick start ---
@@ -469,7 +551,19 @@ def _hf_download(repo_id: str, label: str):
     """Download a HuggingFace model repo to the local cache."""
     from huggingface_hub import snapshot_download
     print(f"  Downloading {label} ({repo_id})...")
-    path = snapshot_download(repo_id)
+    # The Canary repo also carries a safetensors copy the backend never loads.
+    allow_patterns = [CANARY_CHECKPOINT] if repo_id == CANARY_REPO else None
+    path = snapshot_download(repo_id, allow_patterns=allow_patterns)
+    print(f"  Saved to: {path}")
+    return path
+
+
+def _whisper_download(repo_id: str, label: str):
+    """Download the .pt checkpoint the whisper backend loads at runtime."""
+    from whisperlivekit.whisper import _MODELS, _download
+    url = _MODELS[repo_id.removeprefix("openai/whisper-")]
+    print(f"  Downloading {label} ({url})...")
+    path = _download(url, _whisper_cache_dir(), False)
     print(f"  Saved to: {path}")
     return path
 
@@ -501,6 +595,22 @@ def _resolve_pull_target(spec: str):
         targets.append(("voxtral-mlx", VOXTRAL_MLX_REPO, "Voxtral Mini (MLX)"))
         return targets
 
+    if spec == "nemotron-mlx-asr":
+        targets.append(("nemotron-mlx-asr", NEMOTRON_MLX_REPO, "Nemotron 3.5 ASR (MLX)"))
+        return targets
+
+    if spec == "canary":
+        targets.append(("canary", CANARY_REPO, "Canary-1b-v2"))
+        return targets
+
+    if spec == "qwen3-streaming" or backend_part == "qwen3-streaming":
+        qwen_size = size_part if backend_part else "0.6b"
+        if qwen_size not in QWEN3_REPOS:
+            print("  qwen3-streaming supports 0.6b and 1.7b")
+            return []
+        targets.append(("qwen3-streaming", QWEN3_REPOS[qwen_size], f"Qwen3-ASR {qwen_size}"))
+        return targets
+
     # Handle qwen3-vllm-metal
     if backend_part == "qwen3-vllm-metal" or size_part.startswith("qwen3-vllm-metal"):
         qwen_size = size_part.split(":")[-1] if ":" in spec else "0.6b"
@@ -528,9 +638,10 @@ def _resolve_pull_target(spec: str):
     if backend_part:
         # Specific backend requested
         if backend_part == "faster-whisper":
-            repo = FASTER_WHISPER_REPOS.get(size_part)
+            repos = _faster_whisper_repos()
+            repo = repos.get(size_part)
             if not repo:
-                print(f"  Unknown size: {size_part}. Available: {', '.join(FASTER_WHISPER_REPOS.keys())}")
+                print(f"  Unknown size: {size_part}. Available: {', '.join(repos)}")
                 return []
             targets.append(("faster-whisper", repo, f"Faster Whisper {size_part}"))
         elif backend_part == "mlx-whisper":
@@ -540,8 +651,12 @@ def _resolve_pull_target(spec: str):
                 return []
             targets.append(("mlx-whisper", repo, f"MLX Whisper {size_part}"))
         elif backend_part == "whisper":
-            # OpenAI whisper downloads on first use; we can at least pull HF version
-            targets.append(("whisper", f"openai/whisper-{size_part}", f"Whisper {size_part}"))
+            from whisperlivekit.whisper import _MODELS as whisper_urls
+            url = whisper_urls.get(size_part)
+            if not url:
+                print(f"  Unknown size: {size_part}. Available: {', '.join(whisper_urls)}")
+                return []
+            targets.append(("whisper", _whisper_checkpoint_key(url), f"Whisper {size_part}"))
         else:
             print(f"  Unknown backend: {backend_part}")
             return []
@@ -555,19 +670,23 @@ def _resolve_pull_target(spec: str):
                 if repo:
                     targets.append(("mlx-whisper", repo, f"MLX Whisper {size_part}"))
             if _module_available("faster_whisper"):
-                repo = FASTER_WHISPER_REPOS.get(size_part)
+                repo = _faster_whisper_repos().get(size_part)
                 if repo:
                     targets.append(("faster-whisper", repo, f"Faster Whisper {size_part}"))
 
             if not targets:
                 # Fallback: download for any available backend
-                repo = FASTER_WHISPER_REPOS.get(size_part)
+                repo = _faster_whisper_repos().get(size_part)
                 if repo:
                     targets.append(("faster-whisper", repo, f"Faster Whisper {size_part}"))
         else:
             print(f"  Unknown model: {spec}")
             print(f"  Available sizes: {', '.join(WHISPER_SIZES)}")
-            print("  Other models: voxtral, voxtral-mlx, qwen3-vllm:1.7b, qwen3-vllm:0.6b, qwen3-vllm-metal:1.7b, qwen3-vllm-metal:0.6b")
+            print(
+                "  Other models: voxtral, voxtral-mlx, nemotron-mlx-asr, canary, "
+                "qwen3-streaming:0.6b, qwen3-streaming:1.7b, qwen3-vllm:1.7b, qwen3-vllm:0.6b, "
+                "qwen3-vllm-metal:1.7b, qwen3-vllm-metal:0.6b"
+            )
             return []
 
     return targets
@@ -586,7 +705,10 @@ def cmd_pull(spec: str):
 
     for backend_id, repo_id, label in targets:
         try:
-            _hf_download(repo_id, label)
+            if backend_id == "whisper":
+                _whisper_download(repo_id, label)
+            else:
+                _hf_download(repo_id, label)
         except Exception as e:
             print(f"  Failed to download {label}: {e}")
             return 1
@@ -599,6 +721,15 @@ def cmd_pull(spec: str):
 def _add_diarization_cli_arguments(parser):
     """Add the diarization options shared by in-process CLI commands."""
     parser.add_argument("--diarization", action="store_true", help="Enable speaker diarization")
+    parser.add_argument(
+        "--sortformer-model-path",
+        default=None,
+        help=(
+            "Local Sortformer .nemo file, a directory containing exactly one "
+            ".nemo file, or a NeMo/Hugging Face model ID. Default: the "
+            "server's default Sortformer checkpoint."
+        ),
+    )
     parser.add_argument(
         "--sortformer-max-speakers",
         type=int,
@@ -617,6 +748,8 @@ def _apply_diarization_cli_kwargs(parsed, kwargs):
     """Pass shared diarization CLI options into the pipeline config."""
     if parsed.diarization:
         kwargs["diarization"] = True
+    if parsed.sortformer_model_path is not None:
+        kwargs["sortformer_model_path"] = parsed.sortformer_model_path
     if parsed.sortformer_max_speakers is not None:
         kwargs["sortformer_max_speakers"] = parsed.sortformer_max_speakers
 
@@ -818,7 +951,14 @@ def cmd_bench(args: list):
     parser.add_argument("--continuous", action="store_true", help="Use the manifest's continuous streams")
     parser.add_argument("--repeats", type=int, default=1, help="Measured passes over each sample")
     parser.add_argument("--warmup", action="store_true", help="Record a separate startup/warmup sample per language")
-    parser.add_argument("--config", help="JSON object of additional engine options, including pinned model paths")
+    parser.add_argument("--config", help="Path to a JSON file of additional engine options, including pinned model paths")
+    parser.add_argument("--target-language", default=None,
+                        help="Also translate into this language code (e.g. zh). Requires "
+                             "--translation-backend or a translation backend in --config")
+    parser.add_argument("--translation-backend", default=None, choices=list(TRANSLATION_BACKENDS),
+                        help="Translation backend for --target-language (e.g. mlx-llm-mt)")
+    parser.add_argument("--mt-model", default=None,
+                        help="MT model for --translation-backend mlx-llm-mt (e.g. hy-mt2-1.8b-8bit)")
     parser.add_argument("--quick", action="store_true",
                         help="Quick mode: small subset for smoke tests")
     parser.add_argument("--json", default=None, dest="json_out",
@@ -831,6 +971,11 @@ def cmd_bench(args: list):
                         help="Show detailed logs")
 
     parsed = parser.parse_args(args)
+
+    if parsed.translation_backend and not parsed.target_language:
+        parser.error("--translation-backend requires --target-language")
+    if parsed.mt_model and parsed.translation_backend != "mlx-llm-mt":
+        parser.error("--mt-model requires --translation-backend mlx-llm-mt")
 
     # Parse languages
     languages = None
@@ -879,6 +1024,14 @@ async def _run_bench_new(parsed, languages, categories):
             print(f"\r  [{i + 1}/{total}] {name}...{' ' * 20}",
                   end="", file=sys.stderr, flush=True)
 
+    engine_kwargs = json.loads(Path(parsed.config).read_text()) if parsed.config else {}
+    # Explicit flags win over the same key in --config.
+    for value, key in ((parsed.target_language, "target_language"),
+                       (parsed.translation_backend, "translation_backend"),
+                       (parsed.mt_model, "mlx_llm_mt_model")):
+        if value:
+            engine_kwargs[key] = value
+
     runner = BenchmarkRunner(
         backend=parsed.backend,
         model_size=parsed.model_size,
@@ -889,7 +1042,7 @@ async def _run_bench_new(parsed, languages, categories):
         on_progress=on_progress,
         samples=load_manifest(parsed.manifest, continuous=parsed.continuous) if parsed.manifest else None,
         repeats=parsed.repeats, warmup=parsed.warmup,
-        engine_kwargs=json.loads(Path(parsed.config).read_text()) if parsed.config else None,
+        engine_kwargs=engine_kwargs or None,
     )
 
     print("\n  Downloading benchmark samples (cached after first run)...",
@@ -1146,11 +1299,13 @@ def cmd_run(args: list):
             None,
         )
         if catalog_match:
-            print(
-                f"\n  Model: {catalog_match['name']} "
-                f"({catalog_match['params']} params, {catalog_match['disk']})",
-                file=sys.stderr,
+            details = ", ".join(
+                text for text in (
+                    f"{catalog_match['params']} params" if "params" in catalog_match else "",
+                    catalog_match.get("disk", ""),
+                ) if text
             )
+            print(f"\n  Model: {catalog_match['name']} ({details})", file=sys.stderr)
             if backend_flag:
                 print(f"  Backend: {backend_flag}", file=sys.stderr)
             else:
@@ -1213,10 +1368,18 @@ def cmd_rm(spec: str):
             continue
 
         try:
-            # Try HuggingFace cache first
+            # Native whisper cache — the plain .pt file the runtime loads
+            path = downloaded.get(repo_id)
+            if path and os.path.isfile(path):
+                size = os.path.getsize(path)
+                size_str = f"{size / 1e6:.0f} MB"
+                os.remove(path)
+                print(f"  Deleted {label} ({path})", file=sys.stderr)
+                print(f"  Freed {size_str}", file=sys.stderr)
+                continue
+
             from huggingface_hub import scan_cache_dir
             cache_info = scan_cache_dir()
-            deleted = False
 
             for repo in cache_info.repos:
                 if repo.repo_id == repo_id:
@@ -1227,19 +1390,7 @@ def cmd_rm(spec: str):
                     print(f"  Deleting {label} ({repo_id})...", file=sys.stderr)
                     strategy.execute()
                     print(f"  Freed {size_str}", file=sys.stderr)
-                    deleted = True
                     break
-
-            if not deleted:
-                # Native whisper cache — plain file
-                import os
-                path = downloaded.get(repo_id)
-                if path and os.path.isfile(path):
-                    size = os.path.getsize(path)
-                    size_str = f"{size / 1e6:.0f} MB"
-                    os.remove(path)
-                    print(f"  Deleted {label} ({path})", file=sys.stderr)
-                    print(f"  Freed {size_str}", file=sys.stderr)
 
         except Exception as e:
             print(f"  Failed to delete {label}: {e}", file=sys.stderr)

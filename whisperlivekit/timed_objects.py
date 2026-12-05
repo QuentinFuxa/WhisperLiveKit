@@ -241,12 +241,23 @@ class ChangeSpeaker:
     start: int
 
 
+@dataclass(eq=False)
+class FlushRequest:
+    """Queue marker asking the ASR to commit its pending hypothesis.
+
+    Unlike end of stream, the session keeps accepting audio afterwards.
+    """
+
+    ref: Optional[int] = None
+
+
 @dataclass(frozen=True)
 class AudioStreamEvent:
     """Sample-clock event exposed to protocol adapters."""
 
     kind: str
     timestamp: float
+    ref: Optional[int] = None
 
 @dataclass
 class State():

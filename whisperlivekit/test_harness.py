@@ -477,6 +477,7 @@ class TestHarness:
         feed(path, speed)   → feed entire audio file (simple mode)
         pause(duration)     → inject silence (triggers detection if > 5s)
         drain(seconds)      → let pipeline catch up
+        finalize()          → commit the pending hypothesis, keep the session open
         finish()            → flush and return final state
         cut()               → abrupt stop, return partial state
         wait_for(pred)      → wait for condition on state
@@ -488,13 +489,20 @@ class TestHarness:
         .metrics            → SessionMetrics (latency, RTF, etc.)
 
     Args:
-        All keyword arguments passed to AudioProcessor.
+        stream_events: collect the sample-clock stream events; required by
+            finalize().
+        All other keyword arguments are passed to TranscriptionEngine.
         Common: model_size, lan, backend, diarization, vac.
     """
 
-    def __init__(self, **kwargs: Any):
+    def __init__(self, *, stream_events: bool = False, **kwargs: Any):
         kwargs.setdefault("pcm_input", True)
         self._engine_kwargs = kwargs
+        self._stream_event_queue: Optional[asyncio.Queue] = (
+            asyncio.Queue() if stream_events else None
+        )
+        self._flush_ref = 0
+        self._engine = None
         self._processor = None
         self._results_gen = None
         self._collect_task = None
@@ -517,8 +525,15 @@ class TestHarness:
             _engine_cache[cache_key] = TranscriptionEngine(**self._engine_kwargs)
 
         engine = _engine_cache[cache_key]
+        self._engine = engine
 
-        self._processor = AudioProcessor(transcription_engine=engine)
+        if self._stream_event_queue is None:
+            self._processor = AudioProcessor(transcription_engine=engine)
+        else:
+            self._processor = AudioProcessor(
+                transcription_engine=engine,
+                stream_event_queue=self._stream_event_queue,
+            )
         try:
             self._results_gen = await self._processor.create_tasks()
         except BaseException:
@@ -546,6 +561,11 @@ class TestHarness:
                 self._on_update(self._state)
 
     # ── Properties ──
+
+    @property
+    def engine(self):
+        """The shared TranscriptionEngine, for driving another session on it."""
+        return self._engine
 
     @property
     def state(self) -> TestState:
@@ -709,6 +729,29 @@ class TestHarness:
         Useful after feeding audio to allow the ASR backend to catch up.
         """
         await asyncio.sleep(seconds)
+
+    async def finalize(self, timeout: float = 30.0) -> TestState:
+        """Commit the pending hypothesis and keep the session open.
+
+        Returns:
+            TestState from the snapshot that holds the flushed words.
+
+        Raises:
+            RuntimeError: the harness was built without stream_events=True,
+                or the session can no longer be flushed.
+            TimeoutError: the flush has not completed within the budget.
+        """
+        if self._stream_event_queue is None:
+            raise RuntimeError("finalize() needs TestHarness(stream_events=True).")
+        self._flush_ref += 1
+        async with asyncio.timeout(timeout):
+            if not await self._processor.request_flush(ref=self._flush_ref):
+                raise RuntimeError("The session cannot be flushed.")
+            while True:
+                event = await self._stream_event_queue.get()
+                if event.kind == "flush_complete" and event.ref == self._flush_ref:
+                    break
+        return self._state
 
     # ── Finishing ──
 
