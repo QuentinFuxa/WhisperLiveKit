@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   resolve:
+    timeout-minutes: 12
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -13,7 +14,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - run: |
-          python3 -m pip install 'uv==0.10.*'
+          python3 -m pip install 'uv==0.13.7'
           uv lock
           uv lock --check
           sha256sum uv.lock
