@@ -120,11 +120,12 @@ curl http://localhost:8000/health
 ### WS /v1/listen
 
 Compatibility-oriented subset of Deepgram's Live Transcription WebSocket.
-The adapter is verified with `deepgram-sdk==7.7.0`. Install that version and use
+To use it from Pipecat or LiveKit Agents, see [integrations.md](integrations.md).
+The adapter is verified with `deepgram-sdk==7.8.1`. Install that version and use
 only the parameters and messages documented below.
 
 ```bash
-pip install deepgram-sdk==7.7.0
+pip install deepgram-sdk==7.8.1
 ```
 
 ```python
@@ -158,7 +159,12 @@ async with deepgram.listen.v1.connect(
 
 **Supported Query Parameters:**
 
-- `language`: per-session source language
+- `language`: per-session source language. A region-tagged value such as
+  `en-US` or `pt_BR` selects its language (`en`, `pt`); the region is kept
+  only for backends that resolve it themselves (`nemotron-mlx-asr`).
+  `multi` selects automatic language detection, and results then carry
+  `languages` when the backend reports the language it detected. A malformed
+  tag is rejected when the connection opens
 - `context`: WLK extension for per-session terminology, names, or phrase-list
   text used as decoder context
 - `model`: accepted for SDK compatibility; the server's configured WLK backend
@@ -185,13 +191,27 @@ a final result and is deduplicated for that word timestamp.
 **Client Messages:**
 - Binary audio frames
 - `{"type": "KeepAlive"}`: keep the connection alive without advancing audio time
+- `{"type": "Finalize"}`: commit the pending hypothesis now and keep the
+  session open
 - `{"type": "CloseStream"}`: drain pending audio, receive final Results and
   summary Metadata, then close
 
-Deepgram's non-terminal `Finalize` control is rejected explicitly. WLK backends
-currently expose only a terminal flush, so accepting more audio afterward would
-silently lose it. Send `CloseStream` when the audio is complete. An empty binary
-frame is also rejected and is not treated as EOF.
+`Finalize` is queued after the available PCM. With linear16 input the server
+drains complete samples before queuing the flush. With encoded input, FFmpeg
+can still hold earlier audio when the flush is queued. Use linear16 when turn
+boundaries need to follow submitted samples. Each request is answered by exactly one `Results` message with
+`is_final=true` and `from_finalize=true`; its transcript is empty when nothing
+was pending. The answer never sets `speech_final`: a pause endpoint is still
+reported separately. With diarization enabled the answer waits for speaker
+attribution. If the flush has not completed 2 seconds after the request, the
+answer is sent with what is available and the remaining words follow as
+ordinary final results.
+
+`Finalize` ends the current utterance for the ASR backend. Under LocalAgreement
+the next words are decoded without the audio that precedes them. Send it at a
+pause, as voice-agent frameworks do after their own end-of-turn detection; in
+the middle of a word it splits that word. Send `CloseStream` when the audio is complete. An empty binary
+frame is rejected and is not treated as EOF.
 
 **Server Messages:**
 - `Metadata`: request metadata and the final stream summary
@@ -200,13 +220,20 @@ frame is also rejected and is not treated as EOF.
 - `UtteranceEnd`: finalized-word gap reached when configured
 - `SpeechStarted`: VAD speech begins when `vad_events=true`
 
+Final results contain whole words. When a backend emits one word over several
+tokens, they are published as a single word spanning those tokens. The last word
+of the transcript stays interim until the next word starts, a pause endpoint is
+reached, or the stream closes.
+
 **Limitations vs Deepgram:**
 - Self-hosted authentication uses the optional WLK API token rather than a
   Deepgram project key
 - Native ASR token timestamps are preserved when available; multi-word source
   tokens fall back to interpolation within their token span
-- Confidence scores are 0.0 (not available)
-- `Finalize` and channel-specific finalization are not supported
+- `confidence` is the backend's word probability when it provides one
+  (LocalAgreement with `faster-whisper` or `whisper`) and 0.0 otherwise. The
+  result-level value is the mean over its words, or 0.0 if any word has none
+- Channel-specific finalization is not supported
 
 ---
 
@@ -245,6 +272,8 @@ wlk run voxtral                        # Pull voxtral + start server
 wlk run large-v3                       # Pull large-v3 + start server
 wlk run faster-whisper:base            # Specific backend + model
 wlk run qwen3-vllm-metal:0.6b          # Qwen3-ASR on Apple Silicon
+wlk run qwen3-streaming:0.6b --lan en  # Qwen3-ASR through HF Transformers
+wlk run canary --lan auto              # Canary-1b-v2 through NeMo
 wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 ```
 
@@ -302,6 +331,7 @@ Download models for offline use.
 ```bash
 wlk pull base                      # Download for best available backend
 wlk pull faster-whisper:large-v3   # Specific backend + model
+wlk pull whisper:large-v3-turbo    # .pt checkpoint for the whisper backend
 wlk pull voxtral                   # Voxtral HF model
 wlk pull qwen3-vllm-metal:0.6b    # Qwen3-ASR vLLM Metal 0.6B
 ```

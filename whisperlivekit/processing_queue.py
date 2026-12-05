@@ -6,9 +6,10 @@ from typing import Any, List, Union
 
 import numpy as np
 
-from whisperlivekit.timed_objects import ChangeSpeaker, Silence
+from whisperlivekit.timed_objects import ChangeSpeaker, FlushRequest, Silence
 
 SENTINEL = object()
+_BOUNDARIES = (Silence, ChangeSpeaker, FlushRequest)
 
 
 class PipelineClosed(RuntimeError):
@@ -119,14 +120,14 @@ class ProcessingQueue(asyncio.Queue):
 
 async def get_all_from_queue(
     queue: asyncio.Queue,
-) -> Union[object, Silence, ChangeSpeaker, np.ndarray, List[Any]]:
+) -> Union[object, Silence, ChangeSpeaker, FlushRequest, np.ndarray, List[Any]]:
     items: List[Any] = []
 
     first_item = await queue.get()
     queue.task_done()
     if first_item is SENTINEL:
         return first_item
-    if isinstance(first_item, (Silence, ChangeSpeaker)):
+    if isinstance(first_item, _BOUNDARIES):
         return first_item
     items.append(first_item)
 
@@ -136,7 +137,7 @@ async def get_all_from_queue(
         next_item = queue._queue[0]
         if next_item is SENTINEL:
             break
-        if isinstance(next_item, (Silence, ChangeSpeaker)):
+        if isinstance(next_item, _BOUNDARIES):
             break
         items.append(await queue.get())
         queue.task_done()

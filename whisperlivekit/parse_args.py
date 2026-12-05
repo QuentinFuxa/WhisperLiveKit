@@ -1,6 +1,8 @@
 
 from argparse import ArgumentParser, BooleanOptionalAction
 
+from whisperlivekit.config import TRANSLATION_BACKENDS
+
 
 def build_parser():
     parser = ArgumentParser(description="Whisper FastAPI Online Server")
@@ -112,7 +114,7 @@ def build_parser():
         type=str,
         default="sortformer",
         choices=["sortformer", "diart"],
-        help="The diarization backend to use.",
+        help="The diarization backend to use. diart is deprecated; use sortformer.",
     )
 
     parser.add_argument(
@@ -897,12 +899,26 @@ def build_parser():
         help="Encoder attention context [left, right] in subsampled frames. "
              "Default 56 6 (left cache, right+1 feed chunk).",
     )
+
+    parser.add_argument(
+        "--event-log",
+        type=str,
+        default=None,
+        metavar="PATH",
+        dest="event_log",
+        help="Append the caption event stream (transcription/translation "
+        "provisional and final) to PATH as JSONL, one line per event, written "
+        "as each event is emitted. Each line carries the writing session's id, "
+        "so sessions sharing one PATH stay separable. An unwritable PATH is "
+        "rejected at startup.",
+    )
+
     translation_group = parser.add_argument_group("Translation backend")
     translation_group.add_argument(
         "--translation-backend",
         type=str,
         default="nllb",
-        choices=["nllb", "alignatt", "mlx-llm-mt", "hunyuan-mlx"],
+        choices=list(TRANSLATION_BACKENDS),
         help="Translation engine for --target-language: 'nllb' (in-process, "
         "CPU-friendly) or 'alignatt' (Alignatt4LLM sidecar over WebSocket, "
         "streaming LLM translation with attention-gated commits; requires a "

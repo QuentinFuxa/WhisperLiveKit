@@ -16,6 +16,7 @@ from whisperlivekit.audio_processor import SENTINEL, AudioProcessor, get_all_fro
 from whisperlivekit.core import TranscriptionEngine
 from whisperlivekit.ffmpeg_manager import FFmpegManager, FFmpegState
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded, ProcessingQueue
+from whisperlivekit.timed_objects import FlushRequest
 
 
 def _wav(pcm):
@@ -153,6 +154,7 @@ async def test_bounded_ingestion_preserves_samples_and_isolates_slow_sessions(en
     fast = AudioProcessor(transcription_engine=engine)
     released = asyncio.Event()
     seen = {slow: [], fast: []}
+    samples_before_flush = {}
 
     async def consume(processor, gate=None):
         if gate:
@@ -163,6 +165,8 @@ async def test_bounded_ingestion_preserves_samples_and_isolates_slow_sessions(en
                 return
             if isinstance(item, np.ndarray):
                 seen[processor].append(item)
+            elif isinstance(item, FlushRequest):
+                samples_before_flush[processor] = sum(map(len, seen[processor]))
             await asyncio.sleep(0)
 
     pcm = np.arange(24001, dtype=np.int16).tobytes()
@@ -171,7 +175,11 @@ async def test_bounded_ingestion_preserves_samples_and_isolates_slow_sessions(en
         # The first sample straddles messages; the second message exceeds the
         # queue's capacity, so the producer must split and wait without loss.
         await processor.process_audio(pcm[:1])
-        await processor.process_audio(pcm[1:])
+        await processor.process_audio(pcm[1:16001])
+        # A mid-stream flush waits its turn behind the audio submitted before
+        # it, and leaves the trailing half sample for the next message.
+        assert await processor.request_flush(ref=1)
+        await processor.process_audio(pcm[16001:])
         await processor.process_audio(b"")
 
     consumers = [asyncio.create_task(consume(slow, released)), asyncio.create_task(consume(fast))]
@@ -189,6 +197,7 @@ async def test_bounded_ingestion_preserves_samples_and_isolates_slow_sessions(en
         expected = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
         for processor in (slow, fast):
             np.testing.assert_array_equal(np.concatenate(seen[processor]), expected)
+            assert samples_before_flush[processor] == 8000
             assert processor.total_pcm_samples == len(expected)
             assert processor.transcription_queue.peak_samples <= 3200
             assert not processor.pcm_buffer

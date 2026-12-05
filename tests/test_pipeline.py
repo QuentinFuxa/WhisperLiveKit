@@ -12,6 +12,7 @@ control — play segments, pause (inject silence), resume, cut.
 
 """
 
+import asyncio
 import logging
 import os
 
@@ -411,6 +412,44 @@ async def test_short_pause_no_silence(backend, medium_sample):
 
 @pytest.mark.parametrize("backend", AVAILABLE_BACKENDS)
 @pytest.mark.asyncio
+async def test_finalize_commits_mid_stream_and_session_continues(backend, medium_sample):
+    """Play 6s -> finalize -> play the rest. The flush commits the pending
+    words without closing the session, and later audio is still transcribed."""
+    from whisperlivekit.test_harness import TestHarness
+
+    async with TestHarness(**backend_kwargs(backend), stream_events=True) as h:
+        player = h.load_audio(medium_sample)
+
+        await player.play(6.0, speed=0)
+        await h.drain(8.0 if backend in BATCH_FLUSH_BACKENDS else 3.0)
+
+        flushed = await h.finalize(timeout=60)
+        words_at_flush = flushed.committed_word_count
+        assert words_at_flush > 0, f"Nothing committed at finalize for {backend}"
+        assert not flushed.buffer_transcription.strip(), (
+            f"[{backend}] finalize left a pending buffer: "
+            f"'{flushed.buffer_transcription}'"
+        )
+
+        await player.play(speed=0)
+        await h.drain(8.0 if backend in BATCH_FLUSH_BACKENDS else 3.0)
+        result = await h.finish(timeout=60)
+
+        assert result.committed_word_count > words_at_flush, (
+            f"[{backend}] audio after finalize was not transcribed"
+        )
+        assert result.timing_valid, f"Invalid timing: {result.timing_errors()}"
+        wer = result.wer(medium_sample.reference)
+        assert wer < 0.50, f"WER too high for {backend}: {wer:.2%}"
+
+        logger.info(
+            "[%s] finalize: at_flush=%d, at_finish=%d, WER=%.2f%%",
+            backend, words_at_flush, result.committed_word_count, wer * 100,
+        )
+
+
+@pytest.mark.parametrize("backend", AVAILABLE_BACKENDS)
+@pytest.mark.asyncio
 async def test_abrupt_cutoff(backend, medium_sample):
     """Cut audio mid-stream -> no crash, partial text preserved."""
     from whisperlivekit.test_harness import TestHarness
@@ -433,6 +472,91 @@ async def test_abrupt_cutoff(backend, medium_sample):
         assert result.timing_valid, f"Invalid timing after cutoff: {result.timing_errors()}"
 
         logger.info("[%s] cutoff at 4s: text='%s'", backend, result.text[:60])
+
+
+@pytest.mark.parametrize("backend", AVAILABLE_BACKENDS)
+@pytest.mark.asyncio
+async def test_deepgram_finals_are_whole_words(backend, medium_sample, monkeypatch):
+    """Stream a clip to /v1/listen in real time. The final results, joined the
+    way a client joins them, must read like the session's own transcript: a
+    word decoded over two inference steps was published as two words."""
+    import re
+
+    from tests.test_deepgram_compat import RecordingWebSocket
+    from whisperlivekit import deepgram_compat
+    from whisperlivekit.test_harness import TestHarness, load_audio_pcm
+
+    updates = []
+    process_update = deepgram_compat.DeepgramAdapter.process_update
+
+    async def recording_process_update(self, update):
+        updates.append(update)
+        await process_update(self, update)
+
+    monkeypatch.setattr(
+        deepgram_compat.DeepgramAdapter,
+        "process_update",
+        recording_process_update,
+    )
+
+    pcm = load_audio_pcm(medium_sample.path)
+    websocket = RecordingWebSocket(
+        {"encoding": "linear16", "sample_rate": "16000", "endpointing": "300"}
+    )
+
+    async def stream():
+        chunk = 3200  # 100 ms of s16le audio
+        for start in range(0, len(pcm), chunk):
+            websocket.incoming.put_nowait(
+                {"type": "websocket.receive", "bytes": pcm[start:start + chunk]}
+            )
+            await asyncio.sleep(0.1)
+        websocket.incoming.put_nowait(
+            {"type": "websocket.receive", "text": '{"type":"CloseStream"}'}
+        )
+
+    async with TestHarness(**backend_kwargs(backend)) as h:
+        engine = h.engine
+
+    feeder = asyncio.create_task(stream())
+    try:
+        async with asyncio.timeout(120):
+            await deepgram_compat.handle_deepgram_websocket(
+                websocket,
+                engine,
+                engine.args,
+            )
+    finally:
+        feeder.cancel()
+        await asyncio.gather(feeder, return_exceptions=True)
+
+    assert websocket.closed[0] == 1000, websocket.sent[-1]
+
+    def words(text):
+        return re.findall(r"\w+(?:['’-]\w+)*", text.lower())
+
+    finals = [
+        message["channel"]["alternatives"][0]["transcript"]
+        for message in websocket.sent
+        if message.get("type") == "Results" and message["is_final"]
+    ]
+    native = " ".join(
+        line.text for line in updates[-1].lines if not line.is_silence()
+    )
+    pieces = sum(
+        1
+        for line in updates[-1].lines
+        if not line.is_silence()
+        for previous, token in zip(line.tokens, line.tokens[1:])
+        if previous.text[-1:].isalnum() and token.text[:1].isalnum()
+    )
+    logger.info(
+        "[%s] deepgram finals: %d results, %d continuation tokens, text='%s'",
+        backend, len(finals), pieces, " ".join(finals)[:80],
+    )
+
+    assert words(native), f"No text produced for {backend}"
+    assert words(" ".join(finals)) == words(native)
 
 
 # ---------------------------------------------------------------------------

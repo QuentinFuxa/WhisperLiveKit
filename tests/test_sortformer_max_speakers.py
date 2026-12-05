@@ -3,6 +3,7 @@
 import importlib
 import sys
 import threading
+import warnings
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -225,6 +226,16 @@ def test_config_rejects_sortformer_option_with_diart():
         )
 
 
+def test_config_warns_only_when_diart_is_selected_for_diarization():
+    with pytest.warns(FutureWarning, match="diart diarization backend is deprecated"):
+        WhisperLiveKitConfig(diarization=True, diarization_backend="diart")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        WhisperLiveKitConfig(diarization=True)
+        WhisperLiveKitConfig(diarization_backend="diart")
+
+
 def test_checkpoint_limit_is_validated_at_session_creation(sortformer_module):
     resolve = sortformer_module._resolve_max_speakers
 
@@ -295,6 +306,8 @@ def test_parse_args_accepts_two_speaker_cap_with_pause_segmentation(monkeypatch)
                 "--diarization",
                 "--sortformer-max-speakers",
                 "2",
+                "--sortformer-model-path",
+                "local.nemo",
                 "input.wav",
             ],
             False,
@@ -302,7 +315,13 @@ def test_parse_args_accepts_two_speaker_cap_with_pause_segmentation(monkeypatch)
         (
             "cmd_listen",
             "_listen_quiet",
-            ["--diarization", "--sortformer-max-speakers", "2"],
+            [
+                "--diarization",
+                "--sortformer-max-speakers",
+                "2",
+                "--sortformer-model-path",
+                "local.nemo",
+            ],
             True,
         ),
         (
@@ -313,6 +332,8 @@ def test_parse_args_accepts_two_speaker_cap_with_pause_segmentation(monkeypatch)
                 "--diarization",
                 "--sortformer-max-speakers",
                 "2",
+                "--sortformer-model-path",
+                "local.nemo",
             ],
             False,
         ),
@@ -340,6 +361,7 @@ def test_in_process_cli_commands_accept_sortformer_cap(
 
     assert captured["parsed"].diarization is True
     assert captured["parsed"].sortformer_max_speakers == 2
+    assert captured["parsed"].sortformer_model_path == "local.nemo"
 
 
 def test_in_process_cli_forwards_only_configured_diarization_options():
@@ -347,18 +369,27 @@ def test_in_process_cli_forwards_only_configured_diarization_options():
 
     kwargs = {"model_size": "base"}
     _apply_diarization_cli_kwargs(
-        SimpleNamespace(diarization=True, sortformer_max_speakers=2),
+        SimpleNamespace(
+            diarization=True,
+            sortformer_max_speakers=2,
+            sortformer_model_path="local.nemo",
+        ),
         kwargs,
     )
     assert kwargs == {
         "model_size": "base",
         "diarization": True,
         "sortformer_max_speakers": 2,
+        "sortformer_model_path": "local.nemo",
     }
 
     defaults = {"model_size": "base"}
     _apply_diarization_cli_kwargs(
-        SimpleNamespace(diarization=False, sortformer_max_speakers=None),
+        SimpleNamespace(
+            diarization=False,
+            sortformer_max_speakers=None,
+            sortformer_model_path=None,
+        ),
         defaults,
     )
     assert defaults == {"model_size": "base"}

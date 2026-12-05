@@ -15,6 +15,7 @@ import re
 import time
 import unicodedata
 import uuid
+from collections import Counter
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
@@ -28,7 +29,11 @@ logger = logging.getLogger(__name__)
 _DEFAULT_ENDPOINTING_MS = 10
 _MIN_UTTERANCE_END_MS = 1000
 _MAX_UTTERANCE_END_MS = 5000
+_FINALIZE_TIMEOUT_S = 2.0
 _EVENTS_DONE = object()
+_LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})+")
+# Backends that resolve a region-tagged language themselves.
+_REGION_AWARE_BACKENDS = frozenset({"nemotron-mlx-asr"})
 
 
 def _parse_time_str(value: Any) -> float:
@@ -77,6 +82,31 @@ def _parse_positive_integer(raw: Any, name: str) -> int:
     return parsed
 
 
+def _normalize_language(raw: Any, *, keep_region: bool) -> Optional[str]:
+    """Map a Deepgram language value to the session language WLK expects.
+
+    Deepgram clients send BCP-47 tags such as ``en-US`` and ``multi`` for
+    multilingual audio. WLK backends take a bare language code, except those
+    that resolve the region themselves.
+    """
+    if raw is None:
+        return None
+    value = str(raw).strip()
+    if not value:
+        return None
+    if value.casefold() == "multi":
+        return "auto"
+    if "-" not in value and "_" not in value:
+        return value
+    if not _LANGUAGE_TAG.fullmatch(value):
+        raise ValueError(
+            "language must be a language code such as en, a tag such as en-US, or multi."
+        )
+    if keep_region:
+        return value
+    return re.split(r"[-_]", value, maxsplit=1)[0].lower()
+
+
 @dataclass(frozen=True)
 class DeepgramOptions:
     """Supported per-connection Deepgram query options."""
@@ -88,6 +118,7 @@ class DeepgramOptions:
     utterance_end_ms: Optional[int]
     pcm_input: Optional[bool] = None
     context: Optional[str] = None
+    multilingual: bool = False
 
     @classmethod
     def from_query_params(
@@ -95,7 +126,12 @@ class DeepgramOptions:
         params: Mapping[str, str],
         *,
         vac_enabled: bool,
+        keep_language_region: bool = False,
     ) -> "DeepgramOptions":
+        language = _normalize_language(
+            params.get("language"),
+            keep_region=keep_language_region,
+        )
         interim_results = _parse_bool(params, "interim_results", False)
         vad_events = _parse_bool(params, "vad_events", False)
 
@@ -152,13 +188,14 @@ class DeepgramOptions:
                 raise ValueError("WhisperLiveKit supports channels=1 only.")
 
         return cls(
-            language=params.get("language"),
+            language=language,
             interim_results=interim_results,
             vad_events=vad_events,
             endpointing_ms=endpointing_ms,
             utterance_end_ms=utterance_end_ms,
             pcm_input=True if encoding == "linear16" else None,
             context=params.get("context"),
+            multilingual=str(params.get("language") or "").strip().casefold() == "multi",
         )
 
 
@@ -179,6 +216,11 @@ class _PauseState:
 
 
 @dataclass(frozen=True)
+class _FinalizeTimeout:
+    ref: int
+
+
+@dataclass(frozen=True)
 class _StreamFailure:
     description: str
 
@@ -191,11 +233,31 @@ def _speaker_index(value: Any) -> int:
     return max(0, speaker - 1)
 
 
+def _confidence(probability: Any) -> float:
+    """A backend word probability as a Deepgram confidence; 0.0 when unknown."""
+    if isinstance(probability, bool) or not isinstance(probability, (int, float)):
+        return 0.0
+    if not 0.0 < probability <= 1.0:
+        return 0.0
+    return round(float(probability), 4)
+
+
+def _language_code(value: Any) -> Optional[str]:
+    """A detected language as a code clients can parse, or None."""
+    code = str(value or "").strip()
+    if re.fullmatch(r"[A-Za-z]{2,3}", code) or _LANGUAGE_TAG.fullmatch(code):
+        return code.replace("_", "-")
+    return None
+
+
 def _span_to_words(
     text: str,
     start: float,
     end: float,
     speaker: int,
+    *,
+    confidence: float = 0.0,
+    language: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     """Split one timestamped source span into Deepgram word objects."""
     source_text = str(text or "")
@@ -215,10 +277,11 @@ def _span_to_words(
                 "word": piece,
                 "start": round(word_start, 3),
                 "end": round(word_end, 3),
-                "confidence": 0.0,
+                "confidence": confidence,
                 "punctuated_word": piece,
                 "speaker": speaker,
                 "_source_text": source_text[previous_end:match.end()],
+                "_language": language,
             }
         )
         previous_end = match.end()
@@ -226,7 +289,27 @@ def _span_to_words(
     return words
 
 
-def _line_to_words(line: Any) -> list[dict[str, Any]]:
+def _continues_word(previous: dict[str, Any], piece: dict[str, Any]) -> bool:
+    """True when a token resumes the previous word instead of starting one.
+
+    Applies to backends whose tokens carry their own spacing: a word decoded
+    over two inference steps arrives as " plant" then "able".
+    """
+    before = str(previous.get("_source_text") or "")[-1:]
+    after = str(piece.get("_source_text") or "")[:1]
+    return (
+        before.isalnum()
+        and after.isalnum()
+        and not _is_wide_character(before)
+        and not _is_wide_character(after)
+    )
+
+
+def _line_to_words(
+    line: Any,
+    *,
+    tokens_carry_spacing: bool = False,
+) -> list[dict[str, Any]]:
     """Convert one Segment or serialized line without losing real token times."""
     if isinstance(line, dict):
         if line.get("speaker") == -2:
@@ -236,6 +319,7 @@ def _line_to_words(line: Any) -> list[dict[str, Any]]:
             _parse_time_str(line.get("start", 0.0)),
             _parse_time_str(line.get("end", 0.0)),
             _speaker_index(line.get("speaker", 1)),
+            language=_language_code(line.get("detected_language")),
         )
 
     if line.is_silence():
@@ -243,22 +327,32 @@ def _line_to_words(line: Any) -> list[dict[str, Any]]:
     speaker = _speaker_index(getattr(line, "speaker", 1))
     tokens = getattr(line, "tokens", None) or []
     if tokens:
-        words = []
+        words: list[dict[str, Any]] = []
         for token in tokens:
-            words.extend(
-                _span_to_words(
-                    token.text,
-                    float(token.start or 0.0),
-                    float(token.end or token.start or 0.0),
-                    speaker,
-                )
-            )
+            for word in _span_to_words(
+                token.text,
+                float(token.start or 0.0),
+                float(token.end or token.start or 0.0),
+                speaker,
+                confidence=_confidence(getattr(token, "probability", None)),
+                language=_language_code(getattr(token, "detected_language", None)),
+            ):
+                if tokens_carry_spacing and words and _continues_word(words[-1], word):
+                    whole = words[-1]
+                    whole["word"] += word["word"]
+                    whole["punctuated_word"] += word["punctuated_word"]
+                    whole["end"] = max(float(whole["end"]), float(word["end"]))
+                    whole["confidence"] = min(whole["confidence"], word["confidence"])
+                    whole["_source_text"] += word["_source_text"]
+                else:
+                    words.append(word)
         return words
     return _span_to_words(
         getattr(line, "text", ""),
         float(getattr(line, "start", 0.0) or 0.0),
         float(getattr(line, "end", 0.0) or 0.0),
         speaker,
+        language=_language_code(getattr(line, "detected_language", None)),
     )
 
 
@@ -309,6 +403,8 @@ def _append_word(
 
 def _extract_update(
     update: FrontData | dict[str, Any],
+    *,
+    tokens_carry_spacing: bool = False,
 ) -> tuple[list[dict[str, Any]], str, list[_SilenceBoundary], float]:
     if isinstance(update, FrontData):
         lines = update.lines
@@ -348,7 +444,10 @@ def _extract_update(
             )
             group_start = len(words)
         else:
-            for word in _line_to_words(line):
+            for word in _line_to_words(
+                line,
+                tokens_carry_spacing=tokens_carry_spacing,
+            ):
                 _append_word(words, word, group_start)
     try:
         diarization_lag = max(0.0, float(remaining_time_diarization or 0.0))
@@ -421,8 +520,11 @@ class DeepgramAdapter:
         websocket: WebSocket,
         options: Optional[DeepgramOptions] = None,
         config: Any = None,
+        *,
+        tokens_carry_spacing: bool = False,
     ) -> None:
         self.websocket = websocket
+        self.tokens_carry_spacing = tokens_carry_spacing
         self.options = options or DeepgramOptions(
             language=None,
             interim_results=False,
@@ -452,6 +554,10 @@ class DeepgramAdapter:
 
         self._last_final_word_end: Optional[float] = None
         self._utterance_end_sent_for: Optional[float] = None
+
+        self._finalize_ref = 0
+        self._pending_finalizes: list[int] = []
+        self._flushed_finalizes: set[int] = set()
 
     def _result_metadata(self) -> dict[str, Any]:
         return {
@@ -510,6 +616,32 @@ class DeepgramAdapter:
         else:
             start = self._last_final_word_end or self._audio_time
             end = start
+        confidences = [float(word.get("confidence") or 0.0) for word in words]
+        alternative: dict[str, Any] = {
+            "transcript": transcript,
+            # The mean word confidence, or 0.0 as soon as one word has none.
+            "confidence": (
+                round(sum(confidences) / len(confidences), 4)
+                if confidences and all(confidences)
+                else 0.0
+            ),
+            "words": [
+                {
+                    key: value
+                    for key, value in word.items()
+                    if not key.startswith("_")
+                }
+                for word in words
+            ],
+        }
+        if self.options.multilingual:
+            counts = Counter(
+                word["_language"] for word in words if word.get("_language")
+            )
+            if counts:
+                alternative["languages"] = [
+                    language for language, _ in counts.most_common()
+                ]
         return {
             "type": "Results",
             "channel_index": [0, 1],
@@ -518,22 +650,7 @@ class DeepgramAdapter:
             "is_final": is_final,
             "speech_final": speech_final,
             "from_finalize": from_finalize,
-            "channel": {
-                "alternatives": [
-                    {
-                        "transcript": transcript,
-                        "confidence": 0.0,
-                        "words": [
-                            {
-                                key: value
-                                for key, value in word.items()
-                                if not key.startswith("_")
-                            }
-                            for word in words
-                        ],
-                    }
-                ]
-            },
+            "channel": {"alternatives": [alternative]},
             "metadata": self._result_metadata(),
         }
 
@@ -752,21 +869,73 @@ class DeepgramAdapter:
             await self._send_speech_started(pause.resume_timestamp)
         self._pauses.pop(self._pause_key(pause.start), None)
 
+    def begin_finalize(self) -> int:
+        """Register one client Finalize request and return its reference."""
+        self._finalize_ref += 1
+        self._pending_finalizes.append(self._finalize_ref)
+        return self._finalize_ref
+
+    async def expire_finalize(self, ref: int) -> None:
+        """Answer a Finalize request whose flush did not complete in time."""
+        async with self._lock:
+            if ref in self._pending_finalizes:
+                await self._answer_finalizes(through=ref)
+
+    async def _answer_finalizes(self, through: Optional[int] = None) -> None:
+        """Send one ``from_finalize`` result per request, in request order.
+
+        A request is answered once its flush is in the observed words and
+        diarization has attributed them. Requests up to ``through`` are
+        answered with whatever can be emitted now.
+        """
+        while self._pending_finalizes:
+            ref = self._pending_finalizes[0]
+            forced = through is not None and ref <= through
+            if not forced and (
+                ref not in self._flushed_finalizes
+                or self._remaining_time_diarization > 0.0
+            ):
+                return
+            self._pending_finalizes.pop(0)
+            self._flushed_finalizes.discard(ref)
+            sent = await self._emit_final_until(
+                len(self._observed_words),
+                speech_final=False,
+                from_finalize=True,
+                force=True,
+            )
+            if not sent:
+                await self.websocket.send_json(
+                    self._result_message(
+                        [],
+                        is_final=True,
+                        speech_final=False,
+                        from_finalize=True,
+                    )
+                )
+
     async def _evaluate_timers(self) -> None:
         for pause in list(self._pauses.values()):
             await self._complete_pause_if_ready(pause)
+        await self._answer_finalizes()
         await self._evaluate_utterance_end()
 
     async def process_update(self, update: FrontData | dict[str, Any]) -> None:
         """Reconcile one complete WLK snapshot and emit only protocol deltas."""
-        words, buffer, boundaries, diarization_lag = _extract_update(update)
+        words, buffer, boundaries, diarization_lag = _extract_update(
+            update,
+            tokens_carry_spacing=self.tokens_carry_spacing,
+        )
         async with self._lock:
             previous = self._observed_words
             common = _common_prefix_length(previous, words)
             if common < self._emitted_count:
-                late_punctuation = []
-                punctuation_only_revision = len(words) >= self._emitted_count
-                if punctuation_only_revision:
+                # A finalized word may still grow: punctuation attaches to it,
+                # or the rest of a word cut by a forced final arrives. The
+                # addition is sent as its own final; the prefix stays as sent.
+                late_suffixes: list[tuple[list[dict[str, Any]], Optional[str]]] = []
+                suffix_only_revision = len(words) >= self._emitted_count
+                if suffix_only_revision:
                     for index in range(common, self._emitted_count):
                         old_word = previous[index]
                         new_word = words[index]
@@ -783,29 +952,46 @@ class DeepgramAdapter:
                             if new_punctuated.startswith(old_punctuated)
                             else ""
                         )
-                        if (
-                            old_plain != new_plain
-                            or not delta
-                            or not all(
-                                character.isspace()
-                                or unicodedata.category(character).startswith("P")
-                                for character in delta
-                            )
-                        ):
-                            punctuation_only_revision = False
+                        if not delta or not new_plain.startswith(old_plain):
+                            suffix_only_revision = False
                             break
-                        late_punctuation.append(delta)
+                        if old_plain != new_plain:
+                            late_suffixes.append(
+                                (
+                                    [
+                                        {
+                                            **new_word,
+                                            "word": new_plain[len(old_plain):],
+                                            "punctuated_word": delta,
+                                            "start": old_word["end"],
+                                            "_source_text": delta,
+                                        }
+                                    ],
+                                    None,
+                                )
+                            )
+                        elif all(
+                            character.isspace()
+                            or unicodedata.category(character).startswith("P")
+                            for character in delta
+                        ):
+                            late_suffixes.append(([], delta.strip()))
+                        else:
+                            suffix_only_revision = False
+                            break
 
-                if punctuation_only_revision:
-                    for delta in late_punctuation:
+                if suffix_only_revision:
+                    for late_words, transcript in late_suffixes:
                         await self.websocket.send_json(
                             self._result_message(
-                                [],
+                                late_words,
                                 is_final=True,
                                 speech_final=False,
-                                transcript=delta.strip(),
+                                transcript=transcript,
                             )
                         )
+                        if late_words:
+                            self._last_final_word_end = float(late_words[-1]["end"])
                     common = self._emitted_count
                 else:
                     logger.error(
@@ -882,6 +1068,9 @@ class DeepgramAdapter:
                     pause.resume_timestamp = event.timestamp
                     await self._complete_pause_if_ready(pause)
                 self._in_speech = True
+            elif event.kind == "flush_complete":
+                if event.ref in self._pending_finalizes:
+                    self._flushed_finalizes.add(event.ref)
             elif event.kind != "audio_advanced":
                 logger.debug("Unknown audio stream event: %s", event.kind)
             await self._evaluate_timers()
@@ -890,6 +1079,7 @@ class DeepgramAdapter:
         """Freeze any remaining suffix after AudioProcessor has fully drained."""
         async with self._lock:
             self._audio_time = max(self._audio_time, duration)
+            await self._answer_finalizes(through=self._finalize_ref)
             await self._emit_final_until(
                 len(self._observed_words),
                 speech_final=False,
@@ -928,6 +1118,7 @@ async def handle_deepgram_websocket(
         options = DeepgramOptions.from_query_params(
             websocket.query_params,
             vac_enabled=bool(getattr(config, "vac", True)),
+            keep_language_region=getattr(config, "backend", None) in _REGION_AWARE_BACKENDS,
         )
     except ValueError as exc:
         await _reject_connection(websocket, str(exc))
@@ -949,7 +1140,14 @@ async def handle_deepgram_websocket(
         logger.warning("Deepgram-compatible WebSocket rejected: %s", exc)
         return
 
-    adapter = DeepgramAdapter(websocket, options, config)
+    adapter = DeepgramAdapter(
+        websocket,
+        options,
+        config,
+        # Segment text is the plain concatenation of token text, so a backend
+        # with an empty separator puts the word boundaries on its tokens.
+        tokens_carry_spacing=getattr(audio_processor, "sep", None) == "",
+    )
     try:
         await websocket.accept()
         logger.info("Deepgram-compatible WebSocket opened")
@@ -1002,6 +1200,8 @@ async def handle_deepgram_websocket(
                         return
                     if isinstance(event, AudioStreamEvent):
                         await adapter.process_stream_event(event)
+                    elif isinstance(event, _FinalizeTimeout):
+                        await adapter.expire_finalize(event.ref)
                     else:
                         await adapter.process_update(event)
                 finally:
@@ -1014,8 +1214,13 @@ async def handle_deepgram_websocket(
 
     results_task = asyncio.create_task(consume_results())
     events_task = asyncio.create_task(consume_events())
+    finalize_timers: set[asyncio.Task] = set()
     server_closed = False
     client_disconnected = False
+
+    async def expire_finalize_later(ref: int) -> None:
+        await asyncio.sleep(_FINALIZE_TIMEOUT_S)
+        await event_queue.put(_FinalizeTimeout(ref))
 
     async def drain_and_close() -> None:
         nonlocal server_closed
@@ -1105,13 +1310,14 @@ async def handle_deepgram_websocket(
                 await drain_and_close()
                 break
             if message_name == "Finalize":
-                await adapter.send_error(
-                    "Finalize is not supported by WhisperLiveKit because its ASR "
-                    "flush is terminal. Send CloseStream to flush and close."
-                )
-                await websocket.close(code=4400, reason="Finalize is unsupported")
-                server_closed = True
-                break
+                ref = adapter.begin_finalize()
+                if await audio_processor.request_flush(ref=ref):
+                    timer = asyncio.create_task(expire_finalize_later(ref))
+                    finalize_timers.add(timer)
+                    timer.add_done_callback(finalize_timers.discard)
+                else:
+                    await event_queue.put(_FinalizeTimeout(ref))
+                continue
             logger.debug("Unknown Deepgram control message: %s", message_name)
 
     except WebSocketDisconnect:
@@ -1128,9 +1334,10 @@ async def handle_deepgram_websocket(
                 await websocket.close(code=1011, reason="internal error")
             server_closed = True
     finally:
-        for task in (results_task, events_task):
+        tasks = (results_task, events_task, *finalize_timers)
+        for task in tasks:
             if not task.done():
                 task.cancel()
-        await asyncio.gather(results_task, events_task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         await audio_processor.cleanup()
         logger.info("Deepgram-compatible WebSocket cleaned up")

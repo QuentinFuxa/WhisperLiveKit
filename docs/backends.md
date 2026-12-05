@@ -205,6 +205,6 @@ Qwen package as a dependency instead of using that checkout.
 Several extras require incompatible Torch, Transformers, or vLLM versions.
 The full conflict list is in `[tool.uv].conflicts` in
 [pyproject.toml](../pyproject.toml); do not install all extras into one environment.
-Diart supports Python 3.11–3.12; use Sortformer on Python 3.13.
+Diart is deprecated and supports only Python 3.11–3.12; use Sortformer.
 The vLLM Metal path additionally needs the vLLM Metal runtime; the source checkout
 pins a Python 3.12 macOS ARM64 wheel in `[tool.uv.sources]`.

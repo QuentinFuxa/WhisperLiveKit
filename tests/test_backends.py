@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from whisperlivekit.caption_events import EventTap
+
 
 def _base_simul_kwargs(**overrides):
     kwargs = {
@@ -844,6 +846,10 @@ async def test_audio_processor_finish_commits_pending_buffer_as_interpolated_wor
     processor.state.end_buffer = 3.5
     processor.lock = asyncio.Lock()
     processor.metrics = SessionMetrics()
+    processor.sep = " "
+    processor.event_tap = EventTap()  # no-op sink; emission must not fail
+    processor._last_asr_prov = ""
+    processor.processing_error = None
     processor.translation_queue = None
     processor._prune_state_tokens = lambda: None
 
@@ -998,3 +1004,42 @@ def test_checkpoint_loaders_accept_tensors_and_reject_pickle_code(tmp_path):
     for load in loaders:
         with pytest.raises(pickle.UnpicklingError, match="Unsupported global"):
             load()
+
+
+def test_wlk_pull_requests_what_each_whisper_runtime_loads(tmp_path, monkeypatch):
+    """`wlk pull` warms a cache only if it asks for what the backend asks for."""
+    import huggingface_hub
+    from faster_whisper.utils import download_model
+
+    import whisperlivekit.whisper as whisper
+    from whisperlivekit.cli import WHISPER_SIZES, cmd_pull
+
+    class CheckpointReached(Exception):
+        pass
+
+    def stop_before_loading(*args, **kwargs):
+        raise CheckpointReached
+
+    requests = []
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        huggingface_hub, "snapshot_download",
+        lambda repo_id, **kwargs: requests.append(repo_id) or str(tmp_path),
+    )
+    monkeypatch.setattr(
+        whisper, "_download",
+        lambda url, root, in_memory: requests.append((url, root)) or str(tmp_path / "model.pt"),
+    )
+    monkeypatch.setattr(whisper, "_load_checkpoint", stop_before_loading)
+
+    for size in WHISPER_SIZES:
+        requests.clear()
+        download_model(size)
+        assert cmd_pull(f"faster-whisper:{size}") == 0
+        with pytest.raises(CheckpointReached):
+            whisper.load_model(size, device="cpu")
+        assert cmd_pull(f"whisper:{size}") == 0
+
+        runtime_repo, pulled_repo, runtime_checkpoint, pulled_checkpoint = requests
+        assert pulled_repo == runtime_repo, size
+        assert pulled_checkpoint == runtime_checkpoint, size

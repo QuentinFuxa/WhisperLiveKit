@@ -86,8 +86,8 @@ curl http://localhost:8000/v1/audio/transcriptions -F file=@audio.wav
 # Works with the OpenAI Python SDK
 client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 
-# Deepgram-compatible WebSocket
-# See docs/API.md for supported options and current SDK setup
+# Deepgram-compatible WebSocket, also used by Pipecat and LiveKit Agents
+# See docs/API.md for supported options and docs/integrations.md for agents
 
 # Native WebSocket for real-time streaming
 ws://localhost:8000/asr
@@ -103,7 +103,9 @@ Per-session WebSocket query parameters:
 | `mode` | `?mode=diff` | incremental snapshot/diff protocol instead of resending the full state (experimental, for integrators building their own client, see `diff_protocol.py`); the bundled web UI uses `full` |
 | `token` | `?token=...` | API token when the server runs with `--api-token` (also accepted as an `Authorization: Bearer` header) |
 
-See [docs/API.md](docs/API.md) for the complete API reference.
+See [docs/API.md](docs/API.md) for the complete API reference, and
+[docs/integrations.md](docs/integrations.md) to use WhisperLiveKit as the
+speech-to-text stage of a Pipecat or LiveKit Agents voice agent.
 For a native SwiftUI macOS client, see [macos/WhisperLiveKitMac](macos/WhisperLiveKitMac).
 
 > - See [here](whisperlivekit/whisper/tokenizer.py) for the list of all available languages.
@@ -129,10 +131,10 @@ For a native SwiftUI macOS client, see [macos/WhisperLiveKitMac](macos/WhisperLi
 | **Qwen3-ASR streaming (HF, CUDA/MPS/CPU)** | `uv sync --extra qwen3-streaming` | `pip install -e ".[qwen3-streaming]"` |
 | **Qwen3-ASR vLLM Metal (Apple Silicon)** | Install vllm-metal with its official installer, activate `~/.venv-vllm-metal`, then `uv pip install -e ".[qwen3-vllm-metal]"` | Install vllm-metal with its official installer, activate `~/.venv-vllm-metal`, then `pip install -e ".[qwen3-vllm-metal]"` |
 | **Speaker diarization (Sortformer / NeMo 3)** | `uv sync --extra diarization-sortformer` | `pip install -e ".[diarization-sortformer]"` |
-| *[Not recommended]* Speaker diarization with Diart (Python 3.11 or 3.12) | `uv sync --extra diarization-diart` | `pip install -e ".[diarization-diart]"` |
+| *[Deprecated]* Speaker diarization with Diart (Python 3.11 or 3.12) | `uv sync --extra diarization-diart` | `pip install -e ".[diarization-diart]"` |
 | **Canary-1b-v2 (NeMo, CUDA/CPU)** | `uv sync --extra canary` | `pip install -e ".[canary]"` |
 
-The Diart profile is limited to Python 3.11 and 3.12 because Diart 0.9.2 requires NumPy below 2. Use Sortformer for diarization on Python 3.13.
+The Diart backend is deprecated: it is limited to Python 3.11 and 3.12 because Diart 0.9.2 requires NumPy below 2, and selecting it emits a `FutureWarning`. Use Sortformer for diarization.
 
 Supported GPU profiles:
 
@@ -420,7 +422,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
 | Diarization options | Description | Default |
 |-----------|-------------|---------|
-| `--diarization-backend` |  `diart` or `sortformer` | `sortformer` |
+| `--diarization-backend` |  `sortformer` or `diart` (deprecated) | `sortformer` |
 | `--sortformer-model-path` | Path to a local Sortformer `.nemo` file, a directory containing exactly one `.nemo` file, or a NeMo/Hugging Face model ID. | `None` |
 | `--sortformer-max-speakers` | Declare a known upper bound from 1 to 4 for a Sortformer session. The first N speaker channels are retained in arrival order. | all checkpoint channels (4 for the default model) |
 | `--disable-punctuation-split` | [NOT FUNCTIONAL IN 0.2.15 / 0.2.16] Disable punctuation based splits. See #214 | `False` |
@@ -435,6 +437,12 @@ full checkpoint output. Sortformer produces independent activity probabilities,
 including overlapping activity, but WhisperLiveKit currently resolves each
 diarization frame and ASR token to one speaker. This option does not add
 simultaneous-speaker output.
+
+The default checkpoint is `nvidia/diar_streaming_sortformer_4spk-v2` (CC-BY-4.0).
+`--sortformer-model-path nvidia/diar_streaming_sortformer_4spk-v2.1` selects the
+newer checkpoint, which loads with the same NeMo 3.0 install but is distributed
+under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
+The two have not been compared on WhisperLiveKit's streaming configuration.
 
 | Canary backend options (only used with `--backend canary`) | Description | Default |
 |-----------|-------------|---------|

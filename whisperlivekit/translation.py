@@ -33,20 +33,18 @@ def session_translation_factory(args, translation_model, target_language, source
     if isinstance(translation_model, MlxLlmTranslation):
         return translation_model.new_session(target_language, source_language)
 
-    from nllw import OnlineTranslation
-
-    from whisperlivekit.core import _nllw_language_code
+    from whisperlivekit.core import _nllw_language_code, _nllw_translation_session
 
     source_language = _nllw_language_code(source_language or args.lan)
     session_target = _nllw_language_code(target_language)
     try:
-        return OnlineTranslation(translation_model, [source_language], [session_target])
+        return _nllw_translation_session(translation_model, source_language, session_target)
     except ValueError as e:
         logger.warning(
             "Per-session target_language=%r rejected (%s); "
             "falling back to server-wide target %r.",
             target_language, e, args.target_language,
         )
-        return OnlineTranslation(
-            translation_model, [source_language], [_nllw_language_code(args.target_language)]
+        return _nllw_translation_session(
+            translation_model, source_language, _nllw_language_code(args.target_language)
         )
