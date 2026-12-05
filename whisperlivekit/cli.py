@@ -166,6 +166,16 @@ BACKENDS = [
         "devices": ["cuda", "cpu"],
     },
     {
+        "id": "mlx-qwen3-asr",
+        "name": "MLX Qwen3-ASR",
+        "module": "mlx_qwen3_asr",
+        "install": "pip install 'whisperlivekit[mlx-qwen3-asr]'",
+        "description": "Pure-MLX Qwen3-ASR (moona3k) on Apple Silicon — no torch/transformers",
+        "platform": "darwin-arm64",
+        "streaming": "native",
+        "devices": ["mlx"],
+    },
+    {
         "id": "openai-api",
         "name": "OpenAI API",
         "module": "openai",
@@ -276,6 +286,8 @@ MODEL_CATALOG = [
     # Qwen3 streaming (HF Transformers)
     {"name": "qwen3-streaming:0.6b", "family": "qwen3-streaming", "params": "0.9B", "disk": "1.9 GB", "languages": 30},
     {"name": "qwen3-streaming:1.7b", "family": "qwen3-streaming", "params": "2.3B", "disk": "4.7 GB", "languages": 30},
+    {"name": "mlx-qwen3-asr:0.6b", "family": "mlx-qwen3-asr", "params": "0.9B", "disk": "1.9 GB", "languages": 30},
+    {"name": "mlx-qwen3-asr:1.7b", "family": "mlx-qwen3-asr", "params": "2.3B", "disk": "4.7 GB", "languages": 30},
     # Single-model backends
     {"name": "nemotron-mlx-asr", "family": "nemotron-mlx-asr", "params": "600M", "disk": "1.3 GB"},
     {"name": "canary", "family": "canary", "params": "978M", "disk": "6.4 GB", "languages": 25},
@@ -424,7 +436,7 @@ def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
             QWEN3_REPOS.get(size, "") in downloaded
             and QWEN3_ALIGNER_REPO in downloaded
         )
-    elif family == "qwen3-streaming":
+    elif family in ("qwen3-streaming", "mlx-qwen3-asr"):
         size = name.split(":")[1] if ":" in name else "0.6b"
         return QWEN3_REPOS.get(size, "") in downloaded
     elif family == "nemotron-mlx-asr":
@@ -449,7 +461,7 @@ def _best_backend_for_model(model_entry: dict) -> str:
         return "qwen3-vllm-metal"
     elif family == "qwen3-vllm":
         return "qwen3-vllm"
-    elif family in ("qwen3-streaming", "nemotron-mlx-asr", "canary", "funasr"):
+    elif family in ("mlx-qwen3-asr", "qwen3-streaming", "nemotron-mlx-asr", "canary", "funasr"):
         return family
     elif family == "whisper":
         if is_apple and _module_available("mlx_whisper"):
@@ -511,7 +523,7 @@ def cmd_models():
         # Skip platform-incompatible models
         if name == "voxtral-mlx" and not is_apple_silicon:
             continue
-        if m["family"] in ("qwen3-vllm-metal", "nemotron-mlx-asr") and not is_apple_silicon:
+        if m["family"] in ("mlx-qwen3-asr", "qwen3-vllm-metal", "nemotron-mlx-asr") and not is_apple_silicon:
             continue
 
         is_dl = _model_is_downloaded(m, downloaded)
@@ -603,12 +615,13 @@ def _resolve_pull_target(spec: str):
         targets.append(("canary", CANARY_REPO, "Canary-1b-v2"))
         return targets
 
-    if spec == "qwen3-streaming" or backend_part == "qwen3-streaming":
+    qwen_backend = backend_part or spec
+    if qwen_backend in ("qwen3-streaming", "mlx-qwen3-asr"):
         qwen_size = size_part if backend_part else "0.6b"
         if qwen_size not in QWEN3_REPOS:
-            print("  qwen3-streaming supports 0.6b and 1.7b")
+            print(f"  {qwen_backend} supports 0.6b and 1.7b")
             return []
-        targets.append(("qwen3-streaming", QWEN3_REPOS[qwen_size], f"Qwen3-ASR {qwen_size}"))
+        targets.append((qwen_backend, QWEN3_REPOS[qwen_size], f"Qwen3-ASR {qwen_size}"))
         return targets
 
     # Handle qwen3-vllm-metal
