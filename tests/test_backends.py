@@ -170,8 +170,14 @@ class FakeSimulStreamingModel:
         self.cfg = SimpleNamespace(language="en")
         self.refresh_calls = []
         self.global_time_offset = 0.0
+        self.audio = []
+        self.is_last = []
+
+    def insert_audio(self, audio):
+        self.audio.append(audio)
 
     def infer(self, is_last=False):
+        self.is_last.append(is_last)
         return self.batches.pop(0) if self.batches else []
 
     def refresh_segment(self, complete=False):
@@ -188,6 +194,7 @@ def _make_simul_processor(model, end=0.0):
     processor.buffer = []
     processor._last_committed_end = 0.0
     processor._recent_words = []
+    processor._audio_since_boundary = False
     return processor
 
 
@@ -263,6 +270,79 @@ def test_simulstreaming_resets_when_all_words_rewind_far_behind():
     assert model.refresh_calls == [True]
     assert model.global_time_offset == 195.0
     assert processor.buffer == []
+
+
+def test_simulstreaming_pads_audio_cut_without_a_pause_before_the_last_decode():
+    from whisperlivekit.timed_objects import ASRToken
+
+    # The decoder holds back tokens that attend to the end of its buffer: the
+    # last word of a stream that stops abruptly needs silence after it.
+    model = FakeSimulStreamingModel([[ASRToken(6.9, 7.4, " think"), ASRToken(7.4, 7.5, "?")]])
+    processor = _make_simul_processor(model)
+    processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 7.16)
+
+    tokens, processed_upto = processor.finish()
+
+    assert [len(chunk) for chunk in model.audio] == [1600, 4800]
+    assert not model.audio[-1].any()
+    assert model.is_last == [True]
+    assert [token.text for token in tokens] == [" think", "?"]
+    # The padding is not stream time.
+    assert processed_upto == 7.16
+    assert max(token.end for token in tokens) == 7.16
+    assert all(token.start <= token.end for token in tokens)
+
+
+def test_simulstreaming_flush_resumes_on_the_stream_clock():
+    from whisperlivekit.timed_objects import ASRToken
+
+    model = FakeSimulStreamingModel([[ASRToken(2.0, 2.4, " hello")], [ASRToken(3.1, 3.4, " again")]])
+    processor = _make_simul_processor(model)
+    processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 2.5)
+
+    flushed, _ = processor.flush_utterance()
+
+    # The padded segment is dropped, and the next audio starts at stream time.
+    assert [token.text for token in flushed] == [" hello"]
+    assert model.refresh_calls == [True]
+    assert model.global_time_offset == 2.5
+
+    processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 3.5)
+    resumed, _ = processor.process_iter()
+    assert [token.text for token in resumed] == [" again"]
+
+
+def test_simulstreaming_does_not_decode_again_after_a_pause():
+    from whisperlivekit.timed_objects import ASRToken
+
+    model = FakeSimulStreamingModel([[ASRToken(1.0, 1.4, " hello")], [ASRToken(1.5, 1.9, " thanks")]])
+    processor = _make_simul_processor(model)
+    processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 2.0)
+
+    paused, _ = processor.start_silence()
+    finished, _ = processor.finish()
+
+    # The pause already ended in silence and was decoded; padding it again
+    # would only ask the model to transcribe silence.
+    assert [token.text for token in paused] == [" hello"]
+    assert finished == []
+    assert [len(chunk) for chunk in model.audio] == [1600]
+
+
+def test_simulstreaming_decodes_a_token_held_back_at_a_short_pause():
+    from whisperlivekit.timed_objects import ASRToken
+
+    model = FakeSimulStreamingModel([[ASRToken(1.0, 1.4, " hello")], [ASRToken(1.4, 1.5, ".")]])
+    processor = _make_simul_processor(model)
+    processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 1.5)
+
+    processor.start_silence()
+    processor.end_silence(0.5, 1.5)
+    finished, _ = processor.finish()
+
+    # The pause is in the buffer now, so the stream end decodes once more.
+    assert [token.text for token in finished] == ["."]
+    assert model.is_last == [True, True]
 
 
 def test_simulstreaming_resets_repetition_loop_before_emitting_words():

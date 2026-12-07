@@ -44,6 +44,10 @@ class SimulStreamingOnlineProcessor:
     _REWIND_RESET_SECONDS = 1.0
     _RECENT_WORD_HISTORY = 80
     _MIN_REPETITION_WORDS = 12
+    # Silence appended when the audio stops without a pause. The decoder holds
+    # back tokens that attend to the last frames of its buffer, so a word
+    # spoken right at the cut would otherwise be lost.
+    _CUT_PADDING_SECONDS = 0.3
 
     def __init__(self, asr, logfile=sys.stderr):
         self.asr = asr
@@ -53,6 +57,7 @@ class SimulStreamingOnlineProcessor:
         self.model = self._create_alignatt()
         self._last_committed_end = 0.0
         self._recent_words = []
+        self._audio_since_boundary = False
 
         if asr.tokenizer:
             self.model.tokenizer = asr.tokenizer
@@ -72,6 +77,39 @@ class SimulStreamingOnlineProcessor:
 
     def start_silence(self):
         tokens, processed_upto = self.process_iter(is_last=True)
+        self._audio_since_boundary = False
+        return tokens, processed_upto
+
+    def finish(self) -> Tuple[List[ASRToken], float]:
+        """Final decode at the end of the stream."""
+        return self._decode_at_cut()
+
+    def flush_utterance(self) -> Tuple[List[ASRToken], float]:
+        """Final decode on a client flush; the session continues afterwards."""
+        return self._decode_at_cut()
+
+    def _decode_at_cut(self) -> Tuple[List[ASRToken], float]:
+        # A pause detected by the VAD already ends in silence and was decoded
+        # by start_silence(); only audio received since then needs this.
+        if not self._audio_since_boundary:
+            return [], self.end
+        padding_len = int(self.SAMPLING_RATE * self._CUT_PADDING_SECONDS)
+        if self.asr.use_full_mlx:
+            padding = np.zeros(padding_len, dtype=np.float32)
+        else:
+            padding = torch.zeros(padding_len)
+        self.model.insert_audio(padding)
+        tokens, processed_upto = self.process_iter(is_last=True)
+        for token in tokens:
+            # The padding is not part of the stream.
+            token.end = min(token.end, self.end)
+            token.start = min(token.start, token.end)
+        # Drop the padding with the decoded audio, and resume on the stream clock.
+        self.model.refresh_segment(complete=True)
+        self.model.global_time_offset = self.end
+        self._last_committed_end = self.end
+        self._recent_words = []
+        self._audio_since_boundary = False
         return tokens, processed_upto
 
     def end_silence(self, silence_duration, offset):
@@ -86,6 +124,9 @@ class SimulStreamingOnlineProcessor:
                 else:
                     gap_silence = torch.zeros(gap_len)
                 self.model.insert_audio(gap_silence)
+                # The pause was decoded when it started, but a token held back
+                # then can be decoded now that silence follows it.
+                self._audio_since_boundary = True
         if long_silence:
             self.model.refresh_segment(complete=True)
             self.model.global_time_offset = silence_duration + offset
@@ -95,6 +136,7 @@ class SimulStreamingOnlineProcessor:
     def insert_audio_chunk(self, audio: np.ndarray, audio_stream_end_time):
         """Append an audio chunk to be processed by SimulStreaming."""
         self.end = audio_stream_end_time
+        self._audio_since_boundary = True
         if self.asr.use_full_mlx:
             self.model.insert_audio(audio)
         else:
