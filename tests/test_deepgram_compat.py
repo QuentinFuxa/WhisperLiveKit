@@ -203,6 +203,17 @@ def test_linear16_options_select_exact_pcm_contract():
     assert options.pcm_input is True
 
 
+def test_telephony_mulaw_options_open_a_pcm_session():
+    # Twilio, Telnyx and the OpenClaw voice-call plugin stream 8 kHz G.711 mu-law.
+    options = DeepgramOptions.from_query_params(
+        {"encoding": "mulaw", "sample_rate": "8000", "channels": "1"},
+        vac_enabled=True,
+    )
+
+    assert options.pcm_input is True
+    assert options.mulaw_input is True
+
+
 def test_context_option_is_preserved_for_the_session_processor():
     options = DeepgramOptions.from_query_params(
         {"context": "WhisperLiveKit, Qwen3-ASR"},
@@ -223,8 +234,13 @@ def test_context_option_is_preserved_for_the_session_processor():
         ({"utterance_end_ms": "999", "interim_results": "true"}, "between 1000 and 5000"),
         ({"utterance_end_ms": "5001", "interim_results": "true"}, "between 1000 and 5000"),
         ({"utterance_end_ms": "1000"}, "requires interim_results=true"),
-        ({"encoding": "mulaw"}, "encoding must be linear16"),
+        ({"encoding": "opus"}, "encoding must be linear16 or mulaw"),
         ({"encoding": "linear16"}, "sample_rate=16000 is required"),
+        ({"encoding": "mulaw"}, "sample_rate=8000 is required"),
+        (
+            {"encoding": "mulaw", "sample_rate": "16000"},
+            "supports mulaw at sample_rate=8000 only",
+        ),
         (
             {"encoding": "linear16", "sample_rate": "8000"},
             "supports sample_rate=16000 only",
@@ -2165,3 +2181,28 @@ async def test_current_deepgram_sdk_receives_typed_exactly_once_close_stream(
     processor = SdkProcessor.instances[-1]
     assert processor.kwargs["pcm_input"] is True
     assert processor.processed == [b"\x00\x00", b""]
+
+
+@pytest.mark.asyncio
+async def test_mulaw_frames_reach_the_processor_as_16khz_pcm(monkeypatch):
+    from whisperlivekit import audio_processor as audio_processor_module
+
+    DelayedFinalProcessor.instances = []
+    monkeypatch.setattr(audio_processor_module, "AudioProcessor", DelayedFinalProcessor)
+    websocket = RecordingWebSocket(
+        {"encoding": "mulaw", "sample_rate": "8000", "endpointing": "false"},
+        [
+            {"type": "websocket.receive", "bytes": b"\xff\xff"},
+            {"type": "websocket.receive", "text": '{"type":"CloseStream"}'},
+        ],
+    )
+
+    await handle_deepgram_websocket(
+        websocket,
+        transcription_engine=object(),
+        config=SimpleNamespace(vac=True, backend="fake"),
+    )
+
+    processor = DelayedFinalProcessor.instances[0]
+    # Two mu-law silence bytes become four 16-bit silent samples.
+    assert processor.processed == [b"\x00" * 8, b""]
