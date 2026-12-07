@@ -11,6 +11,7 @@ Provides subcommands:
   wlk rm          — Delete downloaded models
   wlk check       — Verify system dependencies (ffmpeg, etc.)
   wlk diagnose    — Run pipeline diagnostics on audio file
+  wlk mcp         - Model Context Protocol server for LLM agents (stdio)
 """
 
 import importlib.util
@@ -1877,6 +1878,7 @@ Commands:
   pull          Download models for offline use
   rm            Delete downloaded models
   check         Verify system dependencies
+  mcp           MCP server (stdio) giving LLM agents speech-to-text tools
 
 Examples:
   wlk                                    # Start server with defaults
@@ -1892,6 +1894,7 @@ Examples:
   wlk pull large-v3                      # Download model
   wlk rm large-v3                        # Delete downloaded model
   wlk check                              # Check dependencies
+  wlk mcp --model base --language en     # MCP server for Claude, Cursor, ...
 
 Run 'wlk <command> --help' for command-specific help.
 """)
@@ -1935,6 +1938,9 @@ def main():
         if subcmd == "run":
             cmd_run(sys.argv[2:])
             return
+        if subcmd == "mcp":
+            from whisperlivekit.mcp_server import main as mcp_main
+            sys.exit(mcp_main(sys.argv[2:]))
         if subcmd in ("-h", "--help", "help"):
             _print_help()
             return
