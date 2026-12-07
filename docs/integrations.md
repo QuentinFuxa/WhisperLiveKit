@@ -86,3 +86,91 @@ The frameworks are declared inside the script and resolved by `uv` in their own
 environment; they are not WhisperLiveKit dependencies. The script pins the
 versions it was last checked against: `pipecat-ai` 1.17.0 with `deepgram-sdk`
 7.21.0, and `livekit-agents` with `livekit-plugins-deepgram` 1.9.1.
+
+# MCP server for LLM agents
+
+`wlk mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io)
+server over stdio, so an MCP client (Claude Desktop, Claude Code, Cursor, or any
+other) can transcribe files and follow live audio on your machine. With a local
+backend, audio does not leave the machine.
+
+```bash
+pip install "whisperlivekit[mcp,listen]"   # listen adds microphone capture
+wlk mcp --model base --language en
+```
+
+The command takes the same model options as the server (`--backend`, `--model`,
+`--language`, `--diarization`, ...). The model loads on the first tool call and
+stays loaded for the life of the process. The client starts the process itself;
+you do not run it in a terminal. stdout carries the protocol, and logs go to
+stderr (`--log-level`, default `WARNING`).
+
+## Client configuration
+
+Claude Desktop, in `claude_desktop_config.json` (Settings, Developer, Edit
+Config). The app does not see your shell `PATH`, so give the absolute path that
+`which wlk` prints:
+
+```json
+{
+  "mcpServers": {
+    "wlk": {
+      "command": "/absolute/path/to/wlk",
+      "args": ["mcp", "--model", "base", "--language", "en"]
+    }
+  }
+}
+```
+
+Claude Code:
+
+```bash
+claude mcp add wlk -- wlk mcp --model base --language en
+```
+
+Cursor, in `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one
+project), with the same `mcpServers` block as Claude Desktop.
+
+## Tools
+
+| Tool | Result |
+|---|---|
+| `transcribe_file(path, language=None, format="text")` | Transcript of a local audio or video file. `format` is `text` (one line per segment), `json` (segments with word timestamps in seconds), `srt` or `vtt`. |
+| `listen_start(source="microphone", language=None)` | Starts a background session and returns its `session_id`. `source` is `microphone` (default input device) or the absolute path of an audio file played in real time, which lets you test an agent without a microphone. |
+| `listen_read(session_id, cursor=0)` | Lines committed after `cursor`, `next_cursor`, the `unstable` tail and the session `status`. |
+| `listen_stop(session_id)` | Flushes the remaining audio and returns the complete transcript with every line. |
+| `list_models()` | Backends, the model catalog with download status, and the model this server uses. |
+
+`language` overrides the server language for one call; `auto` detects it.
+
+`listen_read` contract: committed lines are final. They are never edited or
+removed, and a client that passes each `next_cursor` to the next call receives
+every line exactly once, in order. Reading again from an older cursor returns
+the same lines unchanged. `unstable` holds the words not yet committed; it is
+replaced on every call, and its words appear in `lines` once committed. When the
+pipeline revises words it already returned (punctuation, a corrected word), the
+returned lines keep their first version; `transcribe_file` reflects the final
+one.
+
+With `--diarization`, text output prefixes each line with `Speaker N:` and json
+and listen lines carry the speaker number. Speaker attribution delays commits.
+
+## File access
+
+`transcribe_file` and file sources only read regular files under the allowed
+directories, given with `--allow-dir DIR` (repeatable). Without the option the
+allowed directory is your home directory. Paths must be absolute (`~` is
+expanded), and symlinks are resolved before the check, so a link cannot point
+outside the allowed directories. Narrow the default if the agent processes
+untrusted content:
+
+```bash
+claude mcp add wlk -- wlk mcp --model base --allow-dir ~/Recordings
+```
+
+## Microphone
+
+Microphone capture needs the `listen` extra. On macOS the permission belongs to
+the application that starts the server: Claude Desktop, Cursor, or the terminal
+running Claude Code. Without it, macOS may deliver silence instead of an error,
+which shows up as an empty transcript.
