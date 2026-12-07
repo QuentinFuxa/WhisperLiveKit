@@ -695,6 +695,28 @@ def test_openai_api_asr_initializes_transcribe_kwargs_and_routes_tasks(monkeypat
     assert [t.text for t in asr.ts_words(response)] == ["hello"]
 
 
+def test_translation_pieces_are_joined_for_the_target_script():
+    from whisperlivekit.timed_objects import ASRToken, State, TimedText, is_spaceless_language
+    from whisperlivekit.tokens_alignment import TokensAlignment
+
+    def translated_line(pieces, spaceless):
+        state = State()
+        alignment = TokensAlignment(state, SimpleNamespace(diarization=False), " ")
+        if spaceless:
+            alignment.translation_sep = ""
+        state.new_tokens = [ASRToken(i, i + 1, f" w{i}") for i in range(len(pieces))]
+        state.new_translation = [TimedText(start=i, end=i + 1, text=piece) for i, piece in enumerate(pieces)]
+        alignment.update()
+        lines, _, _ = alignment.get_lines(translation=True, audio_time=float(len(pieces)))
+        return lines[0].translation
+
+    # A Japanese or Chinese target has no spaces between words.
+    assert translated_line(["今日は", "いい天気", "ですね。"], spaceless=True) == "今日はいい天気ですね。"
+    assert translated_line(["Il fait", "beau."], spaceless=False).strip() == "Il fait beau."
+    assert [is_spaceless_language(code) for code in ("ja", "zh-TW", "jpn_Jpan", "yue", "th")] == [True] * 5
+    assert not any(is_spaceless_language(code) for code in ("fr", "en-US", "fra_Latn", "ko", None))
+
+
 def test_tokens_alignment_prunes_long_running_history():
     from whisperlivekit.timed_objects import ASRToken, Segment, SpeakerSegment, State, TimedText
     from whisperlivekit.tokens_alignment import TokensAlignment

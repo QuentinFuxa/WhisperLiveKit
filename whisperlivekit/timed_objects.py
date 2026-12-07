@@ -106,6 +106,17 @@ class SpeakerSegment(Timed):
 class Translation(TimedText):
     pass
 
+
+# Languages written without spaces between words (ISO 639 codes and NLLB scripts).
+_SPACELESS_LANGUAGES = frozenset({"zh", "cmn", "yue", "ja", "th", "km", "lo", "my", "bo", "dz"})
+_SPACELESS_SCRIPTS = frozenset({"jpan", "hans", "hant", "thai", "khmr", "laoo", "mymr", "tibt"})
+
+
+def is_spaceless_language(language: Optional[str]) -> bool:
+    """True for a language code such as ``ja``, ``zh-TW`` or ``jpn_Jpan``."""
+    parts = str(language or "").strip().lower().replace("_", "-").split("-")
+    return parts[0] in _SPACELESS_LANGUAGES or parts[-1] in _SPACELESS_SCRIPTS
+
 @dataclass
 class HypothesisTail(TimedText):
     """Snapshot of the ASR's unstable hypothesis tail.
