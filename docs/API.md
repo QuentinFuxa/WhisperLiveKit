@@ -237,6 +237,46 @@ reached, or the stream closes.
 
 ---
 
+## Wyoming Speech-to-Text
+
+`--wyoming-uri tcp://127.0.0.1:10300` also serves the
+[Wyoming protocol](https://github.com/OHF-Voice/wyoming) used by Home Assistant,
+Rhasspy and wyoming-satellite. The listener runs in the server process next to
+the HTTP API and shares its loaded model. Each connection gets its own session.
+See [integrations.md](integrations.md#home-assistant-wyoming) for Home Assistant.
+
+**Wyoming has no authentication, and `--api-token` does not apply to it.**
+Anyone who can reach the port can use the model. Bind it to localhost, or to an
+interface that only trusted hosts can reach.
+
+Events follow Wyoming 1.12:
+
+- `describe` is answered with `info`: one `asr` program, `whisperlivekit`, with
+  the configured model, the languages it accepts,
+  `supports_transcript_streaming: true` and `requires_external_vad: true` (the
+  client decides when the utterance ends).
+- `transcribe` (optional) selects the session language with `language`, like
+  `?language=` on `/asr`. A region tag such as `en-US` is reduced to `en`, and
+  `auto` requests detection. A language the backend does not support is
+  answered with an `error` event and the connection closes. `name` is ignored.
+- `audio-start`, `audio-chunk`, `audio-stop` carry raw PCM. 16 kHz 16-bit mono
+  is used as is. Other rates (8 to 192 kHz), sample widths (1 to 4 bytes) and
+  channel counts are mixed down to mono and resampled to 16 kHz.
+- While audio arrives the server sends `transcript-start`, then
+  `transcript-chunk` with the whole transcript so far each time it changes.
+  After `audio-stop` it sends the final `transcript` (`text`, and `language`
+  when known), then `transcript-stop`, and closes the connection. Clients that
+  do not stream wait for `transcript` and ignore the other events.
+- `ping` is answered with `pong`.
+- Unsupported audio, a malformed event, overload and decoder failures are sent
+  as an `error` event with `text` and `code`.
+
+Wyoming connections are limited to `--max-concurrent-sessions` (counted
+separately from WebSocket sessions) and closed after `--session-idle-timeout`
+seconds without an event.
+
+---
+
 ## CLI
 
 ### `wlk` / `wlk serve`

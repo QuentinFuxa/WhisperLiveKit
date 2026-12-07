@@ -26,6 +26,7 @@ same settings as the CLI.
 | `--api-token` | Require authentication; falls back to `WLK_API_TOKEN` | unset |
 | `--cors-origins` | Comma-separated browser origins allowed to call the API | none |
 | `--host` / `--port` | Listening address | `localhost` / `8000` |
+| `--wyoming-uri` | Also serve [Wyoming speech-to-text](API.md#wyoming-speech-to-text) on `tcp://HOST:PORT`; no authentication | disabled |
 
 Backend-specific model paths, language restrictions and optional dependencies
 are described in [backends.md](backends.md) and

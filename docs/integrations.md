@@ -86,3 +86,33 @@ The frameworks are declared inside the script and resolved by `uv` in their own
 environment; they are not WhisperLiveKit dependencies. The script pins the
 versions it was last checked against: `pipecat-ai` 1.17.0 with `deepgram-sdk`
 7.21.0, and `livekit-agents` with `livekit-plugins-deepgram` 1.9.1.
+
+## Home Assistant (Wyoming)
+
+Home Assistant's Wyoming integration can use WhisperLiveKit as the
+speech-to-text engine of its voice assistants, in place of
+wyoming-faster-whisper. The protocol is described in
+[API.md](API.md#wyoming-speech-to-text).
+
+1. Start WhisperLiveKit with a Wyoming listener. When Home Assistant runs on the
+   same machine:
+
+   ```bash
+   wlk --model small --language en --wyoming-uri tcp://127.0.0.1:10300
+   ```
+
+   When it runs on another machine, bind the address of the network interface
+   Home Assistant reaches, for example `--wyoming-uri tcp://192.168.1.20:10300`.
+   Wyoming has no authentication: anyone who can reach that port can use the
+   model, so keep it on a trusted network and do not forward it to the internet.
+2. In Home Assistant, open **Settings > Devices & services > Add integration**,
+   choose **Wyoming Protocol**, and enter the host and port (`10300`) of the
+   WhisperLiveKit machine.
+3. Open **Settings > Voice assistants**, select an assistant, and choose
+   `whisperlivekit` as its speech-to-text engine and the language to use.
+
+Home Assistant sends 16 kHz 16-bit mono audio and detects the end of the voice
+command itself. The language it selects is sent with each request and is
+applied to that request only, so assistants in different languages can share
+one server. The languages offered are those of the configured backend and
+model: a `.en` model offers only English.
