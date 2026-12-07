@@ -69,7 +69,10 @@ def build_parser():
         type=str,
         default=None,
         dest="sortformer_model_path",
-        help="Path to a local Sortformer .nemo file, a directory containing exactly one .nemo file, or a NeMo/Hugging Face model ID.",
+        help=(
+            "Path to a local Sortformer .nemo file, a directory containing exactly one .nemo file, or a NeMo/Hugging Face model ID. "
+            "With mlx-sortformer: a local MLX model directory or Hugging Face repo."
+        ),
     )
 
     parser.add_argument(
