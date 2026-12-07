@@ -192,7 +192,7 @@ wlk --backend voxtral
 ```
 
 Voxtral uses its own streaming policy and does not use LocalAgreement or SimulStreaming.
-See [BENCHMARK.md](BENCHMARK.md) for performance numbers.
+See [benchmarks/README.md](benchmarks/README.md) for how to measure it on your hardware.
 
 ### FunASR / SenseVoiceSmall
 
