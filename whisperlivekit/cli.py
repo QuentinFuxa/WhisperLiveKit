@@ -392,6 +392,8 @@ def print_banner(config, host: str, port: int, ssl: bool = False):
         f"  Health:       {base_url}/health",
         "",
     ]
+    if getattr(config, "wyoming_uri", None):
+        lines.insert(-1, f"  Wyoming:      {config.wyoming_uri}")
     print("\n".join(lines), file=sys.stderr)
 
 

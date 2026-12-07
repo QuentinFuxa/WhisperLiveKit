@@ -45,6 +45,7 @@ test = [
     "deepgram-sdk==7.8.1",
     "psutil>=5.9",
     "matplotlib>=3.8",
+    "wyoming>=1.11",
 ]
 translation = ["nllw"]
 sentence_tokenizer = ["mosestokenizer", "wtpsplit"]

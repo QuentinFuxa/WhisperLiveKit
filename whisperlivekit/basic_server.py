@@ -62,7 +62,17 @@ async def lifespan(app: FastAPI):
     # server here rather than fail each connection as it opens the log.
     validate_event_log_path(getattr(app.state.config, "event_log", None))
     app.state.transcription_engine = TranscriptionEngine(config=app.state.config)
-    yield
+    wyoming = None
+    if getattr(app.state.config, "wyoming_uri", None):
+        from whisperlivekit.wyoming_server import WyomingServer
+
+        wyoming = WyomingServer(app.state.transcription_engine, app.state.config)
+        await wyoming.start(app.state.config.wyoming_uri)
+    try:
+        yield
+    finally:
+        if wyoming is not None:
+            await wyoming.close()
 
 
 router = APIRouter()

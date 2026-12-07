@@ -212,12 +212,14 @@ class WhisperLiveKitConfig:
     sortformer_max_speakers: Optional[int] = None
     # Shared by the streaming WebSocket routes within one application/worker.
     max_concurrent_sessions: int = 64
-    # Native /asr receive timeout in seconds; 0 disables. Deepgram keeps its
+    # Native /asr and Wyoming receive timeout in seconds; 0 disables. Deepgram keeps its
     # protocol-specific 30-second timeout and KeepAlive messages.
     session_idle_timeout: float = 60.0
     # Nemotron MLX ASR backend (FastConformer-RNNT transducer via mlx-audio)
     nemotron_mlx_asr_model: str = "mlx-community/nemotron-3.5-asr-streaming-0.6b"
     nemotron_mlx_asr_att_context: list = field(default_factory=lambda: [56, 6])
+    # tcp://HOST:PORT for the Wyoming speech-to-text listener; None disables it.
+    wyoming_uri: Optional[str] = None
 
     def __post_init__(self):
         if self.translation_backend not in TRANSLATION_BACKENDS:
