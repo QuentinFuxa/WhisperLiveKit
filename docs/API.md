@@ -171,6 +171,8 @@ async with deepgram.listen.v1.connect(
   remains authoritative
 - `encoding=linear16`: select raw signed 16-bit PCM input; requires
   `sample_rate=16000`
+- `encoding=mulaw`: select 8 kHz G.711 mu-law telephony input (Twilio,
+  Telnyx); requires `sample_rate=8000`. The session upsamples it to 16 kHz PCM
 - `sample_rate=16000`: WLK's fixed input sample rate for raw PCM
 - `channels=1`: mono input; this is the only supported channel count
 - `interim_results=true|false`: emit revisable `is_final=false` hypotheses;
