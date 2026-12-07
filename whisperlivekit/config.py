@@ -99,7 +99,6 @@ class WhisperLiveKitConfig:
     disable_punctuation_split: bool = False
     diarization_backend: str = "sortformer"
     sortformer_model_path: Optional[str] = None
-    sortformer_mlx_model: str = "mlx-community/diar_streaming_sortformer_4spk-v2.1-fp16"
     backend_policy: str = "simulstreaming"
     backend: str = "auto"
 

@@ -939,6 +939,10 @@ class AudioProcessor:
         if has_buffer:
             try:
                 await self._drain_diarization_buffer()
+                # Backends with a flush() also diarize the final partial chunk.
+                flush = getattr(self.diarization, "flush", None)
+                if flush is not None:
+                    await self._update_diarization_state(await flush())
             except Exception as e:
                 self._fail_processing(e, stage="Diarization")
         logger.info("Diarization processor task finished.")
