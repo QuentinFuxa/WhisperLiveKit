@@ -171,10 +171,14 @@ class FakeSimulStreamingModel:
         self.refresh_calls = []
         self.global_time_offset = 0.0
         self.audio = []
+        self.state = SimpleNamespace(segments=self.audio)
+        self.padded = []
         self.is_last = []
 
     def insert_audio(self, audio):
         self.audio.append(audio)
+        if not np.any(audio):
+            self.padded.append(len(audio))
 
     def infer(self, is_last=False):
         self.is_last.append(is_last)
@@ -283,8 +287,8 @@ def test_simulstreaming_pads_audio_cut_without_a_pause_before_the_last_decode():
 
     tokens, processed_upto = processor.finish()
 
-    assert [len(chunk) for chunk in model.audio] == [1600, 4800]
-    assert not model.audio[-1].any()
+    assert model.padded == [4800]
+    assert [len(chunk) for chunk in model.audio] == [1600]
     assert model.is_last == [True]
     assert [token.text for token in tokens] == [" think", "?"]
     # The padding is not stream time.
@@ -293,7 +297,7 @@ def test_simulstreaming_pads_audio_cut_without_a_pause_before_the_last_decode():
     assert all(token.start <= token.end for token in tokens)
 
 
-def test_simulstreaming_flush_resumes_on_the_stream_clock():
+def test_simulstreaming_flush_keeps_the_audio_context():
     from whisperlivekit.timed_objects import ASRToken
 
     model = FakeSimulStreamingModel([[ASRToken(2.0, 2.4, " hello")], [ASRToken(3.1, 3.4, " again")]])
@@ -302,10 +306,12 @@ def test_simulstreaming_flush_resumes_on_the_stream_clock():
 
     flushed, _ = processor.flush_utterance()
 
-    # The padded segment is dropped, and the next audio starts at stream time.
+    # Only the padding leaves the buffer: a word cut by the flush is heard
+    # whole when the stream goes on, instead of twice or in two halves.
     assert [token.text for token in flushed] == [" hello"]
-    assert model.refresh_calls == [True]
-    assert model.global_time_offset == 2.5
+    assert [len(chunk) for chunk in model.audio] == [1600]
+    assert model.refresh_calls == []
+    assert model.global_time_offset == 0.0
 
     processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 3.5)
     resumed, _ = processor.process_iter()
