@@ -302,6 +302,10 @@ def build_parser():
         help="Maximum simultaneous WebSocket sessions per application/worker (default: 64). Excess handshakes are rejected before starting a decoder.",
     )
     parser.add_argument(
+        "--max-sessions-per-client", type=int, default=0,
+        help="Maximum simultaneous WebSocket sessions from one client address per application/worker (default: 0, no per-client limit). Behind a reverse proxy, set --forwarded-allow-ips so the address is the real client.",
+    )
+    parser.add_argument(
         "--session-idle-timeout", type=float, default=60.0,
         help="Seconds to wait for the next native /asr audio frame or Wyoming event (default: 60; 0 disables). Deepgram retains its 30-second timeout and KeepAlive protocol.",
     )

@@ -55,6 +55,8 @@ class TokensAlignment:
         self.new_translation_buffer: Union[TimedText, str] = TimedText()
         self.new_tokens_buffer: List[Any] = []
         self.sep: str = sep if sep is not None else ' '
+        # Joins validated translation pieces; '' when the target is written without spaces.
+        self.translation_sep: str = ' '
         self.beg_loop: Optional[float] = None
 
         self.validated_segments: List[Segment] = []
@@ -118,7 +120,7 @@ class TokensAlignment:
         for ts in self.all_translation_segments:
             if ts.is_within(segment):
                 if ts.text:
-                    segment.translation += ts.text + self.sep
+                    segment.translation += ts.text + self.translation_sep
             elif segment.translation:
                 break
 
@@ -169,7 +171,7 @@ class TokensAlignment:
                 best_segment = min(speech_segments, key=temporal_distance)
 
             if best_segment is not None:
-                best_segment.translation += translated.text + self.sep
+                best_segment.translation += translated.text + self.translation_sep
 
 
     def compute_punctuations_segments(self, tokens: Optional[List[ASRToken]] = None) -> List[PuncSegment]:

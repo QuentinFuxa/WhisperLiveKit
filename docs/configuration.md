@@ -20,6 +20,7 @@ same settings as the CLI.
 | `--max-buffered-audio` | Maximum queued audio, in seconds, per ASR/diarization stage | `30` |
 | `--backpressure-timeout` | Maximum wait for room in a processing queue, in seconds | `30` |
 | `--max-concurrent-sessions` | Maximum simultaneous WebSocket sessions per application/worker | `64` |
+| `--max-sessions-per-client` | Maximum simultaneous WebSocket sessions from one client address per application/worker; `0` disables | `0` |
 | `--session-idle-timeout` | Seconds waiting for the next native `/asr` audio frame; `0` disables | `60` |
 | `--pcm-input` | Accept mono 16 kHz signed 16-bit little-endian PCM and bypass FFmpeg | disabled |
 | `--event-log` | Append the [caption event stream](#caption-event-log) to a JSONL file (consumed by the [reference client](https://github.com/clkao/WhisperLiveKit/tree/spacedock-ensign/tui-model-view)) | disabled |
@@ -55,6 +56,13 @@ are rejected before the WebSocket upgrade (HTTP 403), without creating a
 processor or FFmpeg decoder. A slot remains occupied until session cleanup
 finishes. Each application/worker has its own capacity; REST requests are not
 included. Lower the limit to match the memory and throughput of your backend.
+
+`--max-sessions-per-client` bounds how many of those sessions one client address
+may hold, so a single client cannot occupy the whole capacity and lock the
+others out. The address is the peer address after Uvicorn has applied trusted
+proxy headers: behind a reverse proxy, set `--forwarded-allow-ips`, otherwise
+every client shares the proxy's address and the limit applies to all of them
+together. Clients behind one NAT also share an address.
 
 On `/asr`, `--session-idle-timeout` limits the wait for each next audio frame,
 including the first one. It must be finite and non-negative; `0` disables it.
