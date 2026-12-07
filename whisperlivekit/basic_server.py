@@ -684,6 +684,7 @@ def create_app(server_config: WhisperLiveKitConfig | None = None) -> FastAPI:
     application.add_middleware(
         WebSocketSessionLimitMiddleware,
         max_sessions=application.state.config.max_concurrent_sessions,
+        max_sessions_per_client=application.state.config.max_sessions_per_client,
     )
     application.add_middleware(
         CORSMiddleware,
