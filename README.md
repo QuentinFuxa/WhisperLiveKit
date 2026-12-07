@@ -89,6 +89,9 @@ client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 # Deepgram-compatible WebSocket, also used by Pipecat and LiveKit Agents
 # See docs/API.md for supported options and docs/integrations.md for agents
 
+# OpenAI Realtime transcription sessions (GA, beta and vLLM clients)
+ws://localhost:8000/v1/realtime
+
 # Native WebSocket for real-time streaming
 ws://localhost:8000/asr
 ```

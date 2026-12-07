@@ -22,7 +22,7 @@ from typing import Any, Mapping, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from whisperlivekit.mulaw import MulawUpsampler
+from whisperlivekit.audio_formats import G711Upsampler
 from whisperlivekit.timed_objects import AudioStreamEvent, FrontData
 
 logger = logging.getLogger(__name__)
@@ -118,7 +118,7 @@ class DeepgramOptions:
     endpointing_ms: Optional[int]
     utterance_end_ms: Optional[int]
     pcm_input: Optional[bool] = None
-    mulaw_input: bool = False
+    g711_encoding: Optional[str] = None
     context: Optional[str] = None
     multilingual: bool = False
 
@@ -172,18 +172,18 @@ class DeepgramOptions:
 
         encoding_raw = params.get("encoding")
         encoding = str(encoding_raw).strip().lower() if encoding_raw else None
-        if encoding not in {None, "linear16", "mulaw"}:
-            raise ValueError("encoding must be linear16 or mulaw when specified.")
+        if encoding not in {None, "linear16", "mulaw", "alaw"}:
+            raise ValueError("encoding must be linear16, mulaw or alaw when specified.")
 
         sample_rate_raw = params.get("sample_rate")
         if encoding == "linear16" and sample_rate_raw is None:
             raise ValueError("sample_rate=16000 is required with encoding=linear16.")
-        if encoding == "mulaw":
+        if encoding in {"mulaw", "alaw"}:
             # Telephony carriers send 8 kHz G.711; the session upsamples it to 16 kHz PCM.
             if sample_rate_raw is None:
-                raise ValueError("sample_rate=8000 is required with encoding=mulaw.")
+                raise ValueError(f"sample_rate=8000 is required with encoding={encoding}.")
             if _parse_positive_integer(sample_rate_raw, "sample_rate") != 8000:
-                raise ValueError("WhisperLiveKit supports mulaw at sample_rate=8000 only.")
+                raise ValueError(f"WhisperLiveKit supports {encoding} at sample_rate=8000 only.")
         elif sample_rate_raw is not None:
             sample_rate = _parse_positive_integer(sample_rate_raw, "sample_rate")
             if sample_rate != 16000:
@@ -201,8 +201,8 @@ class DeepgramOptions:
             vad_events=vad_events,
             endpointing_ms=endpointing_ms,
             utterance_end_ms=utterance_end_ms,
-            pcm_input=True if encoding in {"linear16", "mulaw"} else None,
-            mulaw_input=encoding == "mulaw",
+            pcm_input=True if encoding else None,
+            g711_encoding=encoding if encoding in {"mulaw", "alaw"} else None,
             context=params.get("context"),
             multilingual=str(params.get("language") or "").strip().casefold() == "multi",
         )
@@ -1149,7 +1149,7 @@ async def handle_deepgram_websocket(
         logger.warning("Deepgram-compatible WebSocket rejected: %s", exc)
         return
 
-    mulaw = MulawUpsampler() if options.mulaw_input else None
+    g711 = G711Upsampler(options.g711_encoding) if options.g711_encoding else None
     adapter = DeepgramAdapter(
         websocket,
         options,
@@ -1300,8 +1300,8 @@ async def handle_deepgram_websocket(
                     await websocket.close(code=4400, reason="empty binary frame")
                     server_closed = True
                     break
-                if mulaw is not None:
-                    data = mulaw.convert(data)
+                if g711 is not None:
+                    data = g711.convert(data)
                 await audio_processor.process_audio(data)
                 continue
 
