@@ -89,6 +89,11 @@ client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 # Deepgram-compatible WebSocket, also used by Pipecat and LiveKit Agents
 # See docs/API.md for supported options and docs/integrations.md for agents
 
+# OpenAI Realtime transcription sessions (GA, beta and vLLM clients)
+ws://localhost:8000/v1/realtime
+
+# Wyoming speech-to-text for Home Assistant: wlk --wyoming-uri tcp://127.0.0.1:10300
+
 # Native WebSocket for real-time streaming
 ws://localhost:8000/asr
 ```
@@ -192,7 +197,7 @@ wlk --backend voxtral
 ```
 
 Voxtral uses its own streaming policy and does not use LocalAgreement or SimulStreaming.
-See [BENCHMARK.md](BENCHMARK.md) for performance numbers.
+See [benchmarks/README.md](benchmarks/README.md) for how to measure it on your hardware.
 
 ### FunASR / SenseVoiceSmall
 

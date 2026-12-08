@@ -43,8 +43,10 @@ test = [
     "datasets>=2.14",
     "librosa",
     "deepgram-sdk==7.8.1",
+    "openai[realtime]==3.65.0",
     "psutil>=5.9",
     "matplotlib>=3.8",
+    "wyoming>=1.11",
 ]
 translation = ["nllw"]
 sentence_tokenizer = ["mosestokenizer", "wtpsplit"]

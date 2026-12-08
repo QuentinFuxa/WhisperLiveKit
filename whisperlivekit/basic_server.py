@@ -62,7 +62,17 @@ async def lifespan(app: FastAPI):
     # server here rather than fail each connection as it opens the log.
     validate_event_log_path(getattr(app.state.config, "event_log", None))
     app.state.transcription_engine = TranscriptionEngine(config=app.state.config)
-    yield
+    wyoming = None
+    if getattr(app.state.config, "wyoming_uri", None):
+        from whisperlivekit.wyoming_server import WyomingServer
+
+        wyoming = WyomingServer(app.state.transcription_engine, app.state.config)
+        await wyoming.start(app.state.config.wyoming_uri)
+    try:
+        yield
+    finally:
+        if wyoming is not None:
+            await wyoming.close()
 
 
 router = APIRouter()
@@ -247,6 +257,25 @@ async def deepgram_websocket_endpoint(websocket: WebSocket):
         return
     from whisperlivekit.deepgram_compat import handle_deepgram_websocket
     await handle_deepgram_websocket(websocket, transcription_engine, config)
+
+
+# ---------------------------------------------------------------------------
+# OpenAI Realtime-compatible transcription WebSocket  (/v1/realtime)
+# ---------------------------------------------------------------------------
+
+@router.websocket("/v1/realtime")
+async def openai_realtime_websocket_endpoint(websocket: WebSocket):
+    """OpenAI Realtime API transcription session WebSocket."""
+    config, transcription_engine = _session_settings(websocket)
+    if not _token_ok(websocket_token(websocket), websocket):
+        await websocket.close(code=4401, reason="invalid or missing API token")
+        logger.warning(
+            "Realtime WebSocket rejected: invalid or missing API token (client=%s)",
+            _client_host(websocket),
+        )
+        return
+    from whisperlivekit.openai_realtime import handle_openai_realtime_websocket
+    await handle_openai_realtime_websocket(websocket, transcription_engine, config)
 
 
 # ---------------------------------------------------------------------------
