@@ -92,6 +92,8 @@ client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 # OpenAI Realtime transcription sessions (GA, beta and vLLM clients)
 ws://localhost:8000/v1/realtime
 
+# Wyoming speech-to-text for Home Assistant: wlk --wyoming-uri tcp://127.0.0.1:10300
+
 # Native WebSocket for real-time streaming
 ws://localhost:8000/asr
 ```

@@ -13506,6 +13506,7 @@ test = [
     { name = "psutil" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
+    { name = "wyoming" },
 ]
 translation = [
     { name = "nllw" },
@@ -13595,6 +13596,7 @@ requires-dist = [
     { name = "uvicorn" },
     { name = "websockets" },
     { name = "wtpsplit", marker = "extra == 'sentence-tokenizer'" },
+    { name = "wyoming", marker = "extra == 'test'", specifier = ">=1.11" },
 ]
 provides-extras = ["test", "translation", "sentence-tokenizer", "funasr", "mlx-whisper", "voxtral-mlx", "mlx-llm-mt", "mlx-qwen3-asr", "nemotron-mlx-asr", "voxtral-hf", "qwen3-vllm-metal", "qwen3-vllm", "qwen3-streaming", "listen", "cpu", "cu129", "diarization-sortformer", "canary", "diarization-diart"]
 
@@ -13658,6 +13660,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/5a/1b/eb2f7ef0be37f9e8909005ca90366e7cb6a72ec8893467bd83fe69763dc7/wtpsplit-2.2.1.tar.gz", hash = "sha256:e72faf6df558fa45fdaa24ab2de28b7b61ad9c69900bc08041b7d479e6b9f5b7", size = 137817, upload-time = "2026-04-11T10:48:31.536Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/66/a1/bab8ee1f1cba084f7d2b30df613e5f70cfd4f8669013faacd8f13ae8fb37/wtpsplit-2.2.1-py3-none-any.whl", hash = "sha256:abf2d1cc6b3b95ece0f9a85a7d995de07ad3f940655cd43dfa905997556f1c72", size = 152930, upload-time = "2026-04-11T10:48:29.448Z" },
+]
+
+[[package]]
+name = "wyoming"
+version = "1.12.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/27/5956042ad571708d138d232916d9e060e8c19fdc877e9bb11bcca084922d/wyoming-1.12.0.tar.gz", hash = "sha256:1b2a271bb1c487ec8daff9149be47c70bece010941b5c30eb558152460632a81", size = 53096, upload-time = "2026-11-30T21:29:33.014Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9a/6e/459840cd6431be0c49f9e45fa1304c4d695a8d326f4e5fae220e61109b3d/wyoming-1.12.0-py3-none-any.whl", hash = "sha256:9100819d7914f6f0776508b701f378622fd321db1289cbc7e04c7570000e8f04", size = 47317, upload-time = "2026-11-30T21:29:31.91Z" },
 ]
 
 [[package]]
