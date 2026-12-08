@@ -69,7 +69,10 @@ def build_parser():
         type=str,
         default=None,
         dest="sortformer_model_path",
-        help="Path to a local Sortformer .nemo file, a directory containing exactly one .nemo file, or a NeMo/Hugging Face model ID.",
+        help=(
+            "Path to a local Sortformer .nemo file, a directory containing exactly one .nemo file, or a NeMo/Hugging Face model ID. "
+            "With mlx-sortformer: a local MLX model directory or Hugging Face repo."
+        ),
     )
 
     parser.add_argument(
@@ -113,8 +116,8 @@ def build_parser():
         "--diarization-backend",
         type=str,
         default="sortformer",
-        choices=["sortformer", "diart"],
-        help="The diarization backend to use. diart is deprecated; use sortformer.",
+        choices=["sortformer", "diart", "mlx-sortformer"],
+        help="The diarization backend to use. diart is deprecated; use sortformer or mlx-sortformer.",
     )
 
     parser.add_argument(

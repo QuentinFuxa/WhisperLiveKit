@@ -371,6 +371,7 @@ def test_in_process_cli_forwards_only_configured_diarization_options():
     _apply_diarization_cli_kwargs(
         SimpleNamespace(
             diarization=True,
+            diarization_backend="mlx-sortformer",
             sortformer_max_speakers=2,
             sortformer_model_path="local.nemo",
         ),
@@ -379,6 +380,7 @@ def test_in_process_cli_forwards_only_configured_diarization_options():
     assert kwargs == {
         "model_size": "base",
         "diarization": True,
+        "diarization_backend": "mlx-sortformer",
         "sortformer_max_speakers": 2,
         "sortformer_model_path": "local.nemo",
     }
@@ -387,6 +389,7 @@ def test_in_process_cli_forwards_only_configured_diarization_options():
     _apply_diarization_cli_kwargs(
         SimpleNamespace(
             diarization=False,
+            diarization_backend=None,
             sortformer_max_speakers=None,
             sortformer_model_path=None,
         ),

@@ -137,6 +137,7 @@ For a native SwiftUI macOS client, see [macos/WhisperLiveKitMac](macos/WhisperLi
 | **Qwen3-ASR streaming (HF, CUDA/MPS/CPU)** | `uv sync --extra qwen3-streaming` | `pip install -e ".[qwen3-streaming]"` |
 | **Qwen3-ASR vLLM Metal (Apple Silicon)** | Install vllm-metal with its official installer, activate `~/.venv-vllm-metal`, then `uv pip install -e ".[qwen3-vllm-metal]"` | Install vllm-metal with its official installer, activate `~/.venv-vllm-metal`, then `pip install -e ".[qwen3-vllm-metal]"` |
 | **Speaker diarization (Sortformer / NeMo 3)** | `uv sync --extra diarization-sortformer` | `pip install -e ".[diarization-sortformer]"` |
+| **Speaker diarization (Sortformer / MLX, Apple Silicon, no NeMo)** | `uv sync --extra diarization-mlx-sortformer` | `pip install -e ".[diarization-mlx-sortformer]"` |
 | *[Deprecated]* Speaker diarization with Diart (Python 3.11 or 3.12) | `uv sync --extra diarization-diart` | `pip install -e ".[diarization-diart]"` |
 | **Canary-1b-v2 (NeMo, CUDA/CPU)** | `uv sync --extra canary` | `pip install -e ".[canary]"` |
 
@@ -428,8 +429,8 @@ async def websocket_endpoint(websocket: WebSocket):
 
 | Diarization options | Description | Default |
 |-----------|-------------|---------|
-| `--diarization-backend` |  `sortformer` or `diart` (deprecated) | `sortformer` |
-| `--sortformer-model-path` | Path to a local Sortformer `.nemo` file, a directory containing exactly one `.nemo` file, or a NeMo/Hugging Face model ID. | `None` |
+| `--diarization-backend` |  `sortformer`, `mlx-sortformer` (Apple Silicon) or `diart` (deprecated) | `sortformer` |
+| `--sortformer-model-path` | Path to a local Sortformer `.nemo` file, a directory containing exactly one `.nemo` file, or a NeMo/Hugging Face model ID. With `mlx-sortformer`: a local MLX model directory or Hugging Face repo. | `None` |
 | `--sortformer-max-speakers` | Declare a known upper bound from 1 to 4 for a Sortformer session. The first N speaker channels are retained in arrival order. | all checkpoint channels (4 for the default model) |
 | `--disable-punctuation-split` | [NOT FUNCTIONAL IN 0.2.15 / 0.2.16] Disable punctuation based splits. See #214 | `False` |
 | `--segmentation-model` | Hugging Face model ID for Diart segmentation model. [Available models](https://github.com/juanmc2005/diart/tree/main?tab=readme-ov-file#pre-trained-models) | `pyannote/segmentation-3.0` |
@@ -449,6 +450,17 @@ The default checkpoint is `nvidia/diar_streaming_sortformer_4spk-v2` (CC-BY-4.0)
 newer checkpoint, which loads with the same NeMo 3.0 install but is distributed
 under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
 The two have not been compared on WhisperLiveKit's streaming configuration.
+
+`--diarization-backend mlx-sortformer` runs the same streaming Sortformer
+through [mlx-audio](https://github.com/Blaizzy/mlx-audio) on Apple Silicon,
+without NeMo. Its default model,
+[`mlx-community/diar_streaming_sortformer_4spk-v2.1-fp16`](https://huggingface.co/mlx-community/diar_streaming_sortformer_4spk-v2.1-fp16),
+is a conversion of `nvidia/diar_streaming_sortformer_4spk-v2.1`. Its model card
+declares no license of its own; the upstream v2.1 weights are distributed under
+the NVIDIA Open Model License linked above. The extra uses the same mlx-audio
+range as `nemotron-mlx-asr`, so both install together, and has the same
+conflicts (`qwen3-streaming`, `qwen3-vllm`, `qwen3-vllm-metal`, `mlx-qwen3-asr`).
+`--sortformer-max-speakers` applies the same arrival-order cap.
 
 | Canary backend options (only used with `--backend canary`) | Description | Default |
 |-----------|-------------|---------|

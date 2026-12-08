@@ -269,9 +269,10 @@ class WhisperLiveKitConfig:
                 raise ValueError(
                     "sortformer_max_speakers must be an integer between 1 and 4."
                 )
-            if self.diarization_backend != "sortformer":
+            if self.diarization_backend not in ("sortformer", "mlx-sortformer"):
                 raise ValueError(
-                    "sortformer_max_speakers requires diarization_backend=sortformer."
+                    "sortformer_max_speakers requires diarization_backend=sortformer "
+                    "or mlx-sortformer."
                 )
         if self.diarization and self.diarization_backend == "diart":
             warnings.warn(
