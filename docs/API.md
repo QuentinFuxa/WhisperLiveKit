@@ -173,6 +173,8 @@ async with deepgram.listen.v1.connect(
   `sample_rate=16000`
 - `encoding=mulaw`: select 8 kHz G.711 mu-law telephony input (Twilio,
   Telnyx); requires `sample_rate=8000`. The session upsamples it to 16 kHz PCM
+- `encoding=alaw`: select 8 kHz G.711 A-law telephony input, which European
+  carriers send; requires `sample_rate=8000` and is upsampled the same way
 - `sample_rate=16000`: WLK's fixed input sample rate for raw PCM
 - `channels=1`: mono input; this is the only supported channel count
 - `interim_results=true|false`: emit revisable `is_final=false` hypotheses;
@@ -236,6 +238,157 @@ reached, or the stream closes.
   (LocalAgreement with `faster-whisper` or `whisper`) and 0.0 otherwise. The
   result-level value is the mean over its words, or 0.0 if any word has none
 - Channel-specific finalization is not supported
+
+---
+
+## OpenAI Realtime-Compatible WebSocket API
+
+### WS /v1/realtime
+
+Transcription sessions of the OpenAI Realtime API. Clients built for realtime
+transcription with `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` or `whisper-1`
+connect by pointing their base URL at WLK. The endpoint is verified with
+`openai[realtime]==3.65.0`; see [integrations.md](integrations.md#openai-realtime-clients)
+for a client example.
+
+The server accepts three client shapes on the same path:
+
+- GA: `session.update` with `session.type = "transcription"`, the shape of the
+  current SDK (`client.realtime.connect(extra_query={"intent": "transcription"})`).
+- Beta: `transcription_session.update`, sent by clients that connect with the
+  `OpenAI-Beta: realtime=v1` header (`client.beta.realtime.connect`). The header
+  selects beta server events from the first one.
+- vLLM: `session.update` with a top-level `model`, as sent by clients written for
+  vLLM's Voxtral realtime endpoint. Audio is then 16 kHz PCM16, and the server
+  answers with `transcription.delta` and `transcription.done`.
+
+`intent` and `model` in the URL are accepted and ignored: every session is a
+transcription session. Authentication uses the WLK API token as
+`Authorization: Bearer`, which is how OpenAI clients send their API key.
+
+**Session configuration** (GA field, beta field):
+
+- `audio.input.format`, `input_audio_format`: `audio/pcm` at 24000 Hz (`pcm16`),
+  `audio/pcmu` (`g711_ulaw`) or `audio/pcma` (`g711_alaw`). 24 kHz PCM is
+  resampled to 16 kHz; G.711 is decoded from 8 kHz and upsampled. Defaults to
+  24 kHz PCM
+- `audio.input.transcription`, `input_audio_transcription`:
+  - `language` selects the session language; a region tag such as `en-US` selects
+    its language. `languages` with one entry does the same, and with several
+    entries requests language detection. An unsupported language is answered
+    with an `error` event and the previous settings stay in effect
+  - `prompt` and `keywords` become the session decoder context, as `context`
+    does on the other endpoints. Backends without context support reject them
+  - `model` and `delay` are accepted and reported back; the server's backend
+    decides the model
+- `audio.input.turn_detection`, `turn_detection`: `server_vad` (the default when
+  the server's VAC is enabled) or `null`. `silence_duration_ms` (default 500) is
+  the pause that ends a turn; `threshold` and `prefix_padding_ms` are reported
+  back but WLK's VAC decides speech. `semantic_vad` is accepted and behaves like
+  `server_vad` with a 500 ms pause. Turn detection requires the VAC
+- `noise_reduction`, `include` and other fields are accepted and ignored;
+  `session.updated` reports them as `null`
+
+Audio format, language, prompt and turn detection are fixed once the first
+audio is appended; changing them afterwards is answered with an `error` event
+(`session_update_after_audio`).
+
+**Client events:**
+
+- `input_audio_buffer.append`: base64 audio in the session format
+- `input_audio_buffer.commit`: close the current item. Its text is completed
+  once the pending hypothesis is flushed (at most 2 seconds later); text decoded
+  after that belongs to the next item. A commit with no audio since the last
+  one is answered with `input_audio_buffer_commit_empty`. vLLM clients commit
+  once to start, which is ignored, and with `final: true` to finish
+- `input_audio_buffer.clear`: drop the text of the audio appended since the last
+  commit and answer `input_audio_buffer.cleared`
+- `session.update`, `transcription_session.update`: answered with
+  `session.updated` or `transcription_session.updated`
+
+Any other event, such as `response.create` or `conversation.item.create`, is
+answered with an `error` event (`unsupported_event`) and the session stays open.
+Binary frames and invalid JSON also get an `error` event.
+
+**Server events:**
+
+- `session.created` (beta: `transcription_session.created`) on connect, then
+  `session.updated` (beta: `transcription_session.updated`)
+- `input_audio_buffer.speech_started` and `input_audio_buffer.speech_stopped`
+  with server VAD. `speech_started` announces the `item_id` of the turn;
+  `speech_stopped` follows the pause that ends it, with `audio_end_ms` at the
+  start of that pause
+- `input_audio_buffer.committed` with `item_id` and `previous_item_id`, after a
+  VAD turn end or a client commit
+- `conversation.item.added` (beta: `conversation.item.created`): a user message
+  item with one `input_audio` content part whose transcript is `null`
+- `conversation.item.input_audio_transcription.delta`: `item_id`,
+  `content_index: 0` and the text that was just finalized
+- `conversation.item.input_audio_transcription.completed`: the item's
+  transcript, with `usage` of type `duration`
+- `conversation.item.done` (GA only): the item with its transcript
+- `input_audio_buffer.cleared`
+- `error`: `{"type", "code", "message", "param", "event_id"}`, where `event_id`
+  is the client event that caused it. Pipeline failures are sent with type
+  `server_error` and close the connection with code 1011
+
+Per item, deltas are append-only: text is sent only once it can no longer be
+revised, and the concatenation of an item's deltas equals its `completed`
+transcript. WLK transcribes while the user speaks, so deltas usually arrive
+before `input_audio_buffer.committed`. OpenAI documents that order for its
+streaming models; clients should key deltas by `item_id`.
+
+**Differences from OpenAI:**
+
+- The server's backend and model decide the transcript; `model` is not checked
+- No `logprobs`, no diarization segments, no noise reduction
+- A turn whose speech produced no text stays open and merges into the next turn
+- Punctuation that the backend adds to the last word of a turn after the turn
+  ended is dropped, since that item is already completed
+- `input_audio_buffer.clear` cannot unsend deltas of the cleared audio that were
+  already delivered; the cleared item is never committed or completed
+- The session closes after `--session-idle-timeout` seconds without a client
+  event, with an `error` event (`session_idle_timeout`) and close code 1001
+
+---
+
+## Wyoming Speech-to-Text
+
+`--wyoming-uri tcp://127.0.0.1:10300` also serves the
+[Wyoming protocol](https://github.com/OHF-Voice/wyoming) used by Home Assistant,
+Rhasspy and wyoming-satellite. The listener runs in the server process next to
+the HTTP API and shares its loaded model. Each connection gets its own session.
+See [integrations.md](integrations.md#home-assistant-wyoming) for Home Assistant.
+
+**Wyoming has no authentication, and `--api-token` does not apply to it.**
+Anyone who can reach the port can use the model. Bind it to localhost, or to an
+interface that only trusted hosts can reach.
+
+Events follow Wyoming 1.12:
+
+- `describe` is answered with `info`: one `asr` program, `whisperlivekit`, with
+  the configured model, the languages it accepts,
+  `supports_transcript_streaming: true` and `requires_external_vad: true` (the
+  client decides when the utterance ends).
+- `transcribe` (optional) selects the session language with `language`, like
+  `?language=` on `/asr`. A region tag such as `en-US` is reduced to `en`, and
+  `auto` requests detection. A language the backend does not support is
+  answered with an `error` event and the connection closes. `name` is ignored.
+- `audio-start`, `audio-chunk`, `audio-stop` carry raw PCM. 16 kHz 16-bit mono
+  is used as is. Other rates (8 to 192 kHz), sample widths (1 to 4 bytes) and
+  channel counts are mixed down to mono and resampled to 16 kHz.
+- While audio arrives the server sends `transcript-start`, then
+  `transcript-chunk` with the whole transcript so far each time it changes.
+  After `audio-stop` it sends the final `transcript` (`text`, and `language`
+  when known), then `transcript-stop`, and closes the connection. Clients that
+  do not stream wait for `transcript` and ignore the other events.
+- `ping` is answered with `pong`.
+- Unsupported audio, a malformed event, overload and decoder failures are sent
+  as an `error` event with `text` and `code`.
+
+Wyoming connections are limited to `--max-concurrent-sessions` (counted
+separately from WebSocket sessions) and closed after `--session-idle-timeout`
+seconds without an event.
 
 ---
 

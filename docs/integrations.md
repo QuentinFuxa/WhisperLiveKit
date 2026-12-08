@@ -86,3 +86,163 @@ The frameworks are declared inside the script and resolved by `uv` in their own
 environment; they are not WhisperLiveKit dependencies. The script pins the
 versions it was last checked against: `pipecat-ai` 1.17.0 with `deepgram-sdk`
 7.21.0, and `livekit-agents` with `livekit-plugins-deepgram` 1.9.1.
+
+## OpenAI Realtime clients
+
+`/v1/realtime` serves OpenAI Realtime transcription sessions, so code written for
+`gpt-4o-transcribe` over the Realtime API runs against WLK by changing the base
+URL. The protocol and its differences from OpenAI are described in
+[API.md](API.md#openai-realtime-compatible-websocket-api).
+
+```python
+import asyncio
+import base64
+
+from openai import AsyncOpenAI  # pip install "openai[realtime]"
+
+
+async def transcribe(pcm24k: bytes) -> None:
+    # Use the WLK API token as api_key when the server runs with --api-token.
+    client = AsyncOpenAI(base_url="http://localhost:8000/v1", api_key="unused")
+    async with client.realtime.connect(extra_query={"intent": "transcription"}) as conn:
+        await conn.session.update(session={
+            "type": "transcription",
+            "audio": {"input": {
+                "format": {"type": "audio/pcm", "rate": 24000},
+                "transcription": {"model": "gpt-4o-transcribe", "language": "en"},
+                "turn_detection": {"type": "server_vad", "silence_duration_ms": 500},
+            }},
+        })
+        for offset in range(0, len(pcm24k), 4800):  # 100 ms chunks of 24 kHz s16le mono
+            await conn.input_audio_buffer.append(
+                audio=base64.b64encode(pcm24k[offset:offset + 4800]).decode()
+            )
+            await asyncio.sleep(0.1)
+        async for event in conn:
+            if event.type == "conversation.item.input_audio_transcription.delta":
+                print(event.delta, end="", flush=True)
+            elif event.type == "conversation.item.input_audio_transcription.completed":
+                print()
+```
+
+With server VAD each pause of `silence_duration_ms` closes a conversation item.
+With `"turn_detection": None`, send `conn.input_audio_buffer.commit()` to close
+one. Telephony audio can be sent as `audio/pcmu` or `audio/pcma` at 8 kHz.
+
+## Home Assistant (Wyoming)
+
+Home Assistant's Wyoming integration can use WhisperLiveKit as the
+speech-to-text engine of its voice assistants, in place of
+wyoming-faster-whisper. The protocol is described in
+[API.md](API.md#wyoming-speech-to-text).
+
+1. Start WhisperLiveKit with a Wyoming listener. When Home Assistant runs on the
+   same machine:
+
+   ```bash
+   wlk --model small --language en --wyoming-uri tcp://127.0.0.1:10300
+   ```
+
+   When it runs on another machine, bind the address of the network interface
+   Home Assistant reaches, for example `--wyoming-uri tcp://192.168.1.20:10300`.
+   Wyoming has no authentication: anyone who can reach that port can use the
+   model, so keep it on a trusted network and do not forward it to the internet.
+2. In Home Assistant, open **Settings > Devices & services > Add integration**,
+   choose **Wyoming Protocol**, and enter the host and port (`10300`) of the
+   WhisperLiveKit machine.
+3. Open **Settings > Voice assistants**, select an assistant, and choose
+   `whisperlivekit` as its speech-to-text engine and the language to use.
+
+Home Assistant sends 16 kHz 16-bit mono audio and detects the end of the voice
+command itself. The language it selects is sent with each request and is
+applied to that request only, so assistants in different languages can share
+one server. The languages offered are those of the configured backend and
+model: a `.en` model offers only English.
+
+# MCP server for LLM agents
+
+`wlk mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io)
+server over stdio, so an MCP client (Claude Desktop, Claude Code, Cursor, or any
+other) can transcribe files and follow live audio on your machine. With a local
+backend, audio does not leave the machine.
+
+```bash
+pip install "whisperlivekit[mcp,listen]"   # listen adds microphone capture
+wlk mcp --model base --language en
+```
+
+The command takes the same model options as the server (`--backend`, `--model`,
+`--language`, `--diarization`, ...). The model loads on the first tool call and
+stays loaded for the life of the process. The client starts the process itself;
+you do not run it in a terminal. stdout carries the protocol, and logs go to
+stderr (`--log-level`, default `WARNING`).
+
+## Client configuration
+
+Claude Desktop, in `claude_desktop_config.json` (Settings, Developer, Edit
+Config). The app does not see your shell `PATH`, so give the absolute path that
+`which wlk` prints:
+
+```json
+{
+  "mcpServers": {
+    "wlk": {
+      "command": "/absolute/path/to/wlk",
+      "args": ["mcp", "--model", "base", "--language", "en"]
+    }
+  }
+}
+```
+
+Claude Code:
+
+```bash
+claude mcp add wlk -- wlk mcp --model base --language en
+```
+
+Cursor, in `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one
+project), with the same `mcpServers` block as Claude Desktop.
+
+## Tools
+
+| Tool | Result |
+|---|---|
+| `transcribe_file(path, language=None, format="text")` | Transcript of a local audio or video file. `format` is `text` (one line per segment), `json` (segments with word timestamps in seconds), `srt` or `vtt`. |
+| `listen_start(source="microphone", language=None)` | Starts a background session and returns its `session_id`. `source` is `microphone` (default input device) or the absolute path of an audio file played in real time, which lets you test an agent without a microphone. |
+| `listen_read(session_id, cursor=0)` | Lines committed after `cursor`, `next_cursor`, the `unstable` tail and the session `status`. |
+| `listen_stop(session_id)` | Flushes the remaining audio and returns the complete transcript with every line. |
+| `list_models()` | Backends, the model catalog with download status, and the model this server uses. |
+
+`language` overrides the server language for one call; `auto` detects it.
+
+`listen_read` contract: committed lines are final. They are never edited or
+removed, and a client that passes each `next_cursor` to the next call receives
+every line exactly once, in order. Reading again from an older cursor returns
+the same lines unchanged. `unstable` holds the words not yet committed; it is
+replaced on every call, and its words appear in `lines` once committed. When the
+pipeline revises words it already returned (punctuation, a corrected word), the
+returned lines keep their first version; `transcribe_file` reflects the final
+one.
+
+With `--diarization`, text output prefixes each line with `Speaker N:` and json
+and listen lines carry the speaker number. Speaker attribution delays commits.
+
+## File access
+
+`transcribe_file` and file sources only read regular files under the allowed
+directories, given with `--allow-dir DIR` (repeatable). Without the option the
+allowed directory is your home directory. Paths must be absolute (`~` is
+expanded), and symlinks are resolved before the check, so a link cannot point
+outside the allowed directories. Narrow the default if the agent processes
+untrusted content:
+
+```bash
+claude mcp add wlk -- wlk mcp --model base --allow-dir ~/Recordings
+```
+
+## Microphone
+
+Microphone capture needs the `listen` extra. On macOS the permission belongs to
+the application that starts the server: Claude Desktop, Cursor, or the terminal
+running Claude Code. Without it, macOS may deliver silence instead of an error,
+which shows up as an empty transcript.

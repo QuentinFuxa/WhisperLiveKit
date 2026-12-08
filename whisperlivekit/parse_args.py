@@ -310,7 +310,11 @@ def build_parser():
     )
     parser.add_argument(
         "--session-idle-timeout", type=float, default=60.0,
-        help="Seconds to wait for the next native /asr audio frame (default: 60; 0 disables). Deepgram retains its 30-second timeout and KeepAlive protocol.",
+        help="Seconds to wait for the next native /asr audio frame or Wyoming event (default: 60; 0 disables). Deepgram retains its 30-second timeout and KeepAlive protocol.",
+    )
+    parser.add_argument(
+        "--wyoming-uri", type=str, default=None, dest="wyoming_uri",
+        help="Also serve the Wyoming speech-to-text protocol (Home Assistant, Rhasspy) on this URI, e.g. tcp://127.0.0.1:10300. Wyoming has no authentication. Default: off.",
     )
     parser.add_argument(
         "--cors-origins",

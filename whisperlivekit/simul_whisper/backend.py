@@ -100,15 +100,16 @@ class SimulStreamingOnlineProcessor:
             padding = torch.zeros(padding_len)
         self.model.insert_audio(padding)
         tokens, processed_upto = self.process_iter(is_last=True)
+        # The padding is not part of the stream: take it back out, so audio
+        # that follows a flush continues the same segment. A word cut by the
+        # flush is then heard whole, with its first half already committed.
+        segments = self.model.state.segments
+        if segments and segments[-1] is padding:
+            segments.pop()
         for token in tokens:
-            # The padding is not part of the stream.
             token.end = min(token.end, self.end)
             token.start = min(token.start, token.end)
-        # Drop the padding with the decoded audio, and resume on the stream clock.
-        self.model.refresh_segment(complete=True)
-        self.model.global_time_offset = self.end
-        self._last_committed_end = self.end
-        self._recent_words = []
+        self._last_committed_end = min(self._last_committed_end, self.end)
         self._audio_since_boundary = False
         return tokens, processed_upto
 

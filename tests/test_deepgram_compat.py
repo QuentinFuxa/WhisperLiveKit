@@ -203,15 +203,17 @@ def test_linear16_options_select_exact_pcm_contract():
     assert options.pcm_input is True
 
 
-def test_telephony_mulaw_options_open_a_pcm_session():
-    # Twilio, Telnyx and the OpenClaw voice-call plugin stream 8 kHz G.711 mu-law.
+@pytest.mark.parametrize("encoding", ["mulaw", "alaw"])
+def test_telephony_g711_options_open_a_pcm_session(encoding):
+    # Twilio, Telnyx and the OpenClaw voice-call plugin stream 8 kHz G.711 mu-law;
+    # European carriers send A-law.
     options = DeepgramOptions.from_query_params(
-        {"encoding": "mulaw", "sample_rate": "8000", "channels": "1"},
+        {"encoding": encoding, "sample_rate": "8000", "channels": "1"},
         vac_enabled=True,
     )
 
     assert options.pcm_input is True
-    assert options.mulaw_input is True
+    assert options.g711_encoding == encoding
 
 
 def test_context_option_is_preserved_for_the_session_processor():
@@ -234,12 +236,17 @@ def test_context_option_is_preserved_for_the_session_processor():
         ({"utterance_end_ms": "999", "interim_results": "true"}, "between 1000 and 5000"),
         ({"utterance_end_ms": "5001", "interim_results": "true"}, "between 1000 and 5000"),
         ({"utterance_end_ms": "1000"}, "requires interim_results=true"),
-        ({"encoding": "opus"}, "encoding must be linear16 or mulaw"),
+        ({"encoding": "opus"}, "encoding must be linear16, mulaw or alaw"),
         ({"encoding": "linear16"}, "sample_rate=16000 is required"),
         ({"encoding": "mulaw"}, "sample_rate=8000 is required"),
         (
             {"encoding": "mulaw", "sample_rate": "16000"},
             "supports mulaw at sample_rate=8000 only",
+        ),
+        ({"encoding": "alaw"}, "sample_rate=8000 is required with encoding=alaw"),
+        (
+            {"encoding": "alaw", "sample_rate": "16000"},
+            "supports alaw at sample_rate=8000 only",
         ),
         (
             {"encoding": "linear16", "sample_rate": "8000"},
@@ -2184,15 +2191,26 @@ async def test_current_deepgram_sdk_receives_typed_exactly_once_close_stream(
 
 
 @pytest.mark.asyncio
-async def test_mulaw_frames_reach_the_processor_as_16khz_pcm(monkeypatch):
+@pytest.mark.parametrize(
+    ("encoding", "frame", "expected"),
+    [
+        # Two mu-law silence bytes become four 16-bit silent samples.
+        ("mulaw", b"\xff\xff", [0, 0, 0, 0]),
+        # A-law has no zero code: 0xD5 is the smallest positive level, +8.
+        ("alaw", b"\xd5\xd5", [4, 8, 8, 8]),
+    ],
+)
+async def test_g711_frames_reach_the_processor_as_16khz_pcm(
+    monkeypatch, encoding, frame, expected
+):
     from whisperlivekit import audio_processor as audio_processor_module
 
     DelayedFinalProcessor.instances = []
     monkeypatch.setattr(audio_processor_module, "AudioProcessor", DelayedFinalProcessor)
     websocket = RecordingWebSocket(
-        {"encoding": "mulaw", "sample_rate": "8000", "endpointing": "false"},
+        {"encoding": encoding, "sample_rate": "8000", "endpointing": "false"},
         [
-            {"type": "websocket.receive", "bytes": b"\xff\xff"},
+            {"type": "websocket.receive", "bytes": frame},
             {"type": "websocket.receive", "text": '{"type":"CloseStream"}'},
         ],
     )
@@ -2204,5 +2222,7 @@ async def test_mulaw_frames_reach_the_processor_as_16khz_pcm(monkeypatch):
     )
 
     processor = DelayedFinalProcessor.instances[0]
-    # Two mu-law silence bytes become four 16-bit silent samples.
-    assert processor.processed == [b"\x00" * 8, b""]
+    pcm, end = processor.processed
+    assert processor.kwargs["pcm_input"] is True
+    assert [int.from_bytes(pcm[i:i + 2], "little", signed=True) for i in range(0, len(pcm), 2)] == expected
+    assert end == b""

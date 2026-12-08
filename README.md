@@ -89,6 +89,11 @@ client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 # Deepgram-compatible WebSocket, also used by Pipecat and LiveKit Agents
 # See docs/API.md for supported options and docs/integrations.md for agents
 
+# OpenAI Realtime transcription sessions (GA, beta and vLLM clients)
+ws://localhost:8000/v1/realtime
+
+# Wyoming speech-to-text for Home Assistant: wlk --wyoming-uri tcp://127.0.0.1:10300
+
 # Native WebSocket for real-time streaming
 ws://localhost:8000/asr
 ```
@@ -106,6 +111,7 @@ Per-session WebSocket query parameters:
 See [docs/API.md](docs/API.md) for the complete API reference, and
 [docs/integrations.md](docs/integrations.md) to use WhisperLiveKit as the
 speech-to-text stage of a Pipecat or LiveKit Agents voice agent.
+`wlk mcp` gives LLM agents (Claude Desktop, Claude Code, Cursor) local speech-to-text tools over MCP, see [docs/integrations.md](docs/integrations.md#mcp-server-for-llm-agents).
 For a native SwiftUI macOS client, see [macos/WhisperLiveKitMac](macos/WhisperLiveKitMac).
 
 > - See [here](whisperlivekit/whisper/tokenizer.py) for the list of all available languages.
