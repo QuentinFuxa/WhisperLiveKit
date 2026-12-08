@@ -260,6 +260,25 @@ async def deepgram_websocket_endpoint(websocket: WebSocket):
 
 
 # ---------------------------------------------------------------------------
+# OpenAI Realtime-compatible transcription WebSocket  (/v1/realtime)
+# ---------------------------------------------------------------------------
+
+@router.websocket("/v1/realtime")
+async def openai_realtime_websocket_endpoint(websocket: WebSocket):
+    """OpenAI Realtime API transcription session WebSocket."""
+    config, transcription_engine = _session_settings(websocket)
+    if not _token_ok(websocket_token(websocket), websocket):
+        await websocket.close(code=4401, reason="invalid or missing API token")
+        logger.warning(
+            "Realtime WebSocket rejected: invalid or missing API token (client=%s)",
+            _client_host(websocket),
+        )
+        return
+    from whisperlivekit.openai_realtime import handle_openai_realtime_websocket
+    await handle_openai_realtime_websocket(websocket, transcription_engine, config)
+
+
+# ---------------------------------------------------------------------------
 # OpenAI-compatible REST API  (/v1/audio/transcriptions)
 # ---------------------------------------------------------------------------
 

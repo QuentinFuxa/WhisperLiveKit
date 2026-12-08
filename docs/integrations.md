@@ -87,6 +87,48 @@ environment; they are not WhisperLiveKit dependencies. The script pins the
 versions it was last checked against: `pipecat-ai` 1.17.0 with `deepgram-sdk`
 7.21.0, and `livekit-agents` with `livekit-plugins-deepgram` 1.9.1.
 
+## OpenAI Realtime clients
+
+`/v1/realtime` serves OpenAI Realtime transcription sessions, so code written for
+`gpt-4o-transcribe` over the Realtime API runs against WLK by changing the base
+URL. The protocol and its differences from OpenAI are described in
+[API.md](API.md#openai-realtime-compatible-websocket-api).
+
+```python
+import asyncio
+import base64
+
+from openai import AsyncOpenAI  # pip install "openai[realtime]"
+
+
+async def transcribe(pcm24k: bytes) -> None:
+    # Use the WLK API token as api_key when the server runs with --api-token.
+    client = AsyncOpenAI(base_url="http://localhost:8000/v1", api_key="unused")
+    async with client.realtime.connect(extra_query={"intent": "transcription"}) as conn:
+        await conn.session.update(session={
+            "type": "transcription",
+            "audio": {"input": {
+                "format": {"type": "audio/pcm", "rate": 24000},
+                "transcription": {"model": "gpt-4o-transcribe", "language": "en"},
+                "turn_detection": {"type": "server_vad", "silence_duration_ms": 500},
+            }},
+        })
+        for offset in range(0, len(pcm24k), 4800):  # 100 ms chunks of 24 kHz s16le mono
+            await conn.input_audio_buffer.append(
+                audio=base64.b64encode(pcm24k[offset:offset + 4800]).decode()
+            )
+            await asyncio.sleep(0.1)
+        async for event in conn:
+            if event.type == "conversation.item.input_audio_transcription.delta":
+                print(event.delta, end="", flush=True)
+            elif event.type == "conversation.item.input_audio_transcription.completed":
+                print()
+```
+
+With server VAD each pause of `silence_duration_ms` closes a conversation item.
+With `"turn_detection": None`, send `conn.input_audio_buffer.commit()` to close
+one. Telephony audio can be sent as `audio/pcmu` or `audio/pcma` at 8 kHz.
+
 ## Home Assistant (Wyoming)
 
 Home Assistant's Wyoming integration can use WhisperLiveKit as the
