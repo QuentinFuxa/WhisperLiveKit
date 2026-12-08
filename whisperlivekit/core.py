@@ -480,6 +480,12 @@ def online_factory(args, asr, language=None, context=None):
     # SimulStreaming, the proxy also exposes an isolated cfg copy consumed by
     # SimulStreamingOnlineProcessor at construction time.
     if language is not None or context is not None:
+        if backend == "cohere" and language is not None:
+            from whisperlivekit.config import validate_cohere_language
+
+            validate_cohere_language(language)
+            if language == "auto" and asr.buffer_trimming == "sentence":
+                raise ValueError("Cohere Transcribe 2 sentence trimming requires an explicit language.")
         if getattr(args, "backend", None) == "funasr":
             from whisperlivekit.config import FUNASR_LANGUAGES
 
@@ -494,6 +500,10 @@ def online_factory(args, asr, language=None, context=None):
             context=context,
             simulstreaming=isinstance(asr, SimulStreamingASR),
         )
+        if backend == "cohere" and asr.buffer_trimming == "sentence" and language != args.lan:
+            from whisperlivekit.local_agreement.whisper_online import create_tokenizer
+
+            asr.tokenizer = create_tokenizer(language)
 
     if backend == "qwen3-streaming":
         from whisperlivekit.qwen3_streaming import Qwen3StreamingOnlineProcessor

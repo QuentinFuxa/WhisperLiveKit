@@ -4,6 +4,7 @@ import logging
 from typing import Dict, List, Optional, Set
 
 from whisperlivekit.backend_support import QWEN_LANGUAGES
+from whisperlivekit.config import COHERE_LANGUAGES
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ BACKEND_LANGUAGES: Dict[str, Optional[Set[str]]] = {
     # The qwen3 combos declare their own language restriction (the causal
     # tower is English-only, the windowed tower is multilingual).
     "funasr": {"zh", "yue", "en", "ja", "ko"},
+    "cohere": set(COHERE_LANGUAGES),
 }
 
 

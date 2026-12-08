@@ -8,6 +8,12 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 FUNASR_LANGUAGES = frozenset({"auto", "zh", "yue", "en", "ja", "ko"})
+COHERE_LANGUAGES = frozenset({"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"})
+COHERE_MODELS = {
+    "base": "CohereLabs/cohere-transcribe-2.0",
+    "nano": "CohereLabs/cohere-transcribe-2.0-nano",
+}
+COHERE_FILES = ["*.json", "*.jinja", "model*.safetensors", "alignment_tokenizer/*"]
 
 # The MT backends ``TranscriptionEngine`` routes to a path of their own: alignatt
 # over its sidecar, mlx-llm-mt and its hunyuan-mlx alias in process, nllb in
@@ -15,6 +21,12 @@ FUNASR_LANGUAGES = frozenset({"auto", "zh", "yue", "en", "ja", "ko"})
 # not a second spelling for it: neither CLI accepts one, and
 # ``WhisperLiveKitConfig`` rejects one on every path that reaches it.
 TRANSLATION_BACKENDS = ("nllb", "alignatt", "mlx-llm-mt", "hunyuan-mlx")
+
+
+def validate_cohere_language(language: str) -> None:
+    """Validate a server or session language for Cohere Transcribe 2."""
+    if language != "auto" and language not in COHERE_LANGUAGES:
+        raise ValueError(f"Cohere Transcribe 2 supports only: auto, {', '.join(sorted(COHERE_LANGUAGES))}.")
 
 
 def validate_pause_segmentation_seconds(value: float) -> float:
@@ -285,7 +297,7 @@ class WhisperLiveKitConfig:
 
         # .en model suffix forces English for Whisper-family backends.
         if (
-            self.backend != "funasr"
+            self.backend not in ("funasr", "cohere")
             and self.model_size
             and self.model_size.endswith(".en")
         ):
@@ -309,28 +321,30 @@ class WhisperLiveKitConfig:
                     "canary_lid_min_conf must be between 0 and 1."
                 )
 
-        if self.backend != "funasr":
+        if self.backend == "cohere":
+            label = "Cohere Transcribe 2"
+            validate_cohere_language(self.lan)
+            self.model_size = self.model_path or self.model_dir or COHERE_MODELS.get(self.model_size, self.model_size)
+        elif self.backend == "funasr":
+            label = "FunASR"
+            if self.lan not in FUNASR_LANGUAGES:
+                supported = ", ".join(sorted(FUNASR_LANGUAGES))
+                raise ValueError(f"FunASR SenseVoiceSmall supports only: {supported}.")
+        else:
             return
 
         if self.backend_policy == "simulstreaming":
             logger.warning(
-                "FunASR requires LocalAgreement; using backend_policy=localagreement."
+                "%s requires LocalAgreement; using backend_policy=localagreement.", label
             )
             self.backend_policy = "localagreement"
         elif self.backend_policy != "localagreement":
-            raise ValueError("FunASR requires the LocalAgreement backend policy.")
+            raise ValueError(f"{label} requires the LocalAgreement backend policy.")
 
-        if self.lan not in FUNASR_LANGUAGES:
-            supported = ", ".join(sorted(FUNASR_LANGUAGES))
-            raise ValueError(f"FunASR SenseVoiceSmall supports only: {supported}.")
         if self.direct_english_translation:
-            raise ValueError(
-                "FunASR SenseVoiceSmall does not support direct English translation."
-            )
+            raise ValueError(f"{label} does not support direct English translation.")
         if self.buffer_trimming == "sentence" and self.lan == "auto":
-            raise ValueError(
-                "FunASR sentence trimming requires an explicit language."
-            )
+            raise ValueError(f"{label} sentence trimming requires an explicit language.")
 
     # ------------------------------------------------------------------
     # Factory helpers

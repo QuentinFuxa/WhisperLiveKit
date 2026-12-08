@@ -429,6 +429,7 @@ wlk run faster-whisper:base            # Specific backend + model
 wlk run qwen3-vllm-metal:0.6b          # Qwen3-ASR on Apple Silicon
 wlk run qwen3-streaming:0.6b --lan en  # Qwen3-ASR through HF Transformers
 wlk run canary --lan auto              # Canary-1b-v2 through NeMo
+wlk run cohere --lan pl --pcm-input    # Local Cohere Transcribe 2, Polish
 wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 ```
 
@@ -888,7 +889,7 @@ is isolated per session and limited to 1000 characters.
 - SimulStreaming adds it to a per-session copy of the static prompt, so it does
   not scroll out as audio advances.
 - Whisper, Faster-Whisper, MLX Whisper, OpenAI API, and SimulStreaming support
-  this conditioning. FunASR, Canary, Qwen3, and Voxtral currently do not expose
+  this conditioning. FunASR, Canary, Cohere, Qwen3, and Voxtral currently do not expose
   a compatible prompt slot; requesting context with them returns HTTP 400 or a
   WebSocket error with close code 4400 before audio processing starts.
 
