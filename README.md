@@ -111,6 +111,7 @@ Per-session WebSocket query parameters:
 See [docs/API.md](docs/API.md) for the complete API reference, and
 [docs/integrations.md](docs/integrations.md) to use WhisperLiveKit as the
 speech-to-text stage of a Pipecat or LiveKit Agents voice agent.
+`wlk mcp` gives LLM agents (Claude Desktop, Claude Code, Cursor) local speech-to-text tools over MCP, see [docs/integrations.md](docs/integrations.md#mcp-server-for-llm-agents).
 For a native SwiftUI macOS client, see [macos/WhisperLiveKitMac](macos/WhisperLiveKitMac).
 
 > - See [here](whisperlivekit/whisper/tokenizer.py) for the list of all available languages.

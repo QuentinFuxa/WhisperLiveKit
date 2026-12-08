@@ -96,6 +96,7 @@ qwen3-streaming = [
     "qwen3-asr-causal[streaming]>=0.1.0",
 ]
 listen = ["sounddevice>=0.4.6"]
+mcp = ["mcp>=2.3,<3"]
 cpu = ["torch>=2.6.0", "torchaudio>=2.0.0"]
 cu129 = [
     "torch>=2.6.0",
