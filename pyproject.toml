@@ -51,6 +51,7 @@ test = [
 translation = ["nllw"]
 sentence_tokenizer = ["mosestokenizer", "wtpsplit"]
 funasr = ["funasr~=1.4.1"]
+cohere = ["transformers[audio]>=5.27,<6"]
 mlx-whisper = [
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
     'mlx-whisper>=0.4.0; sys_platform == "darwin" and platform_machine == "arm64"',
@@ -141,6 +142,14 @@ environments = [
     "python_version >= '3.13' and sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
 conflicts = [
+    [
+        { extra = "cohere" },
+        { extra = "qwen3-streaming" },
+    ],
+    [
+        { extra = "cohere" },
+        { extra = "qwen3-vllm" },
+    ],
     [
         { extra = "cpu" },
         { extra = "cu129" },

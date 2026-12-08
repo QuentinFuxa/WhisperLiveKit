@@ -2,6 +2,8 @@
 
 The table below lists Whisper languages. Other backends have their own language coverage; see [backend setup](backends.md).
 
+Cohere Transcribe 2 and Nano support `auto`, `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi` and `zh`.
+
 The FunASR SenseVoiceSmall backend supports `auto`, `zh`, `yue`, `en`, `ja`,
 and `ko`. These backend-specific limits are narrower than Whisper's language
 list; unsupported values are rejected during configuration.
