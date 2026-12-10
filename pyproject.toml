@@ -61,20 +61,25 @@ voxtral-mlx = [
     "mistral-common[audio]",
 ]
 # In-process MLX translation backend via mlx-lm (Hunyuan-MT as first config;
-# TranslateGemma etc. via the config registry). Requires mlx-lm>=0.31.3 which
-# pulls transformers>=5; conflicts with qwen3-asr-causal[streaming] which pins
+# TranslateGemma etc. via the config registry). Requires mlx-lm>=0.32.2 which
+# pulls transformers>=5.7; conflicts with qwen3-asr-causal[streaming] which pins
 # transformers==4.57.6. Declare the conflict below; install only one.
+# mlx-lm>=0.32.2 wants mlx>=0.32.2; the floor here is mlx-audio 0.6.10's
+# mlx>=0.32.4, so every MLX extra resolves on one mlx version.
 mlx-llm-mt = [
-    'mlx>=0.31.2,<0.32; sys_platform == "darwin" and platform_machine == "arm64"',
-    'mlx-lm>=0.31.3,<0.32; sys_platform == "darwin" and platform_machine == "arm64"',
+    'mlx>=0.32.4,<0.33; sys_platform == "darwin" and platform_machine == "arm64"',
+    'mlx-lm>=0.32.2,<0.33; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
 mlx-qwen3-asr = [
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
     'mlx-qwen3-asr>=0.4.4,<0.5; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
+# mlx-audio 0.6.10 is the release that added `cohere_asr_v2`, which the
+# cohere-mlx backend loads; 0.6.5+ asks for mlx>=0.32.4 (0.6.0-0.6.4 pin
+# mlx==0.32.4 exactly).
 nemotron-mlx-asr = [
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
-    'mlx-audio>=0.5.1,<0.6; sys_platform == "darwin" and platform_machine == "arm64"',
+    'mlx-audio>=0.6.10,<0.7; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
 voxtral-hf = [
     "transformers>=5.2.0; python_version >= '3.10'",
@@ -109,7 +114,7 @@ diarization-sortformer = [
 ]
 # Same mlx-audio range as nemotron-mlx-asr so both extras install together.
 diarization-mlx-sortformer = [
-    'mlx-audio>=0.5.1,<0.6; sys_platform == "darwin" and platform_machine == "arm64"',
+    'mlx-audio>=0.6.10,<0.7; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
 canary = [
     "nemo-toolkit[asr]>=3.0,<4",
@@ -221,6 +226,11 @@ conflicts = [
         { extra = "mlx-qwen3-asr" },
         { extra = "qwen3-vllm" },
     ],
+    # Was one three-way entry `[mlx-qwen3-asr, nemotron-mlx-asr, qwen3-streaming]`,
+    # which uv reads as all three conflicting pairwise -- so the two MLX ASR
+    # backends could never share an environment. Split back into the two pairs:
+    # mlx-qwen3-asr does not conflict with nemotron-mlx-asr, and the pair lost in
+    # the same edit (mlx-qwen3-asr vs qwen3-vllm-metal) is restored.
     [
         { extra = "mlx-qwen3-asr" },
         { extra = "qwen3-vllm-metal" },
@@ -252,6 +262,25 @@ conflicts = [
     [
         { extra = "mlx-qwen3-asr" },
         { extra = "diarization-mlx-sortformer" },
+    ],
+    # The merge that introduced mlx-audio 0.6.x: it declares fsspec>=2026.6.0,
+    # while nemo-toolkit's lightning pin wants fsspec<2026.0. The two MLX-audio
+    # extras and the two nemo extras cannot share one environment.
+    [
+        { extra = "nemotron-mlx-asr" },
+        { extra = "canary" },
+    ],
+    [
+        { extra = "nemotron-mlx-asr" },
+        { extra = "diarization-sortformer" },
+    ],
+    [
+        { extra = "diarization-mlx-sortformer" },
+        { extra = "canary" },
+    ],
+    [
+        { extra = "diarization-mlx-sortformer" },
+        { extra = "diarization-sortformer" },
     ],
 ]
 
