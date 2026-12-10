@@ -582,9 +582,6 @@ conflicts = [[
     { package = "whisperlivekit", extra = "mlx-qwen3-asr" },
 ]]
 
-[options]
-exclude-newer = "2100-01-01T00:00:00Z"
-
 [[package]]
 name = "absl-py"
 version = "2.4.0"
