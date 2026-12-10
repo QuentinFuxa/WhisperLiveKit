@@ -341,6 +341,18 @@ def test_in_progress_pause_is_stable_in_full_and_diff_modes():
     assert reconstructed_lines[-1]["speaker"] == -2
     assert len(message["new_lines"]) == 1
 
+    # The line after the pause grows with every token and is sent again each time.
+    for token in (ASRToken(4.2, 5.0, " after"), ASRToken(5.0, 5.5, " the"), ASRToken(5.5, 6.0, " pause")):
+        state.new_tokens.append(token)
+        alignment.update()
+        lines = alignment.get_lines(audio_time=token.end)[0]
+        front_data = FrontData(status="active_transcription", lines=lines)
+        message = tracker.to_message(front_data)
+        reconstructed = reconstruct_state(message, reconstructed_lines)
+        assert reconstructed["lines"] == front_data.to_dict()["lines"]
+        assert len(reconstructed_lines) == message["n_lines"] == 3
+        assert len(message["new_lines"]) == 1
+
 
 @pytest.mark.asyncio
 async def test_full_mode_formatter_does_not_publish_in_progress_pause():
