@@ -1,69 +1,69 @@
-{"t": 171669.743843666, "audio_t": 2.5, "type": "transcription_provisional", "text": "我们今天来讨论镭射。", "committed": "", "source": "", "fresh": false}
-{"t": 171670.564489708, "audio_t": 3.5, "type": "transcription_final", "text": "我们今天", "committed": "", "source": "", "fresh": false}
-{"t": 171670.564496166, "audio_t": 3.5, "type": "transcription_provisional", "text": "来讨论镭射。", "committed": "", "source": "", "fresh": false}
-{"t": 171671.492124958, "audio_t": 3.5, "type": "transcription_final", "text": "来讨论镭射在医学上的应用。", "committed": "", "source": "", "fresh": false}
-{"t": 171672.048921, "audio_t": 3.5, "type": "translation_final", "text": "Today, we will discuss the applications of laser in medicine.", "committed": "", "source": "", "fresh": false}
-{"t": 171673.30036475, "audio_t": 6.0, "type": "transcription_provisional", "text": "镭射技术可以精确的。", "committed": "", "source": "", "fresh": false}
-{"t": 171673.664786625, "audio_t": 6.5, "type": "translation_provisional", "text": "Today, we will discuss the applications of laser in medicine.", "committed": "", "source": "镭射技术可以精确的。", "fresh": true}
-{"t": 171673.66487875, "audio_t": 6.5, "type": "translation_provisional", "text": "Today, we will discuss the applications of laser in medicine.", "committed": "", "source": "镭射技术可以精确的。", "fresh": false}
-{"t": 171674.1085605, "audio_t": 7.0, "type": "transcription_final", "text": "镭射技术", "committed": "", "source": "", "fresh": false}
-{"t": 171674.108565708, "audio_t": 7.0, "type": "transcription_provisional", "text": "可以精确的。", "committed": "", "source": "", "fresh": false}
-{"t": 171674.108989958, "audio_t": 7.0, "type": "translation_provisional", "text": "Today, we will discuss the applications of laser in medicine.", "committed": "镭射技术", "source": "镭射技术可以精确的。", "fresh": false}
-{"t": 171674.612466375, "audio_t": 7.0, "type": "transcription_provisional", "text": "镭射技术可以精确的。", "committed": "", "source": "", "fresh": false}
-{"t": 171674.613819833, "audio_t": 7.038, "type": "translation_provisional", "text": "Today, we will discuss the applications of laser in medicine.", "committed": "镭射技术", "source": "镭射技术镭射技术可以精确的。", "fresh": false}
-{"t": 171674.833492291, "audio_t": 7.038, "type": "transcription_final", "text": "可以精确的切除肿瘤组织。", "committed": "", "source": "", "fresh": false}
-{"t": 171675.291282541, "audio_t": 7.038, "type": "translation_final", "text": "Laser technology can precisely remove tumor tissue.", "committed": "", "source": "", "fresh": false}
-{"t": 171676.820330791, "audio_t": 9.5, "type": "transcription_provisional", "text": "减少对周围健康组织。", "committed": "", "source": "", "fresh": false}
-{"t": 171677.263858666, "audio_t": 10.0, "type": "translation_provisional", "text": "Laser technology can precisely remove tumor tissue.", "committed": "", "source": "减少对周围健康组织。", "fresh": true}
-{"t": 171677.264146083, "audio_t": 10.0, "type": "translation_provisional", "text": "Laser technology can precisely remove tumor tissue.", "committed": "", "source": "减少对周围健康组织。", "fresh": false}
-{"t": 171677.634242958, "audio_t": 10.014, "type": "transcription_final", "text": "减少对周", "committed": "", "source": "", "fresh": false}
-{"t": 171677.634248583, "audio_t": 10.014, "type": "transcription_provisional", "text": "围健康组织。", "committed": "", "source": "", "fresh": false}
-{"t": 171677.634891625, "audio_t": 10.014, "type": "translation_provisional", "text": "Reduces damage to", "committed": "减少对周", "source": "减少对周围健康组织。", "fresh": false}
-{"t": 171677.82014775, "audio_t": 10.014, "type": "transcription_final", "text": "围健康组织的伤害。", "committed": "", "source": "", "fresh": false}
-{"t": 171678.206014708, "audio_t": 10.014, "type": "translation_final", "text": "Reduce damage to surrounding healthy tissues.", "committed": "", "source": "", "fresh": false}
-{"t": 171678.2060345, "audio_t": 11.0, "type": "translation_provisional", "text": "Reduces damage to", "committed": "", "source": "", "fresh": false}
-{"t": 171679.300947541, "audio_t": 11.742, "type": "transcription_final", "text": "在眼科手术中。", "committed": "", "source": "", "fresh": false}
-{"t": 171679.619891625, "audio_t": 11.742, "type": "translation_final", "text": "In ophthalmic surgery.", "committed": "", "source": "", "fresh": false}
-{"t": 171681.355800125, "audio_t": 13.822, "type": "transcription_final", "text": "雷射用来矫正视力。", "committed": "", "source": "", "fresh": false}
-{"t": 171681.81687275, "audio_t": 13.822, "type": "translation_final", "text": "Lasers are used to correct vision.", "committed": "", "source": "", "fresh": false}
-{"t": 171683.372982958, "audio_t": 15.742, "type": "transcription_final", "text": "治疗近视、看远视。", "committed": "", "source": "", "fresh": false}
-{"t": 171683.775811458, "audio_t": 15.742, "type": "translation_final", "text": "Treat myopia and correct hyperopia.", "committed": "", "source": "", "fresh": false}
-{"t": 171685.388080333, "audio_t": 18.0, "type": "transcription_provisional", "text": "牙医也使用镭射来进行。", "committed": "", "source": "", "fresh": false}
-{"t": 171685.898864125, "audio_t": 18.5, "type": "translation_provisional", "text": "Treat myopia and correct hyperopia.", "committed": "", "source": "牙医也使用镭射来进行。", "fresh": true}
-{"t": 171685.898952333, "audio_t": 18.5, "type": "translation_provisional", "text": "Treat myopia and correct hyperopia.", "committed": "", "source": "牙医也使用镭射来进行。", "fresh": false}
-{"t": 171686.198639541, "audio_t": 19.0, "type": "transcription_final", "text": "牙医也使用", "committed": "", "source": "", "fresh": false}
-{"t": 171686.19864475, "audio_t": 19.0, "type": "transcription_provisional", "text": "镭射来进行。", "committed": "", "source": "", "fresh": false}
-{"t": 171686.199226875, "audio_t": 19.0, "type": "translation_provisional", "text": "Treat myopia and correct hyperopia.", "committed": "牙医也使用", "source": "牙医也使用镭射来进行。", "fresh": false}
-{"t": 171686.70285025, "audio_t": 19.0, "type": "transcription_provisional", "text": "牙医也使用镭射来进行。", "committed": "", "source": "", "fresh": false}
-{"t": 171686.70410275, "audio_t": 19.07, "type": "translation_provisional", "text": "Treat myopia and correct hyperopia.", "committed": "牙医也使用", "source": "牙医也使用牙医也使用镭射来进行。", "fresh": false}
-{"t": 171686.918823791, "audio_t": 19.07, "type": "transcription_final", "text": "镭射来进行口腔手术。", "committed": "", "source": "", "fresh": false}
-{"t": 171687.422785375, "audio_t": 19.07, "type": "translation_final", "text": "Dentists also use laser technology for oral surgery.", "committed": "", "source": "", "fresh": false}
-{"t": 171688.917473166, "audio_t": 21.054, "type": "transcription_final", "text": "减少出血、汗、疼痛。", "committed": "", "source": "", "fresh": false}
-{"t": 171689.369598541, "audio_t": 21.054, "type": "translation_final", "text": "Reduce bleeding, sweating, and pain.", "committed": "", "source": "", "fresh": false}
-{"t": 171690.9415215, "audio_t": 23.5, "type": "transcription_provisional", "text": "皮肤科用镭射去除斑点。", "committed": "", "source": "", "fresh": false}
-{"t": 171691.416491791, "audio_t": 24.0, "type": "translation_provisional", "text": "Reduce bleeding, sweating, and pain.", "committed": "", "source": "皮肤科用镭射去除斑点。", "fresh": true}
-{"t": 171691.416571375, "audio_t": 24.0, "type": "translation_provisional", "text": "Reduce bleeding, sweating, and pain.", "committed": "", "source": "皮肤科用镭射去除斑点。", "fresh": false}
-{"t": 171691.737213625, "audio_t": 24.222, "type": "transcription_final", "text": "皮肤科用镭", "committed": "", "source": "", "fresh": false}
-{"t": 171691.737217958, "audio_t": 24.222, "type": "transcription_provisional", "text": "射去除斑点。", "committed": "", "source": "", "fresh": false}
-{"t": 171691.7378005, "audio_t": 24.222, "type": "translation_provisional", "text": "Dermatology uses laser", "committed": "皮肤科用镭", "source": "皮肤科用镭射去除斑点。", "fresh": false}
-{"t": 171691.978644541, "audio_t": 24.222, "type": "transcription_final", "text": "射去除斑点汗纹身。", "committed": "", "source": "", "fresh": false}
-{"t": 171692.521537458, "audio_t": 24.222, "type": "translation_final", "text": "Dermatology uses laser to remove spots and sun tattoos.", "committed": "", "source": "", "fresh": false}
-{"t": 171692.521557791, "audio_t": 25.0, "type": "translation_provisional", "text": "Dermatology uses laser", "committed": "", "source": "", "fresh": false}
-{"t": 171692.832837708, "audio_t": 25.054, "type": "transcription_final", "text": "总之。", "committed": "", "source": "", "fresh": false}
-{"t": 171693.057209541, "audio_t": 25.054, "type": "translation_final", "text": "Anyway.", "committed": "", "source": "", "fresh": false}
-{"t": 171694.944620041, "audio_t": 27.5, "type": "transcription_provisional", "text": "镭射在现代医学中扮演。", "committed": "", "source": "", "fresh": false}
-{"t": 171695.378335583, "audio_t": 28.0, "type": "translation_provisional", "text": "Anyway.", "committed": "", "source": "镭射在现代医学中扮演。", "fresh": true}
-{"t": 171695.378431875, "audio_t": 28.0, "type": "translation_provisional", "text": "Anyway.", "committed": "", "source": "镭射在现代医学中扮演。", "fresh": false}
-{"t": 171695.7590655, "audio_t": 28.5, "type": "transcription_final", "text": "镭射在现代", "committed": "", "source": "", "fresh": false}
-{"t": 171695.759070041, "audio_t": 28.5, "type": "transcription_provisional", "text": "医学中扮演。", "committed": "", "source": "", "fresh": false}
-{"t": 171695.759349458, "audio_t": 28.5, "type": "translation_provisional", "text": "Anyway.", "committed": "镭射在现代", "source": "镭射在现代医学中扮演。", "fresh": false}
-{"t": 171696.263157125, "audio_t": 28.5, "type": "transcription_provisional", "text": "镭射在现代医学中扮演。", "committed": "", "source": "", "fresh": false}
-{"t": 171696.263864166, "audio_t": 29.0, "type": "translation_provisional", "text": "Anyway.", "committed": "镭射在现代", "source": "镭射在现代镭射在现代医学中扮演。", "fresh": false}
-{"t": 171696.767561708, "audio_t": 29.182, "type": "translation_provisional", "text": "Anyway.", "committed": "镭射在现代", "source": "镭射在现代镭射在现代医学中扮演。", "fresh": false}
-{"t": 171697.039455833, "audio_t": 29.182, "type": "transcription_final", "text": "医学中扮演着越来越重要的角色。", "committed": "", "source": "", "fresh": false}
-{"t": 171697.519919958, "audio_t": 29.182, "type": "translation_final", "text": "Laser plays an increasingly important role in modern medicine.", "committed": "", "source": "", "fresh": false}
-{"t": 171698.963662333, "audio_t": 31.5, "type": "transcription_provisional", "text": "未來的應用將更加廣泛。", "committed": "", "source": "", "fresh": false}
-{"t": 171699.382401458, "audio_t": 31.551875, "type": "translation_provisional", "text": "Laser plays an increasingly important role in modern medicine.", "committed": "", "source": "未來的應用將更加廣泛。", "fresh": true}
-{"t": 171699.38250275, "audio_t": 31.551875, "type": "translation_provisional", "text": "Laser plays an increasingly important role in modern medicine.", "committed": "", "source": "未來的應用將更加廣泛。", "fresh": false}
-{"t": 171707.955690791, "audio_t": 31.551875, "type": "transcription_final", "text": "未来的应用将更加广泛。", "committed": "", "source": "", "fresh": false}
-{"t": 171708.3587205, "audio_t": 31.551875, "type": "translation_final", "text": "Future applications will be more widespread.", "committed": "", "source": "", "fresh": false}
+{"t": 171669.743843666, "audio_t": 2.5, "type": "transcription_provisional", "text": "\u6211\u4eec\u4eca\u5929\u6765\u8ba8\u8bba\u956d\u5c04\u3002"}
+{"t": 171670.564489708, "audio_t": 3.5, "type": "transcription_final", "text": "\u6211\u4eec\u4eca\u5929"}
+{"t": 171670.564496166, "audio_t": 3.5, "type": "transcription_provisional", "text": "\u6765\u8ba8\u8bba\u956d\u5c04\u3002"}
+{"t": 171671.492124958, "audio_t": 3.5, "type": "transcription_final", "text": "\u6765\u8ba8\u8bba\u956d\u5c04\u5728\u533b\u5b66\u4e0a\u7684\u5e94\u7528\u3002"}
+{"t": 171672.048921, "audio_t": 3.5, "type": "translation_final", "text": "Today, we will discuss the applications of laser in medicine."}
+{"t": 171673.30036475, "audio_t": 6.0, "type": "transcription_provisional", "text": "\u956d\u5c04\u6280\u672f\u53ef\u4ee5\u7cbe\u786e\u7684\u3002"}
+{"t": 171673.664786625, "audio_t": 6.5, "type": "translation_provisional", "text": "Today, we will discuss the applications of laser in medicine."}
+{"t": 171673.66487875, "audio_t": 6.5, "type": "translation_provisional", "text": "Today, we will discuss the applications of laser in medicine."}
+{"t": 171674.1085605, "audio_t": 7.0, "type": "transcription_final", "text": "\u956d\u5c04\u6280\u672f"}
+{"t": 171674.108565708, "audio_t": 7.0, "type": "transcription_provisional", "text": "\u53ef\u4ee5\u7cbe\u786e\u7684\u3002"}
+{"t": 171674.108989958, "audio_t": 7.0, "type": "translation_provisional", "text": "Today, we will discuss the applications of laser in medicine."}
+{"t": 171674.612466375, "audio_t": 7.0, "type": "transcription_provisional", "text": "\u956d\u5c04\u6280\u672f\u53ef\u4ee5\u7cbe\u786e\u7684\u3002"}
+{"t": 171674.613819833, "audio_t": 7.038, "type": "translation_provisional", "text": "Today, we will discuss the applications of laser in medicine."}
+{"t": 171674.833492291, "audio_t": 7.038, "type": "transcription_final", "text": "\u53ef\u4ee5\u7cbe\u786e\u7684\u5207\u9664\u80bf\u7624\u7ec4\u7ec7\u3002"}
+{"t": 171675.291282541, "audio_t": 7.038, "type": "translation_final", "text": "Laser technology can precisely remove tumor tissue."}
+{"t": 171676.820330791, "audio_t": 9.5, "type": "transcription_provisional", "text": "\u51cf\u5c11\u5bf9\u5468\u56f4\u5065\u5eb7\u7ec4\u7ec7\u3002"}
+{"t": 171677.263858666, "audio_t": 10.0, "type": "translation_provisional", "text": "Laser technology can precisely remove tumor tissue."}
+{"t": 171677.264146083, "audio_t": 10.0, "type": "translation_provisional", "text": "Laser technology can precisely remove tumor tissue."}
+{"t": 171677.634242958, "audio_t": 10.014, "type": "transcription_final", "text": "\u51cf\u5c11\u5bf9\u5468"}
+{"t": 171677.634248583, "audio_t": 10.014, "type": "transcription_provisional", "text": "\u56f4\u5065\u5eb7\u7ec4\u7ec7\u3002"}
+{"t": 171677.634891625, "audio_t": 10.014, "type": "translation_provisional", "text": "Reduces damage to"}
+{"t": 171677.82014775, "audio_t": 10.014, "type": "transcription_final", "text": "\u56f4\u5065\u5eb7\u7ec4\u7ec7\u7684\u4f24\u5bb3\u3002"}
+{"t": 171678.206014708, "audio_t": 10.014, "type": "translation_final", "text": "Reduce damage to surrounding healthy tissues."}
+{"t": 171678.2060345, "audio_t": 11.0, "type": "translation_provisional", "text": "Reduces damage to"}
+{"t": 171679.300947541, "audio_t": 11.742, "type": "transcription_final", "text": "\u5728\u773c\u79d1\u624b\u672f\u4e2d\u3002"}
+{"t": 171679.619891625, "audio_t": 11.742, "type": "translation_final", "text": "In ophthalmic surgery."}
+{"t": 171681.355800125, "audio_t": 13.822, "type": "transcription_final", "text": "\u96f7\u5c04\u7528\u6765\u77eb\u6b63\u89c6\u529b\u3002"}
+{"t": 171681.81687275, "audio_t": 13.822, "type": "translation_final", "text": "Lasers are used to correct vision."}
+{"t": 171683.372982958, "audio_t": 15.742, "type": "transcription_final", "text": "\u6cbb\u7597\u8fd1\u89c6\u3001\u770b\u8fdc\u89c6\u3002"}
+{"t": 171683.775811458, "audio_t": 15.742, "type": "translation_final", "text": "Treat myopia and correct hyperopia."}
+{"t": 171685.388080333, "audio_t": 18.0, "type": "transcription_provisional", "text": "\u7259\u533b\u4e5f\u4f7f\u7528\u956d\u5c04\u6765\u8fdb\u884c\u3002"}
+{"t": 171685.898864125, "audio_t": 18.5, "type": "translation_provisional", "text": "Treat myopia and correct hyperopia."}
+{"t": 171685.898952333, "audio_t": 18.5, "type": "translation_provisional", "text": "Treat myopia and correct hyperopia."}
+{"t": 171686.198639541, "audio_t": 19.0, "type": "transcription_final", "text": "\u7259\u533b\u4e5f\u4f7f\u7528"}
+{"t": 171686.19864475, "audio_t": 19.0, "type": "transcription_provisional", "text": "\u956d\u5c04\u6765\u8fdb\u884c\u3002"}
+{"t": 171686.199226875, "audio_t": 19.0, "type": "translation_provisional", "text": "Treat myopia and correct hyperopia."}
+{"t": 171686.70285025, "audio_t": 19.0, "type": "transcription_provisional", "text": "\u7259\u533b\u4e5f\u4f7f\u7528\u956d\u5c04\u6765\u8fdb\u884c\u3002"}
+{"t": 171686.70410275, "audio_t": 19.07, "type": "translation_provisional", "text": "Treat myopia and correct hyperopia."}
+{"t": 171686.918823791, "audio_t": 19.07, "type": "transcription_final", "text": "\u956d\u5c04\u6765\u8fdb\u884c\u53e3\u8154\u624b\u672f\u3002"}
+{"t": 171687.422785375, "audio_t": 19.07, "type": "translation_final", "text": "Dentists also use laser technology for oral surgery."}
+{"t": 171688.917473166, "audio_t": 21.054, "type": "transcription_final", "text": "\u51cf\u5c11\u51fa\u8840\u3001\u6c57\u3001\u75bc\u75db\u3002"}
+{"t": 171689.369598541, "audio_t": 21.054, "type": "translation_final", "text": "Reduce bleeding, sweating, and pain."}
+{"t": 171690.9415215, "audio_t": 23.5, "type": "transcription_provisional", "text": "\u76ae\u80a4\u79d1\u7528\u956d\u5c04\u53bb\u9664\u6591\u70b9\u3002"}
+{"t": 171691.416491791, "audio_t": 24.0, "type": "translation_provisional", "text": "Reduce bleeding, sweating, and pain."}
+{"t": 171691.416571375, "audio_t": 24.0, "type": "translation_provisional", "text": "Reduce bleeding, sweating, and pain."}
+{"t": 171691.737213625, "audio_t": 24.222, "type": "transcription_final", "text": "\u76ae\u80a4\u79d1\u7528\u956d"}
+{"t": 171691.737217958, "audio_t": 24.222, "type": "transcription_provisional", "text": "\u5c04\u53bb\u9664\u6591\u70b9\u3002"}
+{"t": 171691.7378005, "audio_t": 24.222, "type": "translation_provisional", "text": "Dermatology uses laser"}
+{"t": 171691.978644541, "audio_t": 24.222, "type": "transcription_final", "text": "\u5c04\u53bb\u9664\u6591\u70b9\u6c57\u7eb9\u8eab\u3002"}
+{"t": 171692.521537458, "audio_t": 24.222, "type": "translation_final", "text": "Dermatology uses laser to remove spots and sun tattoos."}
+{"t": 171692.521557791, "audio_t": 25.0, "type": "translation_provisional", "text": "Dermatology uses laser"}
+{"t": 171692.832837708, "audio_t": 25.054, "type": "transcription_final", "text": "\u603b\u4e4b\u3002"}
+{"t": 171693.057209541, "audio_t": 25.054, "type": "translation_final", "text": "Anyway."}
+{"t": 171694.944620041, "audio_t": 27.5, "type": "transcription_provisional", "text": "\u956d\u5c04\u5728\u73b0\u4ee3\u533b\u5b66\u4e2d\u626e\u6f14\u3002"}
+{"t": 171695.378335583, "audio_t": 28.0, "type": "translation_provisional", "text": "Anyway."}
+{"t": 171695.378431875, "audio_t": 28.0, "type": "translation_provisional", "text": "Anyway."}
+{"t": 171695.7590655, "audio_t": 28.5, "type": "transcription_final", "text": "\u956d\u5c04\u5728\u73b0\u4ee3"}
+{"t": 171695.759070041, "audio_t": 28.5, "type": "transcription_provisional", "text": "\u533b\u5b66\u4e2d\u626e\u6f14\u3002"}
+{"t": 171695.759349458, "audio_t": 28.5, "type": "translation_provisional", "text": "Anyway."}
+{"t": 171696.263157125, "audio_t": 28.5, "type": "transcription_provisional", "text": "\u956d\u5c04\u5728\u73b0\u4ee3\u533b\u5b66\u4e2d\u626e\u6f14\u3002"}
+{"t": 171696.263864166, "audio_t": 29.0, "type": "translation_provisional", "text": "Anyway."}
+{"t": 171696.767561708, "audio_t": 29.182, "type": "translation_provisional", "text": "Anyway."}
+{"t": 171697.039455833, "audio_t": 29.182, "type": "transcription_final", "text": "\u533b\u5b66\u4e2d\u626e\u6f14\u7740\u8d8a\u6765\u8d8a\u91cd\u8981\u7684\u89d2\u8272\u3002"}
+{"t": 171697.519919958, "audio_t": 29.182, "type": "translation_final", "text": "Laser plays an increasingly important role in modern medicine."}
+{"t": 171698.963662333, "audio_t": 31.5, "type": "transcription_provisional", "text": "\u672a\u4f86\u7684\u61c9\u7528\u5c07\u66f4\u52a0\u5ee3\u6cdb\u3002"}
+{"t": 171699.382401458, "audio_t": 31.551875, "type": "translation_provisional", "text": "Laser plays an increasingly important role in modern medicine."}
+{"t": 171699.38250275, "audio_t": 31.551875, "type": "translation_provisional", "text": "Laser plays an increasingly important role in modern medicine."}
+{"t": 171707.955690791, "audio_t": 31.551875, "type": "transcription_final", "text": "\u672a\u6765\u7684\u5e94\u7528\u5c06\u66f4\u52a0\u5e7f\u6cdb\u3002"}
+{"t": 171708.3587205, "audio_t": 31.551875, "type": "translation_final", "text": "Future applications will be more widespread."}
