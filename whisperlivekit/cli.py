@@ -870,7 +870,7 @@ async def _transcribe_files(parsed):
                 indent=2,
             ))
         elif parsed.format in ("srt", "vtt"):
-            results.append(_format_subtitle(result, parsed.format))
+            results.append(_format_subtitle(result, parsed.format, duration=duration))
 
     # Output
     output_text = "\n".join(results)
@@ -914,7 +914,7 @@ def _format_verbose_json_result(result, duration: float, language: str) -> dict:
     }
 
 
-def _format_subtitle(result, fmt: str) -> str:
+def _format_subtitle(result, fmt: str, duration: float = 0.0) -> str:
     """Format result as SRT or VTT subtitles."""
     from whisperlivekit.test_harness import _parse_time
 
@@ -940,6 +940,14 @@ def _format_subtitle(result, fmt: str) -> str:
             lines_out.append(str(idx))
         lines_out.append(f"{start_ts} --> {end_ts}")
         lines_out.append(line["text"])
+        lines_out.append("")
+
+    # As in verbose_json, a short file may end with text but no finalized lines.
+    if not idx and duration > 0 and result.buffer_transcription.strip():
+        if fmt == "srt":
+            lines_out.append("1")
+        lines_out.append(f"{_subtitle_timestamp(0, fmt)} --> {_subtitle_timestamp(duration, fmt)}")
+        lines_out.append(result.buffer_transcription.strip())
         lines_out.append("")
 
     return "\n".join(lines_out)
