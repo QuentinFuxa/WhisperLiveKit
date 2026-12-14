@@ -20,6 +20,7 @@ _PROMPT_BACKENDS = frozenset({
 _NON_PROMPT_BACKENDS = frozenset({
     "nemotron-mlx-asr",
     "canary",
+    "cohere",
     "funasr",
     "qwen3-streaming",
     "qwen3-vllm",

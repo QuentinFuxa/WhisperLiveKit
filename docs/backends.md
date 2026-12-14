@@ -20,6 +20,26 @@ wlk --backend voxtral
 Voxtral uses its own streaming policy and does not use LocalAgreement or SimulStreaming.
 See [the benchmark notes](../benchmarks/README.md) for evaluation guidance.
 
+## Cohere Transcribe 2
+
+The `cohere` backend runs the [2B model](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)
+or [450M Nano model](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) locally using
+Transformers. LocalAgreement transcribes overlapping audio windows and commits words as successive
+hypotheses agree. Both models support Polish and 13 other languages and provide word-level timestamps.
+
+```bash
+pip install -e ".[cohere]"
+wlk run cohere --language pl --pcm-input
+wlk run cohere:nano --language auto --pcm-input
+wlk transcribe --backend cohere --model nano --language pl recording.wav
+```
+
+The first run downloads the selected weights (about 4.3 GB for the full model or 0.9 GB for Nano).
+Use `wlk pull cohere` or `wlk pull cohere:nano` to download ahead of time. To use a local Transformers
+snapshot, pass its directory to `--model`, for example `wlk --backend cohere --model /models/cohere-2 --language pl`.
+Inference uses CUDA, Apple Silicon MPS or CPU according to availability. The browser sends raw PCM
+with `--pcm-input`, so the local web interface also works on systems without FFmpeg.
+
 ## FunASR / SenseVoiceSmall
 
 Install the optional backend and run

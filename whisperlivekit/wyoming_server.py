@@ -242,6 +242,9 @@ def supported_languages(config: Any) -> list[str]:
     """Languages advertised in ``info`` and accepted by ``transcribe``."""
     backend = getattr(config, "backend", "auto")
     lan = getattr(config, "lan", "auto") or "auto"
+    if backend == "cohere":
+        from whisperlivekit.config import COHERE_LANGUAGES
+        return sorted(COHERE_LANGUAGES)
     if backend == "funasr":
         from whisperlivekit.config import FUNASR_LANGUAGES
         return sorted(FUNASR_LANGUAGES - {"auto"})

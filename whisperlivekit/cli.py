@@ -20,7 +20,7 @@ import os
 import platform
 import sys
 
-from whisperlivekit.config import TRANSLATION_BACKENDS
+from whisperlivekit.config import COHERE_FILES, COHERE_MODELS, TRANSLATION_BACKENDS
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _subtitle_timestamp
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,10 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 def _module_available(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:
+        return False
 
 
 def _gpu_info() -> str:
@@ -85,6 +88,16 @@ BACKENDS = [
         "platform": "darwin-arm64",
         "streaming": "chunk",
         "devices": ["mlx"],
+    },
+    {
+        "id": "cohere",
+        "name": "Cohere Transcribe 2",
+        "module": "transformers.models.cohere_asr_v2",
+        "install": "pip install -e '.[cohere]'",
+        "description": "Cohere Transcribe 2 and Nano through LocalAgreement",
+        "policy": "localagreement",
+        "streaming": "chunk",
+        "devices": ["cuda", "mps", "cpu"],
     },
     {
         "id": "funasr",
@@ -292,6 +305,8 @@ MODEL_CATALOG = [
     # Single-model backends
     {"name": "nemotron-mlx-asr", "family": "nemotron-mlx-asr", "params": "600M", "disk": "1.3 GB"},
     {"name": "canary", "family": "canary", "params": "978M", "disk": "6.4 GB", "languages": 25},
+    {"name": "cohere", "family": "cohere", "params": "2B", "disk": "4.3 GB", "languages": 14},
+    {"name": "cohere:nano", "family": "cohere", "params": "450M", "disk": "0.9 GB", "languages": 14},
     {"name": "funasr", "family": "funasr", "disk": "0.9 GB", "languages": 5},
 ]
 
@@ -446,6 +461,8 @@ def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
         return NEMOTRON_MLX_REPO in downloaded
     elif family == "canary":
         return CANARY_REPO in downloaded
+    elif family == "cohere":
+        return COHERE_MODELS[name.partition(":")[2] or "base"] in downloaded
     elif family == "funasr":
         return _funasr_model_is_downloaded()
     return False
@@ -464,7 +481,7 @@ def _best_backend_for_model(model_entry: dict) -> str:
         return "qwen3-vllm-metal"
     elif family == "qwen3-vllm":
         return "qwen3-vllm"
-    elif family in ("mlx-qwen3-asr", "qwen3-streaming", "nemotron-mlx-asr", "canary", "funasr"):
+    elif family in ("mlx-qwen3-asr", "qwen3-streaming", "nemotron-mlx-asr", "canary", "cohere", "funasr"):
         return family
     elif family == "whisper":
         if is_apple and _module_available("mlx_whisper"):
@@ -568,6 +585,8 @@ def _hf_download(repo_id: str, label: str):
     print(f"  Downloading {label} ({repo_id})...")
     # The Canary repo also carries a safetensors copy the backend never loads.
     allow_patterns = [CANARY_CHECKPOINT] if repo_id == CANARY_REPO else None
+    if repo_id in COHERE_MODELS.values():
+        allow_patterns = COHERE_FILES
     path = snapshot_download(repo_id, allow_patterns=allow_patterns)
     print(f"  Saved to: {path}")
     return path
@@ -617,6 +636,13 @@ def _resolve_pull_target(spec: str):
     if spec == "canary":
         targets.append(("canary", CANARY_REPO, "Canary-1b-v2"))
         return targets
+
+    if spec == "cohere" or backend_part == "cohere":
+        size = size_part if backend_part else "base"
+        if size in COHERE_MODELS:
+            return [("cohere", COHERE_MODELS[size], f"Cohere Transcribe 2 ({size})")]
+        print("  Cohere model sizes: base, nano")
+        return []
 
     qwen_backend = backend_part or spec
     if qwen_backend in ("qwen3-streaming", "mlx-qwen3-asr"):
@@ -699,7 +725,7 @@ def _resolve_pull_target(spec: str):
             print(f"  Unknown model: {spec}")
             print(f"  Available sizes: {', '.join(WHISPER_SIZES)}")
             print(
-                "  Other models: voxtral, voxtral-mlx, nemotron-mlx-asr, canary, "
+                "  Other models: voxtral, voxtral-mlx, nemotron-mlx-asr, canary, cohere, cohere:nano, "
                 "qwen3-streaming:0.6b, qwen3-streaming:1.7b, qwen3-vllm:1.7b, qwen3-vllm:0.6b, "
                 "qwen3-vllm-metal:1.7b, qwen3-vllm-metal:0.6b"
             )

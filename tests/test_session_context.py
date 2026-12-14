@@ -149,7 +149,7 @@ def test_simulstreaming_context_uses_an_isolated_static_config(monkeypatch):
     assert shared.cfg.static_init_prompt == "global terminology"
 
 
-@pytest.mark.parametrize("backend", ["funasr", "canary", "qwen3-streaming", "voxtral"])
+@pytest.mark.parametrize("backend", ["funasr", "canary", "cohere", "qwen3-streaming", "voxtral"])
 def test_unsupported_backends_reject_context_before_audio_processing(backend):
     from whisperlivekit.core import online_factory
 

@@ -37,6 +37,12 @@ except ImportError:
 AVAILABLE_BACKENDS.append("whisper")
 
 try:
+    from transformers import CohereAsrV2ForConditionalGeneration  # noqa: F401
+    AVAILABLE_BACKENDS.append("cohere")
+except ImportError:
+    pass
+
+try:
     from transformers import VoxtralRealtimeForConditionalGeneration  # noqa: F401
     AVAILABLE_BACKENDS.append("voxtral-hf")
 except ImportError:
@@ -61,6 +67,7 @@ except (ImportError, Exception):
 
 BACKEND_CONFIG = {
     "whisper": {"model_size": "tiny", "lan": "en"},
+    "cohere": {"backend": "cohere", "model_size": "nano", "lan": "en"},
     "voxtral-mlx": {"backend": "voxtral-mlx", "lan": "en"},
     "voxtral-hf": {"backend": "voxtral", "lan": "en"},
     "qwen3-vllm": {"backend": "qwen3-vllm", "lan": "en"},
