@@ -74,9 +74,8 @@ mlx-qwen3-asr = [
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
     'mlx-qwen3-asr>=0.4.4,<0.5; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
-# mlx-audio 0.6.10 is the release that added `cohere_asr_v2`, which the
-# cohere-mlx backend loads; 0.6.5+ asks for mlx>=0.32.4 (0.6.0-0.6.4 pin
-# mlx==0.32.4 exactly).
+# mlx-audio 0.6.5+ asks for mlx>=0.32.4 (0.6.0-0.6.4 pin mlx==0.32.4 exactly).
+# 0.6.10 is the release the MLX backends are validated against.
 nemotron-mlx-asr = [
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
     'mlx-audio>=0.6.10,<0.7; sys_platform == "darwin" and platform_machine == "arm64"',
@@ -232,11 +231,6 @@ conflicts = [
         { extra = "mlx-qwen3-asr" },
         { extra = "qwen3-vllm" },
     ],
-    # Was one three-way entry `[mlx-qwen3-asr, nemotron-mlx-asr, qwen3-streaming]`,
-    # which uv reads as all three conflicting pairwise -- so the two MLX ASR
-    # backends could never share an environment. Split back into the two pairs:
-    # mlx-qwen3-asr does not conflict with nemotron-mlx-asr, and the pair lost in
-    # the same edit (mlx-qwen3-asr vs qwen3-vllm-metal) is restored.
     [
         { extra = "mlx-qwen3-asr" },
         { extra = "qwen3-vllm-metal" },
