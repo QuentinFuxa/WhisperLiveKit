@@ -106,7 +106,7 @@ def reconstruct_state(msg: dict, lines: List[dict]) -> dict:
     del lines[msg["n_lines"] - len(new_lines):]
     lines.extend(new_lines)
 
-    return {
+    state = {
         "status": msg.get("status", ""),
         "lines": lines[:],  # snapshot copy
         "buffer_transcription": msg.get("buffer_transcription", ""),
@@ -118,6 +118,9 @@ def reconstruct_state(msg: dict, lines: List[dict]) -> dict:
         "remaining_time_transcription_policy": msg.get("remaining_time_transcription_policy", 0),
         "remaining_time_diarization": msg.get("remaining_time_diarization", 0),
     }
+    if msg.get("error"):
+        state["error"] = msg["error"]
+    return state
 
 
 def load_audio_pcm(audio_path: str, sample_rate: int = SAMPLE_RATE) -> bytes:

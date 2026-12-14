@@ -826,7 +826,7 @@ def reconstruct_state(msg, lines):
     lines.extend(new_lines)
 
     # Volatile fields are replaced wholesale
-    return {
+    state = {
         "status": msg.get("status", ""),
         "lines": lines[:],
         "buffer_transcription": msg.get("buffer_transcription", ""),
@@ -834,8 +834,13 @@ def reconstruct_state(msg, lines):
         "buffer_translation": msg.get("buffer_translation", ""),
         "translation_error": msg.get("translation_error", ""),
         "remaining_time_transcription": msg.get("remaining_time_transcription", 0),
+        "remaining_time_transcription_processing": msg.get("remaining_time_transcription_processing", 0),
+        "remaining_time_transcription_policy": msg.get("remaining_time_transcription_policy", 0),
         "remaining_time_diarization": msg.get("remaining_time_diarization", 0),
     }
+    if msg.get("error"):
+        state["error"] = msg["error"]
+    return state
 ```
 
 ### Verification
