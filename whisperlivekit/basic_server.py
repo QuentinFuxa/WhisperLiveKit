@@ -15,7 +15,7 @@ from whisperlivekit.api_auth import websocket_token
 from whisperlivekit.caption_events import validate_event_log_path
 from whisperlivekit.config import WhisperLiveKitConfig, parse_cors_origins
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
-from whisperlivekit.session_limits import WebSocketSessionLimitMiddleware
+from whisperlivekit.session_limits import WebSocketSessionLimitMiddleware, deny_upgrade
 from whisperlivekit.timed_objects import FrontData
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _srt_timestamp
 
@@ -33,6 +33,22 @@ def _token_ok(candidate: Optional[str], connection=None) -> bool:
     expected = _API_TOKEN if settings is None else settings.api_token or os.environ.get("WLK_API_TOKEN") or None
     # compare_digest raises TypeError on str with non-ASCII characters, so compare UTF-8 bytes.
     return expected is None or bool(candidate) and hmac.compare_digest(candidate.encode(), expected.encode())
+
+
+async def _authorize_websocket(websocket: WebSocket, route: str = "WebSocket") -> bool:
+    """Admit the upgrade, or refuse it with HTTP 401 when the API token is wrong."""
+    if _token_ok(websocket_token(websocket), websocket):
+        return True
+    await deny_upgrade(
+        websocket,
+        status_code=401,
+        reason="invalid or missing API token",
+        close_code=4401,
+    )
+    logger.warning(
+        "%s rejected: invalid or missing API token (client=%s)", route, _client_host(websocket)
+    )
+    return False
 
 
 def _client_host(connection) -> str:
@@ -120,12 +136,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
     # Authentication (when --api-token / WLK_API_TOKEN is set): accept the
     # token either as a query parameter or an Authorization: Bearer header.
-    ws_token = websocket_token(websocket)
-    if not _token_ok(ws_token, websocket):
-        await websocket.close(code=4401, reason="invalid or missing API token")
-        logger.warning(
-            "WebSocket rejected: invalid or missing API token (client=%s)", _client_host(websocket)
-        )
+    if not await _authorize_websocket(websocket):
         return
 
     # Read per-session options from query parameters
@@ -248,12 +259,7 @@ async def websocket_endpoint(websocket: WebSocket):
 async def deepgram_websocket_endpoint(websocket: WebSocket):
     """Deepgram-compatible live transcription WebSocket."""
     config, transcription_engine = _session_settings(websocket)
-    if not _token_ok(websocket_token(websocket), websocket):
-        await websocket.close(code=4401, reason="invalid or missing API token")
-        logger.warning(
-            "Deepgram WebSocket rejected: invalid or missing API token (client=%s)",
-            _client_host(websocket),
-        )
+    if not await _authorize_websocket(websocket, "Deepgram WebSocket"):
         return
     from whisperlivekit.deepgram_compat import handle_deepgram_websocket
     await handle_deepgram_websocket(websocket, transcription_engine, config)
@@ -267,12 +273,7 @@ async def deepgram_websocket_endpoint(websocket: WebSocket):
 async def openai_realtime_websocket_endpoint(websocket: WebSocket):
     """OpenAI Realtime API transcription session WebSocket."""
     config, transcription_engine = _session_settings(websocket)
-    if not _token_ok(websocket_token(websocket), websocket):
-        await websocket.close(code=4401, reason="invalid or missing API token")
-        logger.warning(
-            "Realtime WebSocket rejected: invalid or missing API token (client=%s)",
-            _client_host(websocket),
-        )
+    if not await _authorize_websocket(websocket, "Realtime WebSocket"):
         return
     from whisperlivekit.openai_realtime import handle_openai_realtime_websocket
     await handle_openai_realtime_websocket(websocket, transcription_engine, config)
