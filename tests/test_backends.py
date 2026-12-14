@@ -887,6 +887,21 @@ def test_diff_protocol_preserves_split_transcription_lags():
     assert diff["remaining_time_transcription_policy"] == 0.5
 
 
+def test_diff_client_preserves_transcription_error_after_snapshot():
+    from whisperlivekit.diff_protocol import DiffTracker
+    from whisperlivekit.test_client import reconstruct_state
+    from whisperlivekit.timed_objects import FrontData
+
+    tracker = DiffTracker()
+    lines = []
+    active = FrontData(status="active_transcription")
+    reconstruct_state(tracker.to_message(active), lines)
+    assert reconstruct_state(tracker.to_message(active), lines) == active.to_dict()
+
+    failure = FrontData(status="error", error="FFmpeg error: invalid audio")
+    assert reconstruct_state(tracker.to_message(failure), lines) == failure.to_dict()
+
+
 @pytest.mark.asyncio
 async def test_audio_processor_calculates_processing_and_policy_lag():
     from whisperlivekit.audio_processor import AudioProcessor
