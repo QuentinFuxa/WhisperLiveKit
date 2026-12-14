@@ -50,30 +50,27 @@ def compute_wer(reference: str, hypothesis: str) -> Dict:
             "hyp_words": m,
         }
 
-    # DP table: dp[i][j] = (edit_distance, substitutions, insertions, deletions)
-    dp = [[(0, 0, 0, 0) for _ in range(m + 1)] for _ in range(n + 1)]
-
-    for i in range(1, n + 1):
-        dp[i][0] = (i, 0, 0, i)
-    for j in range(1, m + 1):
-        dp[0][j] = (j, 0, j, 0)
-
-    for i in range(1, n + 1):
-        for j in range(1, m + 1):
-            if ref_words[i - 1] == hyp_words[j - 1]:
-                dp[i][j] = dp[i - 1][j - 1]
+    # Each cell carries (distance, substitutions, insertions, deletions).
+    # No traceback is needed, so retain only the previous and current rows.
+    previous = [(j, 0, j, 0) for j in range(m + 1)]
+    for i, ref_word in enumerate(ref_words, 1):
+        current = [(i, 0, 0, i)]
+        for j, hyp_word in enumerate(hyp_words, 1):
+            if ref_word == hyp_word:
+                current.append(previous[j - 1])
             else:
-                sub = dp[i - 1][j - 1]
-                ins = dp[i][j - 1]
-                dele = dp[i - 1][j]
+                sub = previous[j - 1]
+                ins = current[-1]
+                dele = previous[j]
 
                 sub_cost = (sub[0] + 1, sub[1] + 1, sub[2], sub[3])
                 ins_cost = (ins[0] + 1, ins[1], ins[2] + 1, ins[3])
                 del_cost = (dele[0] + 1, dele[1], dele[2], dele[3] + 1)
 
-                dp[i][j] = min(sub_cost, del_cost, ins_cost, key=lambda x: x[0])
+                current.append(min(sub_cost, del_cost, ins_cost, key=lambda x: x[0]))
+        previous = current
 
-    dist, subs, ins, dels = dp[n][m]
+    dist, subs, ins, dels = previous[-1]
     return {
         "wer": dist / n,
         "substitutions": subs,
