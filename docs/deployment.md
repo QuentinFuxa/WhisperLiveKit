@@ -14,7 +14,7 @@ Start with one worker. Each worker loads its own model weights, and inference lo
 
 The server admits at most 64 simultaneous WebSocket sessions per worker by
 default, shared by `/asr` and `/v1/listen`. Set `--max-concurrent-sessions` to
-your measured capacity. Excess upgrades receive HTTP 403 before allocating a
+your measured capacity. Excess upgrades receive HTTP 503 before allocating a
 decoder; health checks and HTTP routes remain reachable. On a server other
 people can reach, also set `--max-sessions-per-client` so one client cannot
 hold every slot. Native `/asr` sessions
@@ -64,6 +64,11 @@ limit_conn_zone $binary_remote_addr zone=wlk_sessions:10m;
 # In the location block above:
 limit_conn wlk_sessions 4;
 ```
+
+The status of a refused upgrade says why it was refused, so the proxy's access
+log can tell the cases apart: 401 for an invalid or missing API token, 429 for
+a client over `--max-sessions-per-client`, 503 for a full worker. A rate limit
+or ban keyed on 401 does not catch clients that only reached a session limit.
 
 ## GPU environments
 

@@ -644,7 +644,7 @@ def test_embedded_apps_keep_authentication_and_cors_separate(monkeypatch, caplog
 
 def test_non_ascii_api_token_is_rejected_with_401_not_a_server_error(monkeypatch, caplog):
     from fastapi.testclient import TestClient
-    from starlette.websockets import WebSocketDisconnect
+    from starlette.testclient import WebSocketDenialResponse
 
     from whisperlivekit.config import WhisperLiveKitConfig
 
@@ -661,11 +661,12 @@ def test_non_ascii_api_token_is_rejected_with_401_not_a_server_error(monkeypatch
                                headers=[(b"authorization", "Bearer café".encode("latin-1"))])
         assert response.status_code == 401
         assert "invalid or missing API token" in caplog.text
-        for path in ("/asr?token=caf%C3%A9", "/v1/listen?token=caf%C3%A9"):
-            with pytest.raises(WebSocketDisconnect) as closed:
+        for path in ("/asr?token=caf%C3%A9", "/v1/listen?token=caf%C3%A9", "/v1/realtime?token=caf%C3%A9"):
+            with pytest.raises(WebSocketDenialResponse) as denied:
                 with client.websocket_connect(path):
                     pass
-            assert closed.value.code == 4401
+            # The upgrade itself answers 401, as the REST route does.
+            assert denied.value.status_code == 401
 
     # A configured token with non-ASCII characters still matches itself (sent as ?token=).
     settings = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=WhisperLiveKitConfig(api_token="café"))))

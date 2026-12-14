@@ -52,7 +52,7 @@ turns and `--pause-segmentation-seconds` control the corresponding boundaries.
 
 `--max-concurrent-sessions` must be a positive integer. The native `/asr` and
 Deepgram-compatible `/v1/listen` routes share this capacity. Excess connections
-are rejected before the WebSocket upgrade (HTTP 403), without creating a
+are rejected before the WebSocket upgrade (HTTP 503), without creating a
 processor or FFmpeg decoder. A slot remains occupied until session cleanup
 finishes. Each application/worker has its own capacity; REST requests are not
 included. Lower the limit to match the memory and throughput of your backend.
