@@ -32,11 +32,12 @@ def _app(**options):
 
 
 @asynccontextmanager
-async def _serve(app):
+async def _serve(app, log_level="error"):
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen()
-    server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error"))
+    # log_config=None leaves Uvicorn's records on the root logger for caplog.
+    server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level=log_level, log_config=None))
     task = asyncio.create_task(server.serve(sockets=[listener]))
     try:
         await _until(lambda: server.started or task.done())
@@ -297,6 +298,22 @@ async def test_disconnect_during_final_drain_releases_capacity(monkeypatch, deco
         await asyncio.wait_for(cleaned.wait(), timeout=2)
         replacement = await _reconnect(f"ws://{origin}/asr")
         await replacement.close()
+
+
+@pytest.mark.asyncio
+async def test_query_token_stays_out_of_the_server_request_lines(decoders, caplog):
+    caplog.set_level("INFO")
+    async with _serve(_app(api_token="secret"), log_level="info") as origin:
+        with pytest.raises(InvalidStatus):
+            async with connect(f"ws://{origin}/asr?token=wrong&mode=full"):
+                pytest.fail("Unauthenticated connection accepted")
+        async with connect(f"ws://{origin}/asr?mode=full&token=secret") as accepted:
+            await accepted.recv()
+    # Uvicorn logged both upgrades with their path, mode included.
+    assert caplog.text.count("mode=full") == 2
+    assert caplog.text.count("token=***") == 2
+    assert "secret" not in caplog.text
+    assert "wrong" not in caplog.text
 
 
 @pytest.mark.asyncio
