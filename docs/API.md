@@ -562,8 +562,10 @@ asyncio.run(main())
 
 Both streaming routes share a server-configured session limit (64 per
 application/worker by default). When full, the server rejects the WebSocket
-upgrade with HTTP 403 before creating a processor or decoder. Retry after an
-existing session ends. Native `/asr` also closes with code 1001 after 60 seconds
+upgrade with HTTP 503 before creating a processor or decoder; a client over its
+own share (`--max-sessions-per-client`) gets HTTP 429. Retry after an existing
+session ends. An invalid or missing API token is refused with HTTP 401. With an
+ASGI server that lacks the WebSocket denial extension, all three are HTTP 403. Native `/asr` also closes with code 1001 after 60 seconds
 waiting for its next audio frame by default; ping/pong frames do not reset this
 timer. The settings are documented in [configuration](configuration.md).
 

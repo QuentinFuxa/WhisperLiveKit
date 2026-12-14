@@ -473,8 +473,9 @@ is a conversion of `nvidia/diar_streaming_sortformer_4spk-v2.1`. Its model card
 declares no license of its own; the upstream v2.1 weights are distributed under
 the NVIDIA Open Model License linked above. The extra uses the same mlx-audio
 range as `nemotron-mlx-asr`, so both install together, and has the same
-conflicts (`qwen3-streaming`, `qwen3-vllm`, `qwen3-vllm-metal`). It also installs
-alongside `mlx-qwen3-asr`.
+conflicts (`qwen3-streaming`, `qwen3-vllm`, `qwen3-vllm-metal`, and the NeMo
+extras `canary` and `diarization-sortformer`). It also installs alongside
+`mlx-qwen3-asr`.
 `--sortformer-max-speakers` applies the same arrival-order cap.
 
 | Canary backend options (only used with `--backend canary`) | Description | Default |

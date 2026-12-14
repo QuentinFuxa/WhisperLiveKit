@@ -108,6 +108,110 @@ def test_speaker_turn_splits_unpunctuated_transcript_without_losing_tokens():
     ]
 
 
+def _pieces(*pieces: tuple[float, float, str]) -> list[ASRToken]:
+    return [ASRToken(start=start, end=end, text=text) for start, end, text in pieces]
+
+
+def test_speaker_turn_inside_a_word_keeps_the_word_with_one_speaker():
+    # Sub-word pieces with emission timestamps, as an RNNT backend commits
+    # them: the turn at 6.03 falls between "co" and "ast".
+    tokens = _pieces(
+        (5.86, 5.94, " the"),
+        (5.94, 6.02, " "),
+        (5.94, 6.02, "co"),
+        (6.02, 6.05, "a"),
+        (6.02, 6.05, "st"),
+        (6.05, 6.05, "."),
+        (7.95, 8.03, " Con"),
+        (8.19, 8.27, "c"),
+        (8.19, 8.27, "ord"),
+    )
+    alignment, _ = _alignment(
+        tokens,
+        [
+            SpeakerSegment(start=3.55, end=6.03, speaker=1),
+            SpeakerSegment(start=6.03, end=10.31, speaker=0),
+        ],
+    )
+
+    lines, buffer_text, _ = alignment.get_lines(diarization=True, audio_time=10.31)
+
+    assert [(line.speaker, line.text) for line in lines] == [
+        (2, " the coast."),
+        (1, " Concord"),
+    ]
+    assert [token for line in lines for token in (line.tokens or [])] == tokens
+    assert buffer_text == ""
+
+
+def test_word_started_inside_diarization_coverage_is_attributed_whole():
+    # The last pieces of the stream are stamped at the end of the audio,
+    # where speaker coverage also stops.
+    tokens = _pieces(
+        (12.71, 12.79, " the"),
+        (12.79, 12.86, " "),
+        (12.79, 12.86, "co"),
+        (12.86, 12.86, "a"),
+        (12.86, 12.86, "st"),
+    )
+    alignment, _ = _alignment(
+        tokens,
+        [SpeakerSegment(start=10.31, end=12.86, speaker=1)],
+    )
+
+    lines, buffer_text, _ = alignment.get_lines(diarization=True, audio_time=12.86)
+
+    assert [(line.speaker, line.text) for line in lines] == [(2, " the coast")]
+    assert buffer_text == ""
+
+
+def test_late_punctuation_does_not_move_its_word_to_the_next_speaker():
+    # Word-level backends can stamp a closing mark well after its word, past
+    # the turn. The word stays where it was spoken and keeps its punctuation.
+    tokens = _pieces(
+        (3.04, 3.06, " the"),
+        (3.06, 3.16, " tents"),
+        (4.62, 4.76, "."),
+        (4.76, 4.82, " I'm"),
+    )
+    alignment, _ = _alignment(
+        tokens,
+        [
+            SpeakerSegment(start=0.55, end=3.55, speaker=0),
+            SpeakerSegment(start=3.55, end=6.03, speaker=1),
+        ],
+    )
+
+    lines, buffer_text, _ = alignment.get_lines(diarization=True, audio_time=6.03)
+
+    assert [(line.speaker, line.text) for line in lines] == [
+        (1, " the tents."),
+        (2, " I'm"),
+    ]
+    assert buffer_text == ""
+
+
+def test_speaker_turn_still_splits_text_written_without_spaces():
+    tokens = _pieces(
+        (0.0, 0.4, "你"),
+        (0.4, 0.8, "好"),
+        (1.2, 1.6, "谢"),
+        (1.6, 2.0, "谢"),
+    )
+    alignment, _ = _alignment(
+        tokens,
+        [
+            SpeakerSegment(start=0.0, end=1.0, speaker=0),
+            SpeakerSegment(start=1.0, end=2.0, speaker=1),
+        ],
+    )
+
+    lines, buffer_text, _ = alignment.get_lines(diarization=True, audio_time=2.0)
+
+    assert [(line.speaker, line.text) for line in lines] == [(1, "你好"), (2, "谢谢")]
+    assert buffer_text == ""
+
+
 def test_text_waits_for_diarization_then_moves_to_the_new_speaker_once():
     tokens = [
         ASRToken(start=0.1, end=0.9, text="first "),
