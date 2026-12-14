@@ -434,7 +434,7 @@ wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 
 ### `wlk transcribe`
 
-Transcribe audio files offline (no server needed).
+Transcribe audio files offline (no server needed). If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. When timed speech lines exist, only those lines are exported.
 
 ```bash
 wlk transcribe audio.wav                          # Plain text output
