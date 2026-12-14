@@ -128,6 +128,12 @@ diarization-diart = [
 dev = ["rich>=14.3.3", "ruff>=0.16,<0.18"]
 
 [tool.uv]
+# qwen-asr lists gradio as a hard dependency, but only its demo script
+# imports it. qwen-asr also pins transformers==4.57.6, which keeps
+# huggingface-hub below 1.0; the gradio releases that accept that range
+# require pillow<13. Leaving gradio out lets every environment use one
+# current Pillow.
+exclude-dependencies = ["gradio"]
 # Resolve Diart's Python <3.13 dependency graph separately from Python 3.13.
 # Only lock the platforms Torch publishes wheels for. uv 0.13 (used by
 # Dependabot and the Docker images) rejects a fork that has no Torch wheel, and
