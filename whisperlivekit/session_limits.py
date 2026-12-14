@@ -1,10 +1,36 @@
 """Admission control before WebSocket handlers allocate session resources."""
 
 import logging
+from typing import Mapping, Optional
 
+from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.websockets import WebSocket
 
 logger = logging.getLogger(__name__)
+
+
+async def deny_upgrade(
+    websocket: WebSocket,
+    *,
+    status_code: int,
+    reason: str,
+    close_code: int,
+    headers: Optional[Mapping[str, str]] = None,
+) -> None:
+    """Refuse a WebSocket upgrade with an HTTP status that says why.
+
+    A reverse proxy only sees the handshake response, so the status is what
+    lets it tell a wrong token from a full server. Servers without the ASGI
+    denial extension can only close before accept, which answers HTTP 403
+    whatever the cause.
+    """
+    if "websocket.http.response" in websocket.scope.get("extensions", {}):
+        await websocket.send_denial_response(
+            PlainTextResponse(reason, status_code=status_code, headers=headers)
+        )
+    else:
+        await websocket.close(code=close_code, reason=reason)
 
 
 class WebSocketSessionLimitMiddleware:
@@ -28,19 +54,20 @@ class WebSocketSessionLimitMiddleware:
         # No await between admission and reservation: handlers on this event
         # loop cannot reserve the same capacity. Each app/worker owns its count.
         if self.active_sessions >= self.max_sessions:
-            rejection = "maximum concurrent sessions reached"
+            rejection, status_code = "maximum concurrent sessions reached", 503
         elif 0 < self.max_sessions_per_client <= self.active_by_client.get(host, 0):
             # One client must not be able to hold every slot of the worker.
-            rejection = "maximum concurrent sessions per client reached"
+            rejection, status_code = "maximum concurrent sessions per client reached", 429
         else:
             rejection = None
         if rejection is not None:
             logger.warning("WebSocket rejected: %s (client=%s)", rejection, host)
-            # Closing before accept rejects the HTTP upgrade (HTTP 403).
-            await send({
-                "type": "websocket.close", "code": 1013,
-                "reason": rejection.capitalize(),
-            })
+            await deny_upgrade(
+                WebSocket(scope, receive, send),
+                status_code=status_code,
+                reason=rejection.capitalize(),
+                close_code=1013,
+            )
             return
         self.active_sessions += 1
         self.active_by_client[host] = self.active_by_client.get(host, 0) + 1
