@@ -42,7 +42,7 @@ def _timed_tokens(alignment, duration, language):
         word = chunk["text"].strip()
         if not word:
             continue
-        # Identyczne słowo mogło wystąpić wcześniej w części bez znaczników czasu.
+        # The same word may occur earlier, in a part that has no timestamps.
         search_from = cursor
         while word_index in unaligned:
             missing = unaligned[word_index].strip()
@@ -53,7 +53,7 @@ def _timed_tokens(alignment, duration, language):
         position = text.find(word, search_from)
         word_index += 1
         if position < 0:
-            # Normalizacja tokenizera może zmienić pisownię. Zachowaj cały tekst i zakres okna.
+            # Tokenizer normalization can change the spelling. Keep the whole text and the window span.
             tokens = [ASRToken(0.0, duration, text, detected_language=language)]
             cursor = len(text)
             break
@@ -62,7 +62,7 @@ def _timed_tokens(alignment, duration, language):
         end = min(duration, max(start, end))
         gap = text[cursor:position]
         if any(char.isalnum() for char in gap):
-            # Brak dopasowania CTC: znany jest zakres całej frazy pomiędzy słowami.
+            # No CTC alignment: only the span of the whole phrase between the two words is known.
             tokens.append(ASRToken(last_end, start, gap.rstrip(), detected_language=language))
             gap = gap[len(gap.rstrip()):]
         elif tokens and gap.strip():
@@ -110,7 +110,7 @@ class CohereASR:
         elif torch.backends.mps.is_available():
             device = "mps"
         logger.info("Loading Cohere Transcribe 2 from %s on %s", model_name_or_path, device)
-        # Ładowanie po ID z cache może po cichu zastąpić tokenizer CTC tokenizerem dekodera.
+        # Loading by ID from the cache can silently replace the CTC tokenizer with the decoder tokenizer.
         if not Path(model_name_or_path).is_dir():
             model_name_or_path = snapshot_download(
                 model_name_or_path, cache_dir=cache_dir, allow_patterns=COHERE_FILES,
@@ -131,7 +131,7 @@ class CohereASR:
         import torch
 
         audio = np.asarray(audio, dtype=np.float32)
-        # Normalizacja cech wymaga co najmniej dwóch ramek 10 ms dla wariancji.
+        # Feature normalization needs at least two 10 ms frames to compute a variance.
         if audio.size < 320:
             return []
         with self._session_lock, torch.inference_mode():
