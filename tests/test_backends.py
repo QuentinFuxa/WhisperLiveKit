@@ -1009,6 +1009,42 @@ def test_verbose_json_fallback_creates_segment_when_text_has_no_lines():
     ]
 
 
+@pytest.mark.parametrize("fmt, separator", [("srt", ","), ("vtt", ".")])
+def test_cli_subtitles_keep_buffered_text_when_no_line_was_finalized(monkeypatch, tmp_path, fmt, separator):
+    import wave
+    from unittest.mock import MagicMock
+
+    from whisperlivekit import test_harness
+    from whisperlivekit.cli import cmd_transcribe
+
+    audio = tmp_path / "clip.wav"
+    with wave.open(str(audio), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(bytes(40000))  # 1.25 seconds
+
+    harness = MagicMock()
+    state = test_harness.TestState(buffer_transcription=" hello world ")
+    harness.return_value.__aenter__.return_value.finish.return_value = state
+    monkeypatch.setattr(test_harness, "TestHarness", harness)
+    output = tmp_path / f"clip.{fmt}"
+    cmd_transcribe(["--verbose", "--format", fmt, "-o", str(output), str(audio)])
+
+    subtitle = output.read_text()
+    assert f"00:00:00{separator}000 --> 00:00:01{separator}250\nhello world" in subtitle
+    assert subtitle.startswith("1\n" if fmt == "srt" else "WEBVTT\n\n")
+
+
+def test_cli_subtitle_fallback_preserves_line_times_and_skips_silence():
+    from whisperlivekit.cli import _format_subtitle
+    from whisperlivekit.test_harness import TestState
+
+    result = TestState(lines=[{"speaker": -2, "text": "", "start": "0", "end": "1"}])
+    assert not _format_subtitle(result, "srt", duration=12.5)
+    result.lines.append({"text": "spoken", "start": "1.25", "end": "2.5"})
+    result.buffer_transcription = "draft"
+    assert _format_subtitle(result, "srt", duration=12.5) == "1\n00:00:01,250 --> 00:00:02,500\nspoken\n"
+
+
 class FakeFFmpegManager:
     def __init__(self, chunks=None):
         from whisperlivekit.ffmpeg_manager import FFmpegState
