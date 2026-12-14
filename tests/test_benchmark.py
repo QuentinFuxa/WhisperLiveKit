@@ -158,6 +158,21 @@ async def test_pcm_pacing_uses_chunk_end_deadlines_without_an_eof_delay(monkeypa
             await harness.feed_pcm(audio, **options)
 
 
+@pytest.mark.parametrize("reference, hypothesis, edits", [
+    ("a b", "b a", (2, 0, 0)),  # A substitution wins a tie with deletion + insertion.
+    ("a b a", "b b a c", (1, 1, 0)),
+    ("a b c d e", "a c f e", (1, 0, 1)),
+    ("你 好 世 界", "你 世 界", (0, 0, 1)),  # Character-spaced input used for CER.
+    ("go now", "", (0, 0, 2)),
+])
+def test_wer_preserves_edit_breakdown(reference, hypothesis, edits):
+    from whisperlivekit.metrics import compute_wer
+
+    result = compute_wer(reference, hypothesis)
+    assert (result["substitutions"], result["insertions"], result["deletions"]) == edits
+    assert result["wer"] == pytest.approx(sum(edits) / len(reference.split()))
+
+
 def test_chrf_matches_sacrebleu_on_pinned_inputs():
     """chrF is sacrebleu's CHRF(char_order=6, word_order=0, beta=2), value for value.
 

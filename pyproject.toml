@@ -42,8 +42,8 @@ test = [
     "pytest-asyncio>=0.21",
     "datasets>=2.14",
     "librosa",
-    "deepgram-sdk==7.8.1",
-    "openai[realtime]==3.65.0",
+    "deepgram-sdk==7.23.0",
+    "openai[realtime]==3.66.0",
     "psutil>=5.9",
     "matplotlib>=3.8",
     "wyoming>=1.11",
@@ -66,8 +66,8 @@ voxtral-mlx = [
 # pulls transformers>=5; conflicts with qwen3-asr-causal[streaming] which pins
 # transformers==4.57.6. Declare the conflict below; install only one.
 mlx-llm-mt = [
-    'mlx>=0.31.2,<0.32; sys_platform == "darwin" and platform_machine == "arm64"',
-    'mlx-lm>=0.31.3,<0.32; sys_platform == "darwin" and platform_machine == "arm64"',
+    'mlx>=0.31.2,<0.33; sys_platform == "darwin" and platform_machine == "arm64"',
+    'mlx-lm>=0.31.3,<0.33; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
 mlx-qwen3-asr = [
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
@@ -126,9 +126,15 @@ diarization-diart = [
 ]
 
 [dependency-groups]
-dev = ["rich>=14.3.3", "ruff==0.16.*"]
+dev = ["rich>=14.3.3", "ruff>=0.16,<0.18"]
 
 [tool.uv]
+# qwen-asr lists gradio as a hard dependency, but only its demo script
+# imports it. qwen-asr also pins transformers==4.57.6, which keeps
+# huggingface-hub below 1.0; the gradio releases that accept that range
+# require pillow<13. Leaving gradio out lets every environment use one
+# current Pillow.
+exclude-dependencies = ["gradio"]
 # Resolve Diart's Python <3.13 dependency graph separately from Python 3.13.
 # Only lock the platforms Torch publishes wheels for. uv 0.13 (used by
 # Dependabot and the Docker images) rejects a fork that has no Torch wheel, and
@@ -141,6 +147,10 @@ environments = [
     "python_version >= '3.13' and sys_platform == 'darwin' and platform_machine == 'arm64'",
     "python_version >= '3.13' and sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
+# uv reads an entry with more than two extras as "all of these are mutually
+# exclusive", so a three-way entry over-restricts: it also forbids the two
+# extras that do not really conflict. Declare one entry per conflicting pair
+# and never fold two pairs into one entry.
 conflicts = [
     [
         { extra = "cohere" },
@@ -228,6 +238,9 @@ conflicts = [
     ],
     [
         { extra = "mlx-qwen3-asr" },
+        { extra = "qwen3-vllm-metal" },
+    ],
+    [
         { extra = "nemotron-mlx-asr" },
         { extra = "qwen3-streaming" },
     ],
@@ -249,10 +262,6 @@ conflicts = [
     ],
     [
         { extra = "qwen3-vllm-metal" },
-        { extra = "diarization-mlx-sortformer" },
-    ],
-    [
-        { extra = "mlx-qwen3-asr" },
         { extra = "diarization-mlx-sortformer" },
     ],
 ]

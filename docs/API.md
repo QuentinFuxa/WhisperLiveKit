@@ -435,7 +435,7 @@ wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 
 ### `wlk transcribe`
 
-Transcribe audio files offline (no server needed).
+Transcribe audio files offline (no server needed). If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. When timed speech lines exist, only those lines are exported.
 
 ```bash
 wlk transcribe audio.wav                          # Plain text output
@@ -753,7 +753,7 @@ All messages after the initial snapshot are diffs.
 | `status`                       | string | Always      | Same as full mode. |
 | `n_lines`                      | int    | Always      | Total number of lines the client should have after applying this diff. Use this to verify sync. |
 | `lines_pruned`                 | int    | Conditional | Number of lines to remove from the **front** of the client's line list. Only present when > 0. |
-| `new_lines`                    | array  | Conditional | Lines to append to the **end** of the client's line list. Only present when there are new lines. |
+| `new_lines`                    | array  | Conditional | New and changed lines. After pruning, they replace everything after the first `n_lines - len(new_lines)` lines of the client's line list. Only present when there are new or changed lines. |
 | `buffer_transcription`         | string | Always      | Replaces the previous buffer value. |
 | `buffer_diarization`           | string | Always      | Replaces the previous buffer value. |
 | `buffer_translation`           | string | Always      | Replaces the previous buffer value. |
@@ -821,11 +821,13 @@ def reconstruct_state(msg, lines):
     if n_pruned > 0:
         del lines[:n_pruned]
 
+    # A line that changed is sent again in new_lines, so drop the old copy.
     new_lines = msg.get("new_lines", [])
+    del lines[msg["n_lines"] - len(new_lines):]
     lines.extend(new_lines)
 
     # Volatile fields are replaced wholesale
-    return {
+    state = {
         "status": msg.get("status", ""),
         "lines": lines[:],
         "buffer_transcription": msg.get("buffer_transcription", ""),
@@ -833,8 +835,13 @@ def reconstruct_state(msg, lines):
         "buffer_translation": msg.get("buffer_translation", ""),
         "translation_error": msg.get("translation_error", ""),
         "remaining_time_transcription": msg.get("remaining_time_transcription", 0),
+        "remaining_time_transcription_processing": msg.get("remaining_time_transcription_processing", 0),
+        "remaining_time_transcription_policy": msg.get("remaining_time_transcription_policy", 0),
         "remaining_time_diarization": msg.get("remaining_time_diarization", 0),
     }
+    if msg.get("error"):
+        state["error"] = msg["error"]
+    return state
 ```
 
 ### Verification

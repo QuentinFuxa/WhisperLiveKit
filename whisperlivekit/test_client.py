@@ -89,7 +89,7 @@ class TranscriptionResult:
 def reconstruct_state(msg: dict, lines: List[dict]) -> dict:
     """Reconstruct full state from a diff or snapshot message.
 
-    Mutates ``lines`` in-place (prune front, append new) and returns
+    Mutates ``lines`` in-place (prune front, replace the tail) and returns
     a full-state dict compatible with TranscriptionResult.
     """
     if msg.get("type") == "snapshot":
@@ -101,10 +101,12 @@ def reconstruct_state(msg: dict, lines: List[dict]) -> dict:
     n_pruned = msg.get("lines_pruned", 0)
     if n_pruned > 0:
         del lines[:n_pruned]
+    # A line that changed is sent again in new_lines, so drop the old copy.
     new_lines = msg.get("new_lines", [])
+    del lines[msg["n_lines"] - len(new_lines):]
     lines.extend(new_lines)
 
-    return {
+    state = {
         "status": msg.get("status", ""),
         "lines": lines[:],  # snapshot copy
         "buffer_transcription": msg.get("buffer_transcription", ""),
@@ -116,6 +118,9 @@ def reconstruct_state(msg: dict, lines: List[dict]) -> dict:
         "remaining_time_transcription_policy": msg.get("remaining_time_transcription_policy", 0),
         "remaining_time_diarization": msg.get("remaining_time_diarization", 0),
     }
+    if msg.get("error"):
+        state["error"] = msg["error"]
+    return state
 
 
 def load_audio_pcm(audio_path: str, sample_rate: int = SAMPLE_RATE) -> bytes:
