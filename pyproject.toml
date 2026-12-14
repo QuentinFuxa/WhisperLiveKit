@@ -249,10 +249,6 @@ conflicts = [
         { extra = "qwen3-vllm-metal" },
         { extra = "diarization-mlx-sortformer" },
     ],
-    [
-        { extra = "mlx-qwen3-asr" },
-        { extra = "diarization-mlx-sortformer" },
-    ],
 ]
 
 [tool.uv.sources]
