@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 
@@ -116,6 +117,18 @@ def is_spaceless_language(language: Optional[str]) -> bool:
     """True for a language code such as ``ja``, ``zh-TW`` or ``jpn_Jpan``."""
     parts = str(language or "").strip().lower().replace("_", "-").split("-")
     return parts[0] in _SPACELESS_LANGUAGES or parts[-1] in _SPACELESS_SCRIPTS
+
+
+# The same scripts by code point: Thai, Lao, Tibetan, Myanmar, Khmer, kana and Han.
+_SPACELESS_CHAR_RE = re.compile(
+    "[\u0e00-\u0fff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u31f0-\u31ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U000323af]"
+)
+
+
+def is_spaceless_char(char: str) -> bool:
+    """True for a character of a script written without spaces between words."""
+    return bool(_SPACELESS_CHAR_RE.match(char))
 
 @dataclass
 class HypothesisTail(TimedText):
