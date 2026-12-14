@@ -63,7 +63,8 @@ async def _reconnect(uri):
             try:
                 return await connect(uri)
             except InvalidStatus as exc:
-                assert exc.response.status_code == 403
+                # Still over the global cap (503) or this client's share (429).
+                assert exc.response.status_code in (429, 503)
                 await asyncio.sleep(0.01)
 
 
@@ -95,7 +96,7 @@ async def test_streaming_routes_share_capacity_and_reject_before_decoder_start(
             with pytest.raises(InvalidStatus) as rejected:
                 async with connect(f"ws://{origin}{second_path}"):
                     pytest.fail("An excess session was accepted")
-            assert rejected.value.response.status_code == 403
+            assert rejected.value.response.status_code == 503
             # Operators need the peer address to rate-limit or ban at the edge.
             assert "maximum concurrent sessions reached (client=127.0.0.1)" in caplog.text
             assert len(decoders) == 1
@@ -118,7 +119,8 @@ async def test_one_client_cannot_hold_every_slot(decoders, caplog):
             with pytest.raises(InvalidStatus) as rejected:
                 async with connect(f"ws://{origin}/v1/listen?endpointing=false"):
                     pytest.fail("A second session from the same client was accepted")
-            assert rejected.value.response.status_code == 403
+            # 429, not the 503 of a full server: the client itself is over its share.
+            assert rejected.value.response.status_code == 429
             assert "maximum concurrent sessions per client reached (client=127.0.0.1)" in caplog.text
             assert len(decoders) == 1
         # The slot returns once the first session has been cleaned up.
@@ -147,6 +149,7 @@ async def test_per_client_limit_leaves_capacity_to_other_clients():
     await _until(lambda: len(admitted) == 2)
 
     assert admitted == ["10.0.0.1", "10.0.0.2"]
+    # This scope offers no denial extension, so the upgrade is closed instead.
     assert closed == [("10.0.0.1", 1013)]
     release.set()
     await asyncio.gather(*sessions)
@@ -205,7 +208,7 @@ async def test_capacity_stays_reserved_until_cleanup_finishes(monkeypatch, decod
             with pytest.raises(InvalidStatus) as rejected:
                 async with connect(f"ws://{origin}/asr"):
                     pytest.fail("Capacity was released before cleanup finished")
-            assert rejected.value.response.status_code == 403
+            assert rejected.value.response.status_code == 503
         finally:
             resume.set()
         replacement = await _reconnect(f"ws://{origin}/asr")
