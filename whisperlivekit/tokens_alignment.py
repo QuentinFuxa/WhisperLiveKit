@@ -11,7 +11,9 @@ from whisperlivekit.timed_objects import (
     Silence,
     SilentSegment,
     SpeakerSegment,
+    Timed,
     TimedText,
+    is_spaceless_char,
 )
 
 _DEFAULT_RETENTION_SECONDS: float = 300.0
@@ -262,25 +264,67 @@ class TokensAlignment:
 
         return max(0, end - start)
 
-    def _speaker_for_token(
+    @staticmethod
+    def _opens_word(text: str, last_char: str, has_word: bool) -> bool:
+        """True when ``text`` starts a new word after a unit ending in ``last_char``."""
+        if not text:
+            return False
+        if text[0].isspace():
+            return True
+        if not has_word:
+            # Only whitespace so far: the word itself starts with this token.
+            return False
+        return last_char.isspace() or is_spaceless_char(last_char) or is_spaceless_char(text[0])
+
+    def _word_units(self) -> List[List[Union[ASRToken, Silence]]]:
+        """Group tokens into the units a speaker is assigned to.
+
+        A unit is one word. Backends that emit sub-word pieces spread a word
+        over several tokens, and a speaker turn that falls between two pieces
+        must not cut the word in two. Line text is the concatenation of token
+        texts, so a token continues the current word when no whitespace
+        separates them. Scripts written without spaces keep one unit per
+        token, so a turn can still fall anywhere in the sentence. A silence
+        is a unit of its own.
+        """
+        units: List[List[Union[ASRToken, Silence]]] = []
+        last_char = ''
+        has_word = False
+        for token in self.all_tokens:
+            if token.is_silence():
+                units.append([token])
+                continue
+            text = token.text or ''
+            if not units or units[-1][0].is_silence() or self._opens_word(text, last_char, has_word):
+                units.append([token])
+                last_char = text[-1:]
+                has_word = bool(text.strip())
+            else:
+                units[-1].append(token)
+                if text:
+                    last_char = text[-1]
+                    has_word = has_word or bool(text.strip())
+        return units
+
+    def _speaker_for_span(
         self,
-        token: ASRToken,
+        span: Timed,
         diarization_segments: List[SpeakerSegment],
         search_start: int,
     ) -> Tuple[int, int]:
-        """Resolve one token to a 1-based speaker using the largest overlap.
+        """Resolve one timed span to a 1-based speaker using the largest overlap.
 
         ``search_start`` is a forward-only cursor for chronological input. This
-        keeps a full refresh linear in the number of tokens and speaker spans
-        instead of comparing every token with every diarization span.
+        keeps a full refresh linear in the number of spans and speaker spans
+        instead of comparing every word with every diarization span.
         """
-        token_start = token.start
-        token_end = max(token.start, token.end)
+        span_start = span.start
+        span_end = max(span.start, span.end)
         segment_index = search_start
 
         while (
             segment_index < len(diarization_segments)
-            and diarization_segments[segment_index].end <= token_start
+            and diarization_segments[segment_index].end <= span_start
         ):
             segment_index += 1
 
@@ -288,20 +332,20 @@ class TokensAlignment:
         speaker: Optional[int] = None
         candidate_index = segment_index
 
-        if token_end > token_start:
+        if span_end > span_start:
             while (
                 candidate_index < len(diarization_segments)
-                and diarization_segments[candidate_index].start < token_end
+                and diarization_segments[candidate_index].start < span_end
             ):
                 diarization_segment = diarization_segments[candidate_index]
-                overlap = self.intersection_duration(token, diarization_segment)
+                overlap = self.intersection_duration(span, diarization_segment)
                 if overlap > max_overlap:
                     max_overlap = overlap
                     speaker = diarization_segment.speaker + 1
                 candidate_index += 1
         elif segment_index < len(diarization_segments):
             diarization_segment = diarization_segments[segment_index]
-            if diarization_segment.start <= token_start < diarization_segment.end:
+            if diarization_segment.start <= span_start < diarization_segment.end:
                 speaker = diarization_segment.speaker + 1
 
         # Preserve the previous behavior for an internal diarization gap: text
@@ -349,7 +393,7 @@ class TokensAlignment:
         self,
         diarization_segments: List[SpeakerSegment],
     ) -> Tuple[List[Segment], str]:
-        """Split transcript lines at token-level diarization boundaries."""
+        """Split transcript lines at diarization boundaries, one word at a time."""
         if not diarization_segments:
             punctuation_segments = self.compute_punctuations_segments()
             return self._merge_adjacent_segments(punctuation_segments), ''
@@ -360,7 +404,7 @@ class TokensAlignment:
         buffer_parts: List[str] = []
         last_diarization_end = max(segment.end for segment in diarization_segments)
         search_start = 0
-        previous_token_start = -math.inf
+        previous_start = -math.inf
         buffering_suffix = False
 
         def flush_pending() -> None:
@@ -372,15 +416,15 @@ class TokensAlignment:
             pending_tokens = []
             pending_speaker = None
 
-        for token in self.all_tokens:
-            if token.is_silence():
+        for unit in self._word_units():
+            if unit[0].is_silence():
                 # A boundary cannot overtake earlier speech that is still
                 # waiting for diarization. Keep the entire remaining suffix
                 # volatile until speaker coverage catches up.
                 if buffering_suffix:
                     continue
                 flush_pending()
-                silence_segment = PuncSegment.from_tokens([token], is_silence=True)
+                silence_segment = PuncSegment.from_tokens(unit, is_silence=True)
                 if silence_segment is not None:
                     segments.append(silence_segment)
                 continue
@@ -388,33 +432,41 @@ class TokensAlignment:
             # Standalone punctuation closes the preceding text. Its timestamp
             # often sits exactly on a diarization boundary, where assigning it
             # to the new speaker would create a punctuation-only output line.
-            if pending_speaker is not None and self._is_punctuation_only(token):
-                pending_tokens.append(token)
+            if pending_speaker is not None and all(self._is_punctuation_only(token) for token in unit):
+                pending_tokens.extend(unit)
                 continue
 
-            if token.start < previous_token_start:
+            # Punctuation carries the least reliable timestamp of a word, so
+            # the word is placed by its other tokens.
+            timed = [token for token in unit if not self._is_punctuation_only(token)] or unit
+            span = Timed(
+                start=min(token.start for token in timed),
+                end=max(token.end for token in timed),
+            )
+            if span.start < previous_start:
                 search_start = 0
-            previous_token_start = token.start
+            previous_start = span.start
 
             # Lines plus buffer must remain a prefix/suffix partition of the
             # original token order. Once diarization falls behind, keep every
-            # later text token buffered for this refresh, even if a backend
-            # emits a later token with a retrograde timestamp.
-            if buffering_suffix or token.start >= last_diarization_end:
+            # later word buffered for this refresh, even if a backend emits a
+            # later token with a retrograde timestamp. A word that starts
+            # inside the covered time is attributed whole.
+            if buffering_suffix or span.start >= last_diarization_end:
                 flush_pending()
-                buffer_parts.append(token.text)
+                buffer_parts.extend(token.text for token in unit)
                 buffering_suffix = True
                 continue
 
-            speaker, search_start = self._speaker_for_token(
-                token,
+            speaker, search_start = self._speaker_for_span(
+                span,
                 diarization_segments,
                 search_start,
             )
             if pending_speaker is not None and speaker != pending_speaker:
                 flush_pending()
             pending_speaker = speaker
-            pending_tokens.append(token)
+            pending_tokens.extend(unit)
 
         flush_pending()
         return segments, ''.join(buffer_parts)
