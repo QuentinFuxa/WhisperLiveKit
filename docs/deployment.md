@@ -50,7 +50,9 @@ The address is the direct peer. Behind a reverse proxy it is the proxy's own
 address unless the proxy sends `X-Forwarded-For` and `--forwarded-allow-ips`
 trusts it. The example above overwrites the header with the address Nginx
 saw, so a client cannot choose the address that is logged. The token itself is
-never logged.
+never logged: the server replaces the value of `?token=` in Uvicorn's request
+lines. A reverse proxy writes its own access log, so keep the query string out
+of it or send the token in the `Authorization` header.
 
 The session limit is shared by all clients of a worker. To keep one address
 from holding every session, limit connections per address at the proxy:

@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.websockets import WebSocketState
 
 from whisperlivekit import AudioProcessor, TranscriptionEngine, get_inline_ui_html, parse_args
-from whisperlivekit.api_auth import websocket_token
+from whisperlivekit.api_auth import keep_query_tokens_out_of_server_logs, websocket_token
 from whisperlivekit.caption_events import validate_event_log_path
 from whisperlivekit.config import WhisperLiveKitConfig, parse_cors_origins
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
@@ -711,6 +711,7 @@ def create_app(server_config: WhisperLiveKitConfig | None = None) -> FastAPI:
     """Build an ASGI application without reading the host process's arguments."""
     application = FastAPI(lifespan=lifespan)
     application.state.config = server_config if server_config is not None else WhisperLiveKitConfig()
+    keep_query_tokens_out_of_server_logs()
     application.add_middleware(
         WebSocketSessionLimitMiddleware,
         max_sessions=application.state.config.max_concurrent_sessions,
