@@ -166,7 +166,6 @@ class BenchmarkRunner:
         # The text each line currently shows, and the moment it took that text:
         # a line whose translation is revised later has to time the text the row
         # reports, not the first translation that line ever showed.
-        line_translation_text = {}
         line_translation_times = {}
         # First provisional translation the backend published. A drafting
         # backend can finish a short sample without publishing one, and then the
@@ -174,7 +173,7 @@ class BenchmarkRunner:
         first_provisional_time_s = None
 
         def observe(state):
-            nonlocal first_provisional_time_s
+            nonlocal first_provisional_time_s, line_translation_times
             if state.translation_error and state.translation_error not in result.translation_errors:
                 result.translation_errors.append(state.translation_error)
             if self.speed != 1:
@@ -193,14 +192,15 @@ class BenchmarkRunner:
                 draft or any(line.get("translation") for line in state.lines)
             ):
                 result.first_translation_time_s = elapsed
+            # Each update is a full snapshot. Carry a timestamp forward only
+            # while that line still displays the same translation.
+            current_times = {}
             for line in state.lines:
                 text = _line_translation(line)
-                if not text:
-                    continue
-                start = str(line.get("start"))
-                if line_translation_text.get(start) != text:
-                    line_translation_text[start] = text
-                    line_translation_times[start] = elapsed
+                if text:
+                    key = (str(line.get("start")), text)
+                    current_times[key] = line_translation_times.get(key, elapsed)
+            line_translation_times = current_times
 
         monitor = ResourceMonitor()
         try:
