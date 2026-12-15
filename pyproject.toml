@@ -75,8 +75,15 @@ mlx-qwen3-asr = [
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
     'mlx-qwen3-asr>=0.4.4,<0.5; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
-# mlx-audio 0.6.5+ asks for mlx>=0.32.4 (0.6.0-0.6.4 pin mlx==0.32.4 exactly).
-# 0.6.10 is the release the MLX backends are validated against.
+# mlx-audio 0.6.10 is the release that added `cohere_asr_v2`, which the
+# mlx-audio-asr backend's Cohere profile loads; 0.6.5+ asks for mlx>=0.32.4
+# (0.6.0-0.6.4 pin mlx==0.32.4 exactly).
+mlx-audio-asr = [
+    'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
+    'mlx-audio>=0.6.10,<0.7; sys_platform == "darwin" and platform_machine == "arm64"',
+]
+# The extra's name while the transducer was a backend of its own. Same packages:
+# the backend it installed is now the nemotron profile of mlx-audio-asr.
 nemotron-mlx-asr = [
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
     'mlx-audio>=0.6.10,<0.7; sys_platform == "darwin" and platform_machine == "arm64"',

@@ -25,10 +25,10 @@ from typing import Any, Awaitable, Callable, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.audio_formats import G711Upsampler, Pcm24kTo16kResampler
 from whisperlivekit.deepgram_compat import (
     _FINALIZE_TIMEOUT_S,
-    _REGION_AWARE_BACKENDS,
     DeepgramAdapter,
     DeepgramOptions,
     _FinalizeTimeout,
@@ -449,7 +449,9 @@ class _RealtimeSession:
         await self.send(f"session.{suffix}", session=self._session_payload(), **extra)
 
     def _keep_region(self) -> bool:
-        return getattr(self.config, "backend", None) in _REGION_AWARE_BACKENDS
+        return declared_capabilities(
+            getattr(self.config, "backend", ""), getattr(self.config, "asr_model", "")
+        ).resolves_language_region
 
     async def _apply(self, settings: _Settings) -> None:
         """Validate new settings and build their session processor before any audio."""

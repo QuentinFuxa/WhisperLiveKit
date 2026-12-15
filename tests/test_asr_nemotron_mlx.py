@@ -1,4 +1,9 @@
-"""Exercise PCM buffering, RNNT commits and session boundaries on the MLX CPU device."""
+"""The nemotron profile of the mlx-audio backend: RNNT commits and session boundaries.
+
+PCM buffering, mid-stream symbols and the space handling are exercised on the MLX
+CPU device without loading weights; ``whisperlivekit/asr_mlx_audio.py`` holds the
+profile these tests pin.
+"""
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -9,7 +14,10 @@ import pytest
 mx = pytest.importorskip('mlx.core')
 pytest.importorskip('mlx_audio')
 
-from whisperlivekit.asr_nemotron_mlx import NemotronMLXOnlineProcessor  # noqa: E402
+from whisperlivekit.asr_mlx_audio import (  # noqa: E402
+    NEMOTRON_PROFILE,
+    MlxAudioRnnOnlineProcessor,
+)
 from whisperlivekit.core import online_factory  # noqa: E402
 
 
@@ -69,13 +77,15 @@ def shared(monkeypatch):
 
     monkeypatch.setattr(audio, 'StreamingLogMelSpectrogram', Mel)
     monkeypatch.setattr(streaming, 'ConformerStreamingState', Encoder)
+    profile = NEMOTRON_PROFILE
     yield SimpleNamespace(model=Model(), original_language='fr-FR', att_context=[56, 6],
-                          backend_choice='nemotron-mlx-asr')
+                          backend_choice='mlx-audio-asr', profile=profile,
+                          capabilities=profile.capabilities())
     mx.set_default_device(previous_device)
 
 
 def test_stream_drains_partial_frame_at_pause_and_eof_without_repeating_words(shared):
-    online = NemotronMLXOnlineProcessor(shared)
+    online = MlxAudioRnnOnlineProcessor(shared)
     online.insert_audio_chunk(np.ones(1280), 0.08)
     assert online._encoder is None  # No decoding on the PCM insertion path.
     first, _ = online.process_iter()
@@ -98,7 +108,7 @@ def test_token_starts_are_populated_and_monotonic_before_finish(shared):
     # utterance is still open.
     shared.model.vocabulary = ['<unk>', '▁un', '▁deux', '▁trois', '▁quatre']
     shared.model.blank_id = 5
-    online = NemotronMLXOnlineProcessor(shared)
+    online = MlxAudioRnnOnlineProcessor(shared)
     online.insert_audio_chunk(
         np.concatenate([np.full(1280, value) for value in (1, 2, 3, 4)]), 0.32)
     tokens, _ = online.process_iter()
@@ -120,7 +130,7 @@ def test_sentence_boundary_keeps_one_space(shared):
     # Joined verbatim that reads 'We.  We'.
     shared.model.vocabulary = ['<unk>', '▁', '▁We', '.']
     shared.model.blank_id = 4
-    online = NemotronMLXOnlineProcessor(shared)
+    online = MlxAudioRnnOnlineProcessor(shared)
     online.insert_audio_chunk(
         np.concatenate([np.full(1280, 2), np.full(1280, 3), np.full(1280, 1)]), 0.24)
     first, _ = online.finish()
@@ -138,7 +148,7 @@ def test_space_ending_line_survives_a_tokenless_finish(shared):
     # joined text reads 'We.  We'.
     shared.model.vocabulary = ['<unk>', '▁', '▁We', '.']
     shared.model.blank_id = 4
-    online = NemotronMLXOnlineProcessor(shared)
+    online = MlxAudioRnnOnlineProcessor(shared)
     online.insert_audio_chunk(
         np.concatenate([np.full(1280, 2), np.full(1280, 3), np.full(1280, 1)]), 0.24)
     head, _ = online.process_iter()
@@ -167,7 +177,7 @@ def test_space_only_final_chunk_does_not_glue_the_next_utterance(shared):
         return mx.array([int(i == prediction) for i in range(shared.model.blank_id + 1)])
 
     shared.model.joint = joint
-    online = NemotronMLXOnlineProcessor(shared)
+    online = MlxAudioRnnOnlineProcessor(shared)
     scripted.extend(value for piece in [2] for value in (piece, shared.model.blank_id))
     online.insert_audio_chunk(np.zeros(1280, dtype=np.float32), 0.16)
     head, _ = online.process_iter()
@@ -198,7 +208,7 @@ def test_utterance_start_collapses_repeated_space_tokens(shared):
         return mx.array([int(i == prediction) for i in range(shared.model.blank_id + 1)])
 
     shared.model.joint = joint
-    online = NemotronMLXOnlineProcessor(shared)
+    online = MlxAudioRnnOnlineProcessor(shared)
     utterances = []
     for pieces in ([2, 3], [1, 1, 2, 3], [1, 1, 2, 3]):
         # One mel frame per scripted piece, plus a blank frame to advance past it.
@@ -228,7 +238,7 @@ def test_intra_utterance_space_run_collapses_before_the_next_word(shared):
         return mx.array([int(i == prediction) for i in range(shared.model.blank_id + 1)])
 
     shared.model.joint = joint
-    online = NemotronMLXOnlineProcessor(shared)
+    online = MlxAudioRnnOnlineProcessor(shared)
     pieces = [2, 3, 1, 4]
     scripted.extend(value for piece in pieces for value in (piece, shared.model.blank_id))
     online.insert_audio_chunk(np.zeros(1280 * len(pieces), dtype=np.float32), 0.16 * len(pieces))
@@ -253,7 +263,7 @@ def test_space_run_across_decode_batches_collapses(shared):
         return mx.array([int(i == prediction) for i in range(shared.model.blank_id + 1)])
 
     shared.model.joint = joint
-    online = NemotronMLXOnlineProcessor(shared)
+    online = MlxAudioRnnOnlineProcessor(shared)
     scripted.extend(value for piece in [2, 3, 1] for value in (piece, shared.model.blank_id))
     online.insert_audio_chunk(np.zeros(1280 * 3, dtype=np.float32), 0.48)
     head, _ = online.process_iter()
