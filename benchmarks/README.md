@@ -226,7 +226,9 @@ rows stay in the report, counted as `n_unscored` in their pair.
 - **Final translation:** when the row's last line took the translation text the
   row reports, also from feed start. A line whose translation is revised later
   moves it to when the final text appeared; text that keeps growing inside one
-  snapshot does not move it again until the next change.
+  snapshot does not move it again until the next change. A withdrawn translation
+  no longer contributes a final time. If it reappears, its time starts again
+  when it returns.
 - **Provisional lead:** final translation time minus the first provisional
   translation the backend published, so how long drafting ran before the
   translation settled. It is null unless the **configured backend drafts** — the
