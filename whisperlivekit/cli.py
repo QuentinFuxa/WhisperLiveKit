@@ -120,13 +120,37 @@ BACKENDS = [
         "devices": ["mlx"],
     },
     {
-        "id": "nemotron-mlx-asr",
-        "name": "Nemotron MLX ASR",
+        "id": "mlx-audio-asr",
+        "name": "mlx-audio ASR",
         "module": "mlx_audio",
-        "install": "pip install whisperlivekit[nemotron-mlx-asr]",
-        "description": "NVIDIA Nemotron-3.5 streaming transducer on Apple Silicon (MLX, native timestamps)",
+        "install": "pip install whisperlivekit[mlx-audio-asr]",
+        "description": (
+            "Any mlx-audio speech model on Apple Silicon (--asr-model): a Nemotron "
+            "streaming transducer, Cohere Transcribe 2, or another mlx-audio family"
+        ),
         "platform": "darwin-arm64",
         "streaming": "native",
+        "devices": ["mlx"],
+    },
+    {
+        "id": "nemotron-mlx-asr",
+        "name": "Nemotron MLX ASR (alias)",
+        "module": "mlx_audio",
+        "install": "pip install whisperlivekit[mlx-audio-asr]",
+        "description": "Alias of mlx-audio-asr with the Nemotron model (MLX, native timestamps)",
+        "platform": "darwin-arm64",
+        "streaming": "native",
+        "devices": ["mlx"],
+    },
+    {
+        "id": "cohere-mlx",
+        "name": "Cohere Transcribe 2 MLX (alias)",
+        "module": "mlx_audio",
+        "install": "pip install whisperlivekit[mlx-audio-asr]",
+        "description": "Alias of mlx-audio-asr with the Cohere model (MLX, word timestamps)",
+        "policy": "localagreement",
+        "platform": "darwin-arm64",
+        "streaming": "chunk",
         "devices": ["mlx"],
     },
     {
@@ -267,6 +291,7 @@ QWEN3_REPOS = {
 }
 QWEN3_ALIGNER_REPO = "Qwen/Qwen3-ForcedAligner-0.6B"
 NEMOTRON_MLX_REPO = "mlx-community/nemotron-3.5-asr-streaming-0.6b"
+COHERE_MLX_REPO = "mlx-community/cohere-transcribe-2.0-nano-8bit"
 CANARY_REPO = "nvidia/canary-1b-v2"
 # NeMo loads only <repo name>.nemo from the Hugging Face cache.
 CANARY_CHECKPOINT = "canary-1b-v2.nemo"
@@ -303,7 +328,9 @@ MODEL_CATALOG = [
     {"name": "mlx-qwen3-asr:0.6b", "family": "mlx-qwen3-asr", "params": "0.9B", "disk": "1.9 GB", "languages": 30},
     {"name": "mlx-qwen3-asr:1.7b", "family": "mlx-qwen3-asr", "params": "2.3B", "disk": "4.7 GB", "languages": 30},
     # Single-model backends
+    {"name": "mlx-audio-asr", "family": "mlx-audio-asr", "params": "600M", "disk": "1.3 GB"},
     {"name": "nemotron-mlx-asr", "family": "nemotron-mlx-asr", "params": "600M", "disk": "1.3 GB"},
+    {"name": "cohere-mlx", "family": "cohere-mlx", "params": "600M", "disk": "0.57 GB", "languages": 14},
     {"name": "canary", "family": "canary", "params": "978M", "disk": "6.4 GB", "languages": 25},
     {"name": "cohere", "family": "cohere", "params": "2B", "disk": "4.3 GB", "languages": 14},
     {"name": "cohere:nano", "family": "cohere", "params": "450M", "disk": "0.9 GB", "languages": 14},
@@ -457,8 +484,10 @@ def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
     elif family in ("qwen3-streaming", "mlx-qwen3-asr"):
         size = name.split(":")[1] if ":" in name else "0.6b"
         return QWEN3_REPOS.get(size, "") in downloaded
-    elif family == "nemotron-mlx-asr":
+    elif family in ("mlx-audio-asr", "nemotron-mlx-asr"):
         return NEMOTRON_MLX_REPO in downloaded
+    elif family == "cohere-mlx":
+        return COHERE_MLX_REPO in downloaded
     elif family == "canary":
         return CANARY_REPO in downloaded
     elif family == "cohere":
@@ -481,7 +510,8 @@ def _best_backend_for_model(model_entry: dict) -> str:
         return "qwen3-vllm-metal"
     elif family == "qwen3-vllm":
         return "qwen3-vllm"
-    elif family in ("mlx-qwen3-asr", "qwen3-streaming", "nemotron-mlx-asr", "canary", "cohere", "funasr"):
+    elif family in ("mlx-qwen3-asr", "qwen3-streaming", "mlx-audio-asr",
+                   "nemotron-mlx-asr", "cohere-mlx", "canary", "cohere", "funasr"):
         return family
     elif family == "whisper":
         if is_apple and _module_available("mlx_whisper"):
@@ -543,7 +573,9 @@ def cmd_models():
         # Skip platform-incompatible models
         if name == "voxtral-mlx" and not is_apple_silicon:
             continue
-        if m["family"] in ("mlx-qwen3-asr", "qwen3-vllm-metal", "nemotron-mlx-asr") and not is_apple_silicon:
+        if (m["family"] in ("mlx-qwen3-asr", "qwen3-vllm-metal", "mlx-audio-asr",
+                            "nemotron-mlx-asr", "cohere-mlx")
+                and not is_apple_silicon):
             continue
 
         is_dl = _model_is_downloaded(m, downloaded)
@@ -629,8 +661,17 @@ def _resolve_pull_target(spec: str):
         targets.append(("voxtral-mlx", VOXTRAL_MLX_REPO, "Voxtral Mini (MLX)"))
         return targets
 
+    if spec == "mlx-audio-asr":
+        # The backend's default model; --asr-model selects another family.
+        targets.append(("mlx-audio-asr", NEMOTRON_MLX_REPO, "Nemotron 3.5 ASR (MLX)"))
+        return targets
+
     if spec == "nemotron-mlx-asr":
         targets.append(("nemotron-mlx-asr", NEMOTRON_MLX_REPO, "Nemotron 3.5 ASR (MLX)"))
+        return targets
+
+    if spec == "cohere-mlx":
+        targets.append(("cohere-mlx", COHERE_MLX_REPO, "Cohere Transcribe 2 Nano (MLX)"))
         return targets
 
     if spec == "canary":
@@ -725,7 +766,8 @@ def _resolve_pull_target(spec: str):
             print(f"  Unknown model: {spec}")
             print(f"  Available sizes: {', '.join(WHISPER_SIZES)}")
             print(
-                "  Other models: voxtral, voxtral-mlx, nemotron-mlx-asr, canary, cohere, cohere:nano, "
+                "  Other models: voxtral, voxtral-mlx, mlx-audio-asr, nemotron-mlx-asr, canary, "
+                "cohere, cohere:nano, "
                 "qwen3-streaming:0.6b, qwen3-streaming:1.7b, qwen3-vllm:1.7b, qwen3-vllm:0.6b, "
                 "qwen3-vllm-metal:1.7b, qwen3-vllm-metal:0.6b"
             )

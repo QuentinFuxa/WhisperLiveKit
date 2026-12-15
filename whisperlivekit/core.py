@@ -3,6 +3,7 @@ import threading
 from argparse import Namespace
 from dataclasses import asdict
 
+from whisperlivekit.asr_capabilities import canonical_backend
 from whisperlivekit.config import WhisperLiveKitConfig
 from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
 from whisperlivekit.local_agreement.whisper_online import backend_factory
@@ -213,16 +214,35 @@ class TranscriptionEngine:
                 self.tokenizer = None
                 self.asr = VoxtralMLXASR(**transcription_common_params)
                 logger.info("Using Voxtral MLX native backend")
-            elif config.backend == "nemotron-mlx-asr":
-                from whisperlivekit.asr_nemotron_mlx import NemotronMLXASR
+            elif config.backend == "mlx-audio-asr":
+                from whisperlivekit.asr_mlx_audio import MlxAudioASR
+                from whisperlivekit.local_agreement.whisper_online import create_tokenizer
+                from whisperlivekit.warmup import warmup_asr
+
                 self.tokenizer = None
-                nemotron_mlx_params = {
-                    "nemotron_mlx_asr_model": config.nemotron_mlx_asr_model,
-                    "nemotron_mlx_asr_att_context": config.nemotron_mlx_asr_att_context,
-                    "lan": config.lan,
-                }
-                self.asr = NemotronMLXASR(**nemotron_mlx_params)
-                logger.info("Using Nemotron MLX ASR transducer backend")
+                asr = MlxAudioASR(
+                    lan=config.lan,
+                    model_id=config.asr_model,
+                    att_context=config.nemotron_mlx_asr_att_context,
+                )
+                if asr.capabilities.requires_local_agreement:
+                    # A window commit is committed by LocalAgreement, which reads
+                    # these knobs off the shared model the way every other
+                    # LocalAgreement backend does.
+                    self.tokenizer = (
+                        create_tokenizer(config.lan)
+                        if config.buffer_trimming == "sentence" else None
+                    )
+                    asr.confidence_validation = config.confidence_validation
+                    asr.tokenizer = self.tokenizer
+                    asr.buffer_trimming = config.buffer_trimming
+                    asr.buffer_trimming_sec = config.buffer_trimming_sec
+                    warmup_asr(asr, config.warmup_file)
+                self.asr = asr
+                logger.info(
+                    "Using mlx-audio backend: %s (%s)",
+                    asr.profile.name, asr.capabilities.describe(),
+                )
             elif config.backend == "voxtral":
                 from whisperlivekit.voxtral_hf_streaming import VoxtralHFStreamingASR
                 self.tokenizer = None
@@ -459,7 +479,7 @@ def online_factory(args, asr, language=None, context=None):
         validate_session_context,
     )
 
-    backend = getattr(args, 'backend', None)
+    backend = canonical_backend(getattr(args, 'backend', None))
     context = validate_session_context(args, asr, context)
     # Canary carries its own per-session wrapper (CanarySessionASR with auto-detect),
     # so it returns here before the generic SessionASRProxy wrap to avoid double-wrapping.
@@ -527,9 +547,15 @@ def online_factory(args, asr, language=None, context=None):
         if getattr(asr, "audio_backend", "standard") == "causal":
             return _ASRTokenNormalizer(Qwen3VLLMMetalCausalOnlineProcessor(asr))
         return _ASRTokenNormalizer(Qwen3VLLMMetalOnlineProcessor(asr))
-    if backend == "nemotron-mlx-asr":
-        from whisperlivekit.asr_nemotron_mlx import NemotronMLXOnlineProcessor
-        return NemotronMLXOnlineProcessor(asr)
+    if backend == "mlx-audio-asr":
+        from whisperlivekit.asr_capabilities import COMMIT_TOKEN
+        from whisperlivekit.asr_mlx_audio import MlxAudioRnnOnlineProcessor
+
+        # The declaration, not the name, says what a commit is: a mid-stream
+        # symbol stream is the RNNT loop's, a window belongs to LocalAgreement
+        # (the generic path at the end of this factory).
+        if asr.capabilities.commit_shape == COMMIT_TOKEN:
+            return MlxAudioRnnOnlineProcessor(asr)
     if backend == "voxtral-mlx":
         from whisperlivekit.voxtral_mlx_asr import VoxtralMLXOnlineProcessor
         return VoxtralMLXOnlineProcessor(asr)

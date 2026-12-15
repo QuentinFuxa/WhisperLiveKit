@@ -52,8 +52,10 @@ def main():
             from whisperlivekit.asr_mlx_qwen3 import MlxQwen3ASR
             shared = MlxQwen3ASR(config)
         else:
-            from whisperlivekit.asr_nemotron_mlx import NemotronMLXASR
-            shared = NemotronMLXASR(**asdict(config))
+            # The backend this evaluation measured is now the nemotron profile of
+            # mlx-audio-asr; --backend nemotron-mlx-asr still selects it.
+            from whisperlivekit.asr_mlx_audio import MlxAudioASR
+            shared = MlxAudioASR(lan=config.lan, model_id=config.asr_model)
         corpus = load_manifest(args.manifest)
         recordings = {}
         for language in ("en", "zh"):
