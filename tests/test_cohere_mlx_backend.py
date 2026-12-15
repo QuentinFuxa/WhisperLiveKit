@@ -196,6 +196,8 @@ def test_loading_names_the_mlx_audio_version_that_is_missing(monkeypatch):
     """Without ``mlx_audio.stt.models.cohere_asr_v2`` the failure has to say what
     to install and why the project does not pin it — otherwise the next person
     reads an ImportError out of a lazily imported module."""
+    pytest.importorskip("mlx.core")
+    pytest.importorskip("mlx_audio")
     monkeypatch.setitem(sys.modules, "mlx_audio.stt.models.cohere_asr_v2", None)
 
     with pytest.raises(RuntimeError, match="mlx-audio >= 0.6.10"):
