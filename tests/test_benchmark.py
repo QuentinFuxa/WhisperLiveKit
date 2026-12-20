@@ -522,6 +522,35 @@ async def test_a_revised_line_takes_the_time_its_final_text_appeared(tmp_path, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("restore", [False, True])
+async def test_a_withdrawn_translation_has_no_final_time_until_it_returns(tmp_path, monkeypatch, restore):
+    hello = {"start": "0:00:00.00", "text": "Hello"}
+    translated = {**hello, "translation": "你好"}
+    schedule = [
+        (1.0, [hello], "你"),
+        (2.0, [translated], ""),
+        (3.0, [hello], ""),
+    ]
+    if restore:
+        schedule.append((4.0, [translated], ""))
+    sample, runner, compute_wer = _cascade_run(monkeypatch, tmp_path, schedule=schedule)
+    config = dict(transcription=False, pcm_input=True, target_language="zh",
+                  translation_backend="nllb", nllb_backend="transformers", nllb_size="600M")
+    result = await runner._run_sample(sample, config, compute_wer)
+    assert result.status == "ok"
+    assert result.first_translation_time_s == pytest.approx(1.0)
+    if restore:
+        assert result.translation == "你好"
+        assert result.final_translation_time_s == pytest.approx(4.0)
+        assert result.provisional_lead_s == pytest.approx(3.0)
+    else:
+        assert result.translation == ""
+        assert result.chrf == 0
+        assert result.final_translation_time_s is None
+        assert result.provisional_lead_s is None
+
+
+@pytest.mark.asyncio
 async def test_a_committed_only_sample_reports_no_provisional_lead(tmp_path, monkeypatch):
     """A drafting backend can finish a short sample without publishing a draft."""
     from whisperlivekit.benchmark.metrics import drafts_provisional_text
