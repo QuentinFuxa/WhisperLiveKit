@@ -14,7 +14,6 @@ import argparse
 import asyncio
 import json
 import logging
-import platform
 import re
 import sys
 import uuid
@@ -561,8 +560,6 @@ def model_catalog(config: Any, engine_loaded: bool) -> dict[str, Any]:
     """Backends and models from the ``wlk models`` catalog, as data."""
     from whisperlivekit import cli
 
-    apple_silicon = platform.system() == "Darwin" and platform.machine() == "arm64"
-    apple_only = {"voxtral-mlx", "mlx-qwen3-asr", "qwen3-vllm-metal", "nemotron-mlx-asr"}
     downloaded = cli._scan_downloaded_models()
     backends = [
         {
@@ -577,7 +574,7 @@ def model_catalog(config: Any, engine_loaded: bool) -> dict[str, Any]:
     ]
     models = []
     for entry in cli.MODEL_CATALOG:
-        if not apple_silicon and (entry["name"] in apple_only or entry["family"] in apple_only):
+        if not cli._model_supported_on_platform(entry):
             continue
         models.append({
             **{key: entry[key] for key in ("name", "family", "params", "disk", "languages") if key in entry},

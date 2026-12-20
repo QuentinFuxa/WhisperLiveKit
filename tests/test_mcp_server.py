@@ -343,3 +343,23 @@ async def test_stdio_server_lists_models_without_loading_one(tmp_path):
     assert catalog["server"]["loaded"] is False
     assert any(model["name"] == "tiny" for model in catalog["models"])
     assert any(backend["id"] == "faster-whisper" for backend in catalog["backends"])
+
+
+@pytest.mark.parametrize("system,machine,apple", [
+    ("Linux", "x86_64", False),
+    ("Darwin", "x86_64", False),
+    ("Darwin", "arm64", True),
+])
+def test_model_catalog_respects_backend_platform(monkeypatch, system, machine, apple):
+    from whisperlivekit import cli
+    from whisperlivekit.mcp_server import model_catalog
+
+    monkeypatch.setattr(cli.platform, "system", lambda: system)
+    monkeypatch.setattr(cli.platform, "machine", lambda: machine)
+    monkeypatch.setattr(cli, "_scan_downloaded_models", lambda: {})
+    monkeypatch.setattr(cli, "_model_is_downloaded", lambda *_: False)
+    monkeypatch.setattr(cli, "_is_installed", lambda _: False)
+    names = {m["name"] for m in model_catalog(None, False)["models"]}
+    assert {"tiny", "voxtral", "cohere:nano"} <= names
+    for model in ("mlx-audio-asr", "cohere-mlx", "nemotron-mlx-asr", "voxtral-mlx", "mlx-qwen3-asr:0.6b"):
+        assert (model in names) == apple

@@ -80,6 +80,10 @@ wlk --backend qwen3-streaming --language en
 ```
 
 Notes:
+- On Apple Silicon, if `qwen3-asr-causal==0.1.0` repeats a single token,
+  pass `--qwen3-streaming-dtype float32` to the server. The
+  [decoder fix](https://github.com/QuentinFuxa/Qwen3-ASR-causal/pull/1)
+  is included in the repository's pinned submodule.
 - An explicit `--language` is required (automatic detection switches language
   mid-stream on accented audio).
 - Word timestamps are interpolated estimates. `--backend qwen3-vllm`
@@ -176,14 +180,32 @@ Notes:
   is downloaded from NVIDIA NGC; review its model-card terms for your deployment.
 
 
-## Nemotron through MLX
+## mlx-audio through MLX
+
+On Apple Silicon, the existing `nemotron-mlx-asr` extra installs the shared
+dependencies for both Nemotron and Cohere. Select the model at runtime.
 
 ```bash
 pip install 'whisperlivekit[nemotron-mlx-asr]'
-wlk --backend nemotron-mlx-asr --language fr
+wlk --backend mlx-audio-asr --asr-model mlx-community/nemotron-3.5-asr-streaming-0.6b --language fr
 ```
 
-This adapter requires `mlx-audio>=0.5.1,<0.6` and an MLX conversion such as
+One backend serves every speech model `mlx_audio.stt.load` can load: the model
+repository selects a profile from the table in
+[`whisperlivekit/asr_mlx_audio.py`](../whisperlivekit/asr_mlx_audio.py), which
+carries the family's language prompt, its word-separator rule, where its token
+timestamps come from, and whether it streams mid-symbol or window by window. The
+profile also publishes the capabilities the pipeline reads instead of matching a
+backend name ([`asr_capabilities.py`](../whisperlivekit/asr_capabilities.py)):
+whether there is a provisional tail, whether token times are word-accurate, and
+whether a commit is a symbol or a window. An unrecognised mlx-audio family gets
+the windowed profile.
+
+`nemotron-mlx-asr` and `cohere-mlx` are kept as aliases: they select this
+backend with their own model flag (`--nemotron-mlx-asr-model`,
+`--cohere-mlx-model`), which still works.
+
+The Nemotron profile requires `mlx-audio>=0.6.10` and an MLX conversion such as
 [`mlx-community/nemotron-3.5-asr-streaming-0.6b`](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b).
 The NVIDIA repository's Transformers checkpoint has a different configuration
 and weight layout; passing that repository directly to the MLX loader fails.
@@ -196,9 +218,10 @@ loading and decoding stay on one dedicated thread because cached MLX streams
 cannot migrate between caller threads. Session terminology context is
 unsupported and rejected explicitly.
 
-`--nemotron-mlx-asr-att-context 56 6` is the default left/right encoder context.
-Emitted token timestamps follow encoder frames and are clipped to received
-audio bounds; they are not forced word alignments.
+`--nemotron-mlx-asr-att-context 56 6` is the default left/right encoder context
+for that profile. Emitted token timestamps follow encoder frames and are clipped
+to received audio bounds; they are not forced word alignments, which is why the
+profile declares no word timestamps.
 
 This is a low-latency option, not a general replacement for the other backends.
 On the fixed [benchmark corpus](../benchmarks/README.md)

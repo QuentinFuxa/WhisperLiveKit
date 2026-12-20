@@ -22,6 +22,7 @@ from typing import Any, Mapping, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.audio_formats import G711Upsampler
 from whisperlivekit.timed_objects import AudioStreamEvent, FrontData
 
@@ -33,8 +34,6 @@ _MAX_UTTERANCE_END_MS = 5000
 _FINALIZE_TIMEOUT_S = 2.0
 _EVENTS_DONE = object()
 _LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})+")
-# Backends that resolve a region-tagged language themselves.
-_REGION_AWARE_BACKENDS = frozenset({"nemotron-mlx-asr"})
 
 
 def _parse_time_str(value: Any) -> float:
@@ -1127,7 +1126,12 @@ async def handle_deepgram_websocket(
         options = DeepgramOptions.from_query_params(
             websocket.query_params,
             vac_enabled=bool(getattr(config, "vac", True)),
-            keep_language_region=getattr(config, "backend", None) in _REGION_AWARE_BACKENDS,
+            # A backend whose language prompt resolves a region itself keeps the
+            # region; the declaration says which ones do, so a new backend does
+            # not have to be added to a list here.
+            keep_language_region=declared_capabilities(
+                getattr(config, "backend", ""), getattr(config, "asr_model", "")
+            ).resolves_language_region,
         )
     except ValueError as exc:
         await _reject_connection(websocket, str(exc))

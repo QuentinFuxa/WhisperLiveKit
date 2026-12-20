@@ -9,6 +9,8 @@ import copy
 import threading
 from typing import Optional
 
+from whisperlivekit.asr_capabilities import canonical_backend
+
 MAX_SESSION_CONTEXT_CHARS = 1000
 _PROMPT_BACKENDS = frozenset({
     "faster-whisper",
@@ -18,7 +20,7 @@ _PROMPT_BACKENDS = frozenset({
     "whisper",
 })
 _NON_PROMPT_BACKENDS = frozenset({
-    "nemotron-mlx-asr",
+    "mlx-audio-asr",
     "canary",
     "cohere",
     "funasr",
@@ -47,11 +49,12 @@ def normalize_session_context(context: Optional[str]) -> Optional[str]:
 
 
 def _backend_name(args, asr) -> str:
-    return str(
+    """The backend's name, with a legacy alias resolved to the backend it selects."""
+    return canonical_backend(str(
         getattr(asr, "backend_choice", None)
         or getattr(args, "backend", None)
         or asr.__class__.__name__
-    )
+    ))
 
 
 def supports_session_context(args, asr) -> bool:
