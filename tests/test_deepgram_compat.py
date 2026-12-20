@@ -1770,17 +1770,25 @@ async def test_handshake_disconnect_still_cleans_up_processor(monkeypatch):
     assert websocket.closed[0] == 1011
 
 
+NEMOTRON_MLX_MODEL = "mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("backend", "requested", "session_language"),
+    ("backend", "asr_model", "requested", "session_language"),
     [
-        ("faster-whisper", "en-US", "en"),
-        ("nemotron-mlx-asr", "en-GB", "en-GB"),
+        ("faster-whisper", "", "en-US", "en"),
+        # The region survives only for a backend whose language prompt resolves
+        # one; the declaration says which, and the model says for mlx-audio-asr.
+        ("nemotron-mlx-asr", NEMOTRON_MLX_MODEL, "en-GB", "en-GB"),
+        ("mlx-audio-asr", NEMOTRON_MLX_MODEL, "en-GB", "en-GB"),
+        ("mlx-audio-asr", "mlx-community/cohere-transcribe-2.0-nano-8bit", "en-GB", "en"),
     ],
 )
 async def test_session_language_keeps_the_region_only_for_backends_that_resolve_it(
     monkeypatch,
     backend,
+    asr_model,
     requested,
     session_language,
 ):
@@ -1801,7 +1809,7 @@ async def test_session_language_keeps_the_region_only_for_backends_that_resolve_
     await handle_deepgram_websocket(
         websocket,
         transcription_engine=object(),
-        config=SimpleNamespace(vac=True, backend=backend),
+        config=SimpleNamespace(vac=True, backend=backend, asr_model=asr_model),
     )
 
     assert DelayedFinalProcessor.instances[0].kwargs["language"] == session_language

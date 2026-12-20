@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
+from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
 
 logger = logging.getLogger(__name__)
@@ -499,12 +500,12 @@ class WyomingServer:
     """Wyoming TCP listener sharing one TranscriptionEngine."""
 
     def __init__(self, engine: Any, config: Any):
-        from whisperlivekit.deepgram_compat import _REGION_AWARE_BACKENDS
-
         self.engine = engine
         self.config = config
         self.languages = supported_languages(config)
-        self.keep_region = getattr(config, "backend", None) in _REGION_AWARE_BACKENDS
+        self.keep_region = declared_capabilities(
+            getattr(config, "backend", ""), getattr(config, "asr_model", "")
+        ).resolves_language_region
         self.info = build_info(config, self.languages)
         self.max_connections = int(getattr(config, "max_concurrent_sessions", 64))
         self.connections: set[asyncio.Task] = set()

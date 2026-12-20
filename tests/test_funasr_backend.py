@@ -5,12 +5,19 @@ import pytest
 from whisperlivekit.config import WhisperLiveKitConfig
 
 
-def test_funasr_config_normalizes_to_localagreement(caplog):
+def test_funasr_config_takes_its_policy_from_the_declaration(caplog):
+    """SenseVoiceSmall commits whole windows, so LocalAgreement is its only policy.
+
+    The declaration (``asr_capabilities``) is what says so, so the config applies
+    the policy instead of warning that it overrode the run's request."""
+    from whisperlivekit.asr_capabilities import declared_capabilities
+
     with caplog.at_level(logging.WARNING, logger="whisperlivekit.config"):
         config = WhisperLiveKitConfig(backend="funasr")
 
+    assert declared_capabilities("funasr").requires_local_agreement is True
     assert config.backend_policy == "localagreement"
-    assert "requires LocalAgreement" in caplog.text
+    assert "requires LocalAgreement" not in caplog.text
 
 
 @pytest.mark.parametrize("language", ["auto", "zh", "yue", "en", "ja", "ko"])
