@@ -529,7 +529,7 @@ def format_transcript(front: Any, fmt: str, duration: float, language: Optional[
     lines = [line for line in (front.lines if front else []) if line.speaker != -2 and line.text]
     tail = " ".join(((front.buffer_diarization + front.buffer_transcription) if front else "").split())
     if fmt in ("srt", "vtt"):
-        return _format_subtitle(TestState.from_front_data(front) if front else TestState(), fmt)
+        return _format_subtitle(TestState.from_front_data(front) if front else TestState(), fmt, duration)
     if fmt == "text":
         if diarized:
             rows = [f"Speaker {_speaker(line)}: {line.text.strip()}" for line in lines]

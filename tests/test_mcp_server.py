@@ -246,6 +246,20 @@ async def test_transcribe_file_formats(tmp_path, fmt):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fmt", ["srt", "vtt"])
+async def test_transcribe_file_subtitles_keep_text_without_finalized_lines(tmp_path, fmt):
+    # A short clip can end with only buffered text; the CLI already turns it into one cue
+    audio = tmp_path / "short.wav"
+    _write_wav(audio, seconds=1.0)
+    service = _service(tmp_path, ScriptedProcessor([], _front(buffer=" hello world ")))
+
+    out = await service.transcribe_file(str(audio), "en", fmt)
+
+    sep = "," if fmt == "srt" else "."
+    assert f"00:00:00{sep}000 --> 00:00:01{sep}000\nhello world\n" in out
+
+
+@pytest.mark.asyncio
 async def test_transcribe_file_rejects_bad_requests_before_loading_a_model(tmp_path):
     audio = tmp_path / "talk.wav"
     _write_wav(audio)

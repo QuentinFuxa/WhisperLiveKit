@@ -202,7 +202,7 @@ class BenchmarkReport:
                 "source_end_lag_s": "EOF completion minus nominal source duration / feed speed; includes feed backlog",
                 "rss_peak_bytes": "largest process RSS sampled every 50 ms, including startup; not an exact high-water mark",
                 "mlx_peak_bytes": "MLX allocator peak since per-sample reset; separate from RSS, do not add them",
-                "quality": "NFC, lowercase, punctuation-normalized WER; Chinese uses CER with whitespace removed",
+                "quality": "NFC, lowercase, punctuation-normalized WER with in-word U+2019 mapped to ASCII apostrophe; Chinese uses CER with whitespace removed",
                 "chrf": "per-row chrF: sacrebleu's CHRF(char_order=6, word_order=0, beta=2) for the translation against the same sentence_id's reference in the target language, whitespace removed and case and punctuation kept; a reference with an empty translation is a 0% measurement, and null means the row was not scored at all (no reference for the target language, or the row already speaks it)",
                 "corpus_chrf_by_pair": "the report's chrF, keyed by source->target language: character n-gram counts summed over that pair's scored rows, scored once as sacrebleu scores a corpus; n_rows counts the rows that entered, n_unscored the rows with that target language that contributed nothing",
                 "avg_chrf": "unweighted mean of the per-row chrf values, kept for inspection only; it overweights short rows and mixes source languages, and is not corpus chrF",

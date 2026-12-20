@@ -93,7 +93,9 @@ Summary p95 values pool the retained per-excerpt measurements using linear
 interpolation. ASR-call p95 remains a different measure: the last 4096 inference
 calls per excerpt, never an average presented as a global percentile. English
 and French use normalized word error rate; Chinese uses character error rate
-with whitespace removed. Text normalization is recorded in the report.
+with whitespace removed. In WER, `I'm` and `I’m` count as the same single
+word: a right single quotation mark between word characters is normalized
+to a straight apostrophe. Text normalization is recorded in the report.
 
 Failures and timeouts remain visible, keep their partial hypothesis, and have
 null quality scores. Translation errors also invalidate a measured sample.

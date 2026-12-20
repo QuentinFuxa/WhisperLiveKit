@@ -1344,7 +1344,12 @@ def cmd_run(args: list):
     parser.add_argument("model", nargs="?", default=None,
                         help="Model spec (e.g., voxtral, large-v3, faster-whisper:base)")
 
-    parsed, extra_args = parser.parse_known_args(args)
+    if "--help" in args or "-h" in args:
+        parser.parse_args(["--help"])
+    # Only a leading positional argument can be a model, not a server option's value.
+    model_args = args[:1] if args and not args[0].startswith("-") else []
+    parsed = parser.parse_args(model_args)
+    extra_args = args[len(model_args):]
 
     backend_flag = None
     model_flag = None

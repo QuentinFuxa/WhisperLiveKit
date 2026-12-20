@@ -65,6 +65,14 @@ try:
 except (ImportError, Exception):
     pass
 
+try:
+    import qwen_asr  # noqa: F401
+
+    from whisperlivekit.qwen3_streaming import Qwen3StreamingASR  # noqa: F401
+    AVAILABLE_BACKENDS.append("qwen3-streaming")
+except (ImportError, Exception):
+    pass
+
 BACKEND_CONFIG = {
     "whisper": {"model_size": "tiny", "lan": "en"},
     "cohere": {"backend": "cohere", "model_size": "nano", "lan": "en"},
@@ -72,6 +80,8 @@ BACKEND_CONFIG = {
     "voxtral-hf": {"backend": "voxtral", "lan": "en"},
     "qwen3-vllm": {"backend": "qwen3-vllm", "lan": "en"},
     "qwen3-vllm-metal": {"backend": "qwen3-vllm-metal", "model_size": "0.6b", "lan": "en"},
+    # Device and dtype stay on auto: float16 on MPS is the configuration users get.
+    "qwen3-streaming": {"backend": "qwen3-streaming", "model_size": "0.6b", "lan": "en"},
 }
 
 # Voxtral backends flush all words at once with proportionally-distributed
