@@ -173,6 +173,19 @@ def test_wer_preserves_edit_breakdown(reference, hypothesis, edits):
     assert result["wer"] == pytest.approx(sum(edits) / len(reference.split()))
 
 
+@pytest.mark.parametrize("reference, hypothesis", [
+    ("I’m here", "I'm here"),
+    ("L'été arrive", "L’été arrive"),
+    ("‘Bonjour’ Paul", "Bonjour Paul"),
+])
+def test_wer_keeps_contractions_together_without_changing_quoted_words(reference, hypothesis):
+    from whisperlivekit.metrics import compute_wer
+
+    result = compute_wer(reference, hypothesis)
+    assert result["wer"] == 0
+    assert result["ref_words"] == result["hyp_words"] == 2
+
+
 def test_chrf_matches_sacrebleu_on_pinned_inputs():
     """chrF is sacrebleu's CHRF(char_order=6, word_order=0, beta=2), value for value.
 
