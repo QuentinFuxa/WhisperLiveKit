@@ -80,10 +80,8 @@ wlk --backend qwen3-streaming --language en
 ```
 
 Notes:
-- On Apple Silicon, if `qwen3-asr-causal==0.1.0` repeats a single token,
-  pass `--qwen3-streaming-dtype float32` to the server. The
-  [decoder fix](https://github.com/QuentinFuxa/Qwen3-ASR-causal/pull/1)
-  is included in the repository's pinned submodule.
+- Runs on the Qwen3-ASR implementation built into Transformers 5.13 and later,
+  through `qwen3-asr-causal` 0.2. The `qwen-asr` package is no longer used.
 - An explicit `--language` is required (automatic detection switches language
   mid-stream on accented audio).
 - Word timestamps are interpolated estimates. `--backend qwen3-vllm`
