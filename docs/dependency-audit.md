@@ -29,6 +29,15 @@ Ten stay open, none of them caused by the Qwen model code:
 | setuptools (2) | 80.10.2, 81.0.0, 84.0.0 | vLLM 0.33 to 0.35 still require setuptools below 81. The rest is unchanged from November. |
 | Hydra (2), Lightning (1), fsspec (1) | 1.3.2, 2.4.0, 2025.12.0 | NeMo 3.0.0. NeMo 3.1.0 requires Hydra 1.3.8 and Lightning 2.6.6 or later; that upgrade was not tried here. |
 
+Two alerts opened on 22 December 2026 and also stay open:
+
+- Transformers below 5.25.0 (GHSA-p9cj-vqc4-6qf6, high): `transformers serve`
+  can be made to load arbitrary models. The `qwen3-vllm` graph on Linux locks
+  5.20.2, because vLLM 0.33 requires Transformers below 5.21. WLK never starts
+  that server. vLLM 0.35 accepts 5.25, but it removed the internal modules that
+  the causal decoder modes patch, so moving to it needs a port first.
+- Pillow up to 13.0.0 (GHSA-rr9w-vmjp-9cg9, medium): no fixed release yet.
+
 One package gets worse. vLLM 0.33 and later require orjson, and its latest
 release, 3.13.0, has four advisories without a fix (GHSA-8w9h-qcf8-jg86,
 GHSA-gxwc-9pfr-x84p, GHSA-xx49-6mph-j9xm, GHSA-x24x-6cph-g679). Dependabot did
