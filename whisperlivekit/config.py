@@ -51,6 +51,28 @@ def _resolve_mlx_audio_selection(backend, asr_model, legacy_models):
     return MLX_AUDIO_BACKEND, resolved
 
 
+# The ASR backends ``TranscriptionEngine`` can select. SimulStreaming loads Whisper
+# for a name it does not know, so every CLI takes its choices from here and
+# ``WhisperLiveKitConfig`` rejects any other name.
+ASR_BACKENDS = (
+    "auto",
+    "mlx-whisper",
+    "faster-whisper",
+    "whisper",
+    "openai-api",
+    "funasr",
+    "cohere",
+    "voxtral",
+    "voxtral-mlx",
+    MLX_AUDIO_BACKEND,
+    *MLX_AUDIO_BACKEND_ALIASES,
+    "qwen3-vllm",
+    "qwen3-vllm-metal",
+    "qwen3-streaming",
+    "mlx-qwen3-asr",
+    "canary",
+)
+
 # The MT backends ``TranscriptionEngine`` routes to a path of their own: alignatt
 # over its sidecar, mlx-llm-mt and its hunyuan-mlx alias in process, nllb in
 # process through nllw. Any other name falls through to the nllb branch, so it is
@@ -278,6 +300,11 @@ class WhisperLiveKitConfig:
     asr_model: str = ""
 
     def __post_init__(self):
+        self.backend = self.backend or "auto"
+        if self.backend not in ASR_BACKENDS:
+            raise ValueError(
+                f"backend {self.backend!r} is not one of: {', '.join(ASR_BACKENDS)}."
+            )
         self.backend, self.asr_model = _resolve_mlx_audio_selection(
             self.backend, self.asr_model,
             {
