@@ -20,7 +20,7 @@ import os
 import platform
 import sys
 
-from whisperlivekit.config import COHERE_FILES, COHERE_MODELS, TRANSLATION_BACKENDS
+from whisperlivekit.config import ASR_BACKENDS, COHERE_FILES, COHERE_MODELS, TRANSLATION_BACKENDS
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _subtitle_timestamp
 
 logger = logging.getLogger(__name__)
@@ -805,6 +805,13 @@ def cmd_pull(spec: str):
     return 0
 
 
+def _add_backend_cli_argument(parser):
+    parser.add_argument(
+        "--backend", default="auto", choices=list(ASR_BACKENDS), metavar="BACKEND",
+        help="ASR backend (default: auto). One of: %(choices)s",
+    )
+
+
 def _add_diarization_cli_arguments(parser):
     """Add the diarization options shared by in-process CLI commands."""
     parser.add_argument("--diarization", action="store_true", help="Enable speaker diarization")
@@ -866,7 +873,7 @@ def cmd_transcribe(args: list):
         description="Transcribe audio files offline using WhisperLiveKit.",
     )
     parser.add_argument("files", nargs="+", help="Audio files to transcribe")
-    parser.add_argument("--backend", default="auto", help="ASR backend (default: auto)")
+    _add_backend_cli_argument(parser)
     parser.add_argument("--model", default="base", dest="model_size", help="Model size (default: base)")
     parser.add_argument("--language", "--lan", default="auto", dest="lan", help="Language code (default: auto)")
     parser.add_argument("--format", default="text", choices=["text", "json", "srt", "vtt", "verbose_json"],
@@ -1043,8 +1050,7 @@ def cmd_bench(args: list):
         prog="wlk bench",
         description="Benchmark WhisperLiveKit on public test audio.",
     )
-    parser.add_argument("--backend", default="auto",
-                        help="ASR backend (default: auto-detect)")
+    _add_backend_cli_argument(parser)
     parser.add_argument("--model", default="base", dest="model_size",
                         help="Model size (default: base)")
     parser.add_argument("--languages", "--lan", default=None,
@@ -1183,7 +1189,7 @@ def cmd_listen(args: list):
         prog="wlk listen",
         description="Transcribe live microphone input in real-time.",
     )
-    parser.add_argument("--backend", default="auto", help="ASR backend (default: auto)")
+    _add_backend_cli_argument(parser)
     parser.add_argument("--model", default="base", dest="model_size", help="Model size (default: base)")
     parser.add_argument("--language", "--lan", default="auto", dest="lan", help="Language code (default: auto)")
     _add_diarization_cli_arguments(parser)
@@ -1565,7 +1571,7 @@ def cmd_diagnose(args: list):
     )
     parser.add_argument("file", nargs="?", default=None,
                         help="Audio file to diagnose (default: built-in test sample)")
-    parser.add_argument("--backend", default="auto", help="ASR backend (default: auto)")
+    _add_backend_cli_argument(parser)
     parser.add_argument("--model", default="base", dest="model_size", help="Model size (default: base)")
     parser.add_argument("--language", "--lan", default="auto", dest="lan", help="Language code (default: auto)")
     parser.add_argument("--speed", type=float, default=1.0,

@@ -1202,3 +1202,38 @@ def test_wlk_pull_requests_what_each_whisper_runtime_loads(tmp_path, monkeypatch
         runtime_repo, pulled_repo, runtime_checkpoint, pulled_checkpoint = requests
         assert pulled_repo == runtime_repo, size
         assert pulled_checkpoint == runtime_checkpoint, size
+
+
+# ---------------------------------------------------------------------------
+# ASR backend names
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command, args", [
+    ("cmd_transcribe", ["audio.wav"]),
+    ("cmd_listen", []),
+    ("cmd_bench", []),
+    ("cmd_diagnose", []),
+])
+def test_cli_rejects_an_unknown_asr_backend(command, args, capsys):
+    """SimulStreaming used to load Whisper for a misspelled backend and exit 0."""
+    from whisperlivekit import cli
+
+    with pytest.raises(SystemExit) as exc_info:
+        getattr(cli, command)([*args, "--backend", "nemotron-mlx"])
+
+    assert exc_info.value.code == 2
+    error = capsys.readouterr().err
+    assert "nemotron-mlx" in error
+    assert "nemotron-mlx-asr" in error
+
+
+def test_config_accepts_only_known_asr_backends():
+    from whisperlivekit.cli import BACKENDS
+    from whisperlivekit.config import ASR_BACKENDS, WhisperLiveKitConfig
+
+    with pytest.raises(ValueError, match="'nemotron-mlx' is not one of: auto, "):
+        WhisperLiveKitConfig.from_kwargs(backend="nemotron-mlx")
+    for name in ASR_BACKENDS:
+        WhisperLiveKitConfig(backend=name)
+    assert WhisperLiveKitConfig(backend=None).backend == "auto"
+    assert {entry["id"] for entry in BACKENDS} == set(ASR_BACKENDS) - {"auto"}
