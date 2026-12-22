@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 _NEMO_INSTALL_HINT = (
     "The Canary backend requires NeMo, which is not installed. Install it with:\n"
     '    pip install -e ".[canary]"\n'
-    "The Canary extra installs the supported NeMo 3.x line on Python 3.11-3.13."
+    "The Canary extra needs Python 3.12 or 3.13; on Python 3.11 it does not install NeMo."
 )
 
 

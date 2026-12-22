@@ -6,6 +6,30 @@ It also must not be dismissed merely because the default installation is safe.
 This review distinguishes installed code, reachable operations and blocked
 upgrades. No NVIDIA inference validation was available on the M5 host.
 
+## NeMo 3.1 (December 2026)
+
+The `canary` and `diarization-sortformer` extras move from NeMo 3.0.0 to 3.1.0,
+which requires Hydra 1.3.8 or later and Lightning 2.6.6 or later. The lock no
+longer contains Hydra 1.3.2, Lightning 2.4.0 or fsspec 2025.12.0, so four of
+the 57 advisories open on 2026-12-22 no longer match it: Hydra (2), Lightning
+(1) and fsspec (1).
+
+- NeMo 3.1 requires Python 3.12. On Python 3.11 both extras now install no
+  NeMo. Keeping NeMo 3.0.0 there would keep all four advisories open.
+- NeMo 3.1.0 pins the pre-release `lhotse==2.0.0a6`. uv 0.9 and 0.10 reject it
+  in `uv pip install` unless the extra names it, so both extras do.
+- The mlx-audio extras now install with the NeMo extras. Their four conflicts
+  came from Lightning 2.4.0's fsspec cap and are removed.
+- Sortformer needed a code change: NeMo 3.1 reads a new `spkcache_compressed`
+  field from the streaming state.
+- Outside the NeMo extras, the only version change per extra and platform is
+  pytorch-lightning 2.6.1 to 2.6.6 in the Diart graph on Python 3.12.
+
+Validated on macOS arm64 CPU only. NeMo 3.0.0 and 3.1.0 give the same Sortformer
+speaker decisions on 65 seconds of two-speaker audio (v2 and v2.1 checkpoints),
+the same AmberNet language, and the same Canary text and word timestamps on two
+short clips. Nothing was run on Linux or NVIDIA.
+
 ## Late November 2026 refresh
 
 Dependabot listed 96 open advisories on `uv.lock`. A lock refresh that keeps
@@ -143,8 +167,8 @@ graph constraint but requires Transformers 5, conflicting with Qwen ASR's
 | Qwen HF streaming | `qwen-asr==0.0.6` pins Transformers 4.57.6. The lock also contains Transformers 5.15.0 for compatible extras. | The 4.x branch remains affected by advisories for Trainer, model loading and chat-template saving. WLK uses ASR inference and does not expose Trainer or `save_pretrained` to clients. A Transformers 5 migration needs the upstream Qwen pin and runtime tests, not a forced lock override. |
 | Qwen CUDA/vLLM | vLLM 0.22.1 is behind fixes in 0.24 and 0.26. | WLK calls the in-process engine, not vLLM's public upload, derender, Anthropic or regex-output endpoints. Do not infer that the library is fully safe: engine/kernel issues need a compatible vLLM upgrade and NVIDIA validation. Keep this upgrade pending. |
 | Qwen Metal | Superseded in November 2026: vllm-metal and its CPU vLLM package are now both outside the WLK lock. | Record both versions when validating an installation. |
-| NeMo Canary/Sortformer | NeMo 3.0.0 pins `hydra-core>1.3,<=1.3.2` and Lightning `>2.2.1,<=2.4.0`. | Hydra's fix starts at 1.3.4. Updating it violates the upstream pin; forcing it requires a tested NeMo compatibility change. Keep the NVIDIA-dependent runtime update pending. |
-| FunASR | Its Hydra requirement is `>=1.3.2`, but the shared locked graph can retain 1.3.2 alongside NeMo-compatible combinations. | A targeted lock refresh does not fix all those combinations. Do not present a partially upgraded lock as a general remedy or pass untrusted model metadata to Hydra. |
+| NeMo Canary/Sortformer | NeMo 3.0.0 pins `hydra-core>1.3,<=1.3.2` and Lightning `>2.2.1,<=2.4.0`. | Hydra's fix starts at 1.3.4. Updating it violates the upstream pin; forcing it requires a tested NeMo compatibility change. Superseded in December 2026 by NeMo 3.1.0; NVIDIA validation is still pending. |
+| FunASR | Its Hydra requirement is `>=1.3.2`, but the shared locked graph can retain 1.3.2 alongside NeMo-compatible combinations. | A targeted lock refresh does not fix all those combinations. Superseded in December 2026: the lock only contains Hydra 1.3.8. Do not pass untrusted model metadata to Hydra. |
 | Diart | Its supported graph requires Torch `<2.9` and older Pyannote dependencies. | That conflicts with the fixes for the `unpack_sequence` and `lstm_cell` advisories. Keep the affected graph explicit; changing this bound needs Diart runtime validation rather than a global Torch upgrade. |
 
 Hydra's [advisory](https://github.com/advisories/GHSA-2cp2-2r3c-7p7r)
