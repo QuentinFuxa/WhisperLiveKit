@@ -446,6 +446,8 @@ wlk transcribe --model large-v3 --language fr *.wav # Multiple files
 wlk transcribe --output result.srt --format srt audio.wav
 ```
 
+With `--format verbose_json`, a single input produces one JSON object. Multiple inputs produce an array of objects in input order, both on stdout and with `--output`.
+
 ### `wlk bench`
 
 Benchmark speed (RTF) and accuracy (WER) on standard test audio.

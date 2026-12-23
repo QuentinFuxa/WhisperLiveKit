@@ -1024,6 +1024,39 @@ def test_verbose_json_fallback_creates_segment_when_text_has_no_lines():
     ]
 
 
+def test_cli_verbose_json_file_order(monkeypatch, tmp_path):
+    import json
+    import wave
+    from unittest.mock import MagicMock
+
+    from whisperlivekit import test_harness
+    from whisperlivekit.cli import cmd_transcribe
+
+    files = []
+    for seconds in (2, 1):
+        audio = tmp_path / f"{seconds}.wav"
+        with wave.open(str(audio), "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", ""))
+            wav.writeframes(bytes(32000 * seconds))
+        files.append(str(audio))
+
+    harness = MagicMock()
+    harness.return_value.__aenter__.return_value.finish.return_value = test_harness.TestState(
+        buffer_transcription="hello"
+    )
+    monkeypatch.setattr(test_harness, "TestHarness", harness)
+    output = tmp_path / "result.json"
+    args = ["--verbose", "--format", "verbose_json", "-o", str(output)]
+    cmd_transcribe([*args, files[0]])
+    single = json.loads(output.read_text())
+    assert single["duration"] == 2
+
+    cmd_transcribe([*args, *files])
+    batch = json.loads(output.read_text())
+    assert [item["duration"] for item in batch] == [2, 1]
+    assert batch[0] == single
+
+
 @pytest.mark.parametrize("fmt, separator", [("srt", ","), ("vtt", ".")])
 def test_cli_subtitles_keep_buffered_text_when_no_line_was_finalized(monkeypatch, tmp_path, fmt, separator):
     import wave

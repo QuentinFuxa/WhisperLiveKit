@@ -943,15 +943,15 @@ async def _transcribe_files(parsed):
         elif parsed.format == "json":
             results.append(json_module.dumps({"text": result.committed_text or result.text}))
         elif parsed.format == "verbose_json":
-            results.append(json_module.dumps(
-                _format_verbose_json_result(result, duration, parsed.lan),
-                indent=2,
-            ))
+            results.append(_format_verbose_json_result(result, duration, parsed.lan))
         elif parsed.format in ("srt", "vtt"):
             results.append(_format_subtitle(result, parsed.format, duration=duration))
 
     # Output
-    output_text = "\n".join(results)
+    if parsed.format == "verbose_json":
+        output_text = json_module.dumps(results[0] if len(results) == 1 else results, indent=2)
+    else:
+        output_text = "\n".join(results)
     if parsed.output:
         with open(parsed.output, "w") as f:
             f.write(output_text)
