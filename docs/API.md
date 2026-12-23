@@ -28,6 +28,8 @@ curl http://localhost:8000/v1/audio/transcriptions \
 | `response_format`        | string   | `"json"` | `json`, `verbose_json`, `diarized_json`, `text`, `srt`, `vtt` |
 | `timestamp_granularities`| array    | `null`   | Accepted for compatibility |
 
+A file from which ffmpeg can't decode any audio returns HTTP 400 with the reason.
+
 **Response formats:**
 
 `json` (default):
