@@ -274,10 +274,14 @@ class TokensAlignment:
         if not has_word:
             # Only whitespace so far: the word itself starts with this token.
             return False
+        if last_char in '。！？，、；」』）】》〉':
+            # No space follows these.
+            return True
         return last_char.isspace() or is_spaceless_char(last_char) or is_spaceless_char(text[0])
 
-    def _word_units(self) -> List[List[Union[ASRToken, Silence]]]:
-        """Group tokens into the units a speaker is assigned to.
+    @classmethod
+    def _word_units(cls, tokens: List[Union[ASRToken, Silence]]) -> List[List[Union[ASRToken, Silence]]]:
+        """Group tokens into words, the units a speaker is assigned to.
 
         A unit is one word. Backends that emit sub-word pieces spread a word
         over several tokens, and a speaker turn that falls between two pieces
@@ -290,12 +294,12 @@ class TokensAlignment:
         units: List[List[Union[ASRToken, Silence]]] = []
         last_char = ''
         has_word = False
-        for token in self.all_tokens:
+        for token in tokens:
             if token.is_silence():
                 units.append([token])
                 continue
             text = token.text or ''
-            if not units or units[-1][0].is_silence() or self._opens_word(text, last_char, has_word):
+            if not units or units[-1][0].is_silence() or cls._opens_word(text, last_char, has_word):
                 units.append([token])
                 last_char = text[-1:]
                 has_word = bool(text.strip())
@@ -368,6 +372,34 @@ class TokensAlignment:
         text = token.text.strip()
         return bool(text) and all(unicodedata.category(char).startswith('P') for char in text)
 
+    @classmethod
+    def _word_span(cls, unit: List[ASRToken]) -> Timed:
+        """Audio span of one word from ``_word_units``."""
+        # Punctuation carries the least reliable timestamp of a word, so
+        # the word is placed by its other tokens.
+        timed = [token for token in unit if not cls._is_punctuation_only(token)] or unit
+        return Timed(
+            start=min(token.start for token in timed),
+            end=max(token.end for token in timed),
+        )
+
+    @classmethod
+    def words(cls, tokens: List[ASRToken], sep: str) -> List[TimedText]:
+        """Whole words with their times.
+
+        With an empty ``sep`` the tokens carry their own spacing, so a word can
+        be spread over several of them. Otherwise every token is a word.
+        """
+        units = [[token] for token in tokens] if sep else cls._word_units(tokens)
+        words = []
+        for unit in units:
+            text = "".join(token.text or "" for token in unit).strip()
+            if text:
+                # A space sent ahead of a word can start long before it.
+                span = cls._word_span([token for token in unit if (token.text or "").strip()])
+                words.append(TimedText(start=span.start, end=span.end, text=text))
+        return words
+
     @staticmethod
     def _merge_adjacent_segments(segments: List[Segment]) -> List[Segment]:
         """Merge adjacent lines with the same speaker while retaining tokens."""
@@ -416,7 +448,7 @@ class TokensAlignment:
             pending_tokens = []
             pending_speaker = None
 
-        for unit in self._word_units():
+        for unit in self._word_units(self.all_tokens):
             if unit[0].is_silence():
                 # A boundary cannot overtake earlier speech that is still
                 # waiting for diarization. Keep the entire remaining suffix
@@ -436,13 +468,7 @@ class TokensAlignment:
                 pending_tokens.extend(unit)
                 continue
 
-            # Punctuation carries the least reliable timestamp of a word, so
-            # the word is placed by its other tokens.
-            timed = [token for token in unit if not self._is_punctuation_only(token)] or unit
-            span = Timed(
-                start=min(token.start for token in timed),
-                end=max(token.end for token in timed),
-            )
+            span = self._word_span(unit)
             if span.start < previous_start:
                 search_start = 0
             previous_start = span.start

@@ -255,6 +255,58 @@ def test_openai_rest_verbose_json_uses_real_asr_token_timestamps(monkeypatch):
     ]
 
 
+def test_openai_rest_verbose_json_returns_whole_words(monkeypatch):
+    """Under SimulStreaming, punctuation and the rest of a word are tokens of their own."""
+    from fastapi.testclient import TestClient
+
+    from whisperlivekit.config import WhisperLiveKitConfig
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+
+    basic_server = _import_basic_server(monkeypatch)
+    tokens = [
+        ASRToken(0.0, 0.4, " A"), ASRToken(0.4, 0.9, " plant"), ASRToken(0.9, 1.2, "able"),
+        ASRToken(1.2, 1.6, " seed"), ASRToken(1.6, 1.7, ","), ASRToken(1.7, 2.0, " $3"),
+        ASRToken(2.0, 2.4, ".50"), ASRToken(2.4, 2.5, "."),
+    ]
+
+    class Processor:
+        sep = ""
+
+        def __init__(self, **kwargs):
+            pass
+
+        async def create_tasks(self):
+            async def results():
+                yield FrontData(lines=[Segment.from_tokens(tokens)])
+            return results()
+
+        async def process_audio(self, data):
+            pass
+
+        async def cleanup(self):
+            pass
+
+    async def pcm(audio_bytes):
+        return bytes(32000 * 3)
+
+    monkeypatch.setattr(basic_server, "AudioProcessor", Processor)
+    monkeypatch.setattr(basic_server, "_convert_to_pcm", pcm)
+    client = TestClient(basic_server.create_app(WhisperLiveKitConfig()))
+    body = client.post(
+        "/v1/audio/transcriptions",
+        files={"file": ("a.wav", b"audio")},
+        data={"response_format": "verbose_json"},
+    ).json()
+
+    assert body["text"] == "A plantable seed, $3.50."
+    assert body["words"] == [
+        {"word": "A", "start": 0.0, "end": 0.4},
+        {"word": "plantable", "start": 0.4, "end": 1.2},
+        {"word": "seed,", "start": 1.2, "end": 1.6},
+        {"word": "$3.50.", "start": 1.7, "end": 2.4},
+    ]
+
+
 def test_openai_rest_verbose_json_falls_back_to_interpolation_without_tokens(monkeypatch):
     """When Segment.tokens is None, verbose_json falls back to interpolated timestamps."""
     from whisperlivekit.timed_objects import FrontData, Segment
