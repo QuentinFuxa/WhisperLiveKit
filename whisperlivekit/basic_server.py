@@ -2,7 +2,9 @@ import asyncio
 import hmac
 import logging
 import os
+import tempfile
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -299,22 +301,51 @@ _OPENAI_RESPONSE_FORMATS = frozenset({
 _MAX_AUDIO_BYTES = 512 * 1024 * 1024
 
 
+def _index_is_last(data: bytes) -> bool:
+    """Whether this is an MP4 or MOV file with its index (moov) after the audio (mdat)."""
+    offset = 0
+    for _ in range(16):  # only a few small boxes come before these two
+        size, box = int.from_bytes(data[offset:offset + 4], "big"), data[offset + 4:offset + 8]
+        if box in (b"moov", b"mdat"):
+            return box == b"mdat"
+        if size < 8:
+            break
+        offset += size
+    return False
+
+
 async def _convert_to_pcm(audio_bytes: bytes) -> bytes:
-    """Convert audio with bounded output and a reaped process on every exit."""
+    """Convert an uploaded file to 16 kHz mono PCM."""
+    if not _index_is_last(audio_bytes):
+        return await _run_ffmpeg("-i", "pipe:0", stdin=audio_bytes)
+    # ffmpeg has to seek to that index, which it can only do in a file. With -f mov, only
+    # its MP4 demuxer reads that file, whatever the upload contains.
+    folder = tempfile.TemporaryDirectory(prefix="wlk-", ignore_cleanup_errors=True)
+    copying = asyncio.create_task(asyncio.to_thread(Path(folder.name, "audio").write_bytes, audio_bytes))
+    try:
+        await asyncio.shield(copying)
+        return await _run_ffmpeg("-nostdin", "-f", "mov", "-i", "audio", cwd=folder.name)
+    finally:
+        await asyncio.gather(copying, return_exceptions=True)  # a running thread can't be cancelled
+        await asyncio.to_thread(folder.cleanup)
+
+
+async def _run_ffmpeg(*source: str, stdin: bytes = b"", cwd: Optional[str] = None) -> bytes:
+    """Decode a source with bounded output and a reaped process on every exit."""
     from fastapi import HTTPException
 
     proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-i", "pipe:0",
+        "ffmpeg", *source,
         "-f", "s16le", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
         "-loglevel", "error", "pipe:1",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE, cwd=cwd,
     )
 
     async def feed():
         try:
-            for offset in range(0, len(audio_bytes), 65536):
-                proc.stdin.write(audio_bytes[offset:offset + 65536])
+            for offset in range(0, len(stdin), 65536):
+                proc.stdin.write(stdin[offset:offset + 65536])
                 await proc.stdin.drain()
         except (BrokenPipeError, ConnectionResetError):
             pass  # ffmpeg's exit code and stderr explain an invalid input
@@ -338,7 +369,8 @@ async def _convert_to_pcm(audio_bytes: bytes) -> bytes:
         await feeder
         detail = await errors
         await proc.wait()
-        if proc.returncode != 0:
+        if proc.returncode != 0 or not pcm:
+            detail = detail or "no audio could be decoded"
             raise HTTPException(status_code=400, detail=f"Audio conversion failed: {detail}")
         return bytes(pcm)
     finally:
