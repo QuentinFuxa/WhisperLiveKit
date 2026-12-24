@@ -731,6 +731,28 @@ def test_ctranslate2_storage_view_list_converts_to_tensor():
     np.testing.assert_allclose(tensor.numpy(), np.stack([first, second]))
 
 
+def test_ctranslate2_gpu_storage_view_converts_to_tensor():
+    """CTranslate2 can run the encoder on a GPU that a CPU-only PyTorch cannot read."""
+    import torch
+
+    ctranslate2 = pytest.importorskip("ctranslate2")
+    from whisperlivekit.simul_whisper.simul_whisper import _encoder_features_to_tensor
+
+    # compute_type="auto" returns float16 on most GPUs.
+    data = np.arange(6, dtype=np.float16).reshape(1, 2, 3)
+
+    class GpuStorageView:
+        """Unreadable for NumPy and PyTorch until the real binding copies it."""
+
+        def to_device(self, device):
+            return ctranslate2.StorageView.from_array(data).to_device(device)
+
+    tensor = _encoder_features_to_tensor(GpuStorageView(), "cpu")
+
+    assert tensor.dtype == torch.float32
+    np.testing.assert_allclose(tensor.numpy(), data)
+
+
 def test_openai_api_asr_initializes_transcribe_kwargs_and_routes_tasks(monkeypatch):
     from whisperlivekit.local_agreement.backends import OpenaiApiASR
 
