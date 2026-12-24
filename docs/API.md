@@ -442,7 +442,9 @@ wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 
 ### `wlk transcribe`
 
-Transcribe audio files offline (no server needed). If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. When timed speech lines exist, only those lines are exported.
+Transcribe audio files offline (no server needed). If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. Otherwise the unstable buffered text is left out.
+
+With `--diarization`, the last words of a file can come after the last audio the diarization covered. They are added at the end of the text. In SRT, VTT and `verbose_json` they are one last cue or segment that runs to the end of the file, with `"speaker": null` in `verbose_json` because the speaker is unknown. A subtitle whose last cue already reaches the end of the file gets them in that cue.
 
 ```bash
 wlk transcribe audio.wav                          # Plain text output
