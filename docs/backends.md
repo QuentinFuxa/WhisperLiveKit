@@ -169,9 +169,9 @@ Notes:
   Silicon, NeMo's current restore path uses CPU; this backend does not enable
   MPS device placement. NeMo is a heavy dependency (torch, Lightning, and
   friends).
-- Supports WhisperLiveKit's Python range, 3.11 through 3.13. The `canary` extra
-  intentionally selects `nemo-toolkit[asr]>=3.0,<4`, the NeMo line validated
-  with Canary timestamps and Python 3.13.
+- Requires Python 3.12 or 3.13. The `canary` extra selects
+  `nemo-toolkit[asr]>=3.1,<4`, and NeMo 3.1 does not support Python 3.11, where
+  the extra installs no NeMo.
 - Explicit `--language <code>` skips language detection entirely. Tune detection
   with `--canary-lid-min-sec` (minimum audio before detecting) and
   `--canary-lid-min-conf` (confidence threshold to lock in the detected language).
