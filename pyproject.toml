@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
 dependencies = [
-    "fastapi>=0.141.1",
+    "fastapi>=0.136",
     "librosa",
     "soundfile",
     "uvicorn",
@@ -62,9 +62,7 @@ voxtral-mlx = [
     "mistral-common[audio]",
 ]
 # In-process MLX translation backend via mlx-lm (Hunyuan-MT as first config;
-# TranslateGemma etc. via the config registry). Requires mlx-lm>=0.32.2 which
-# pulls transformers>=5.7; conflicts with qwen3-asr-causal[streaming] which pins
-# transformers==4.57.6. Declare the conflict below; install only one.
+# TranslateGemma etc. via the config registry).
 # mlx-lm>=0.32.2 wants mlx>=0.32.2; the floor here is mlx-audio 0.6.10's
 # mlx>=0.32.4, so every MLX extra resolves on one mlx version.
 mlx-llm-mt = [
@@ -91,14 +89,14 @@ voxtral-hf = [
 # environment. Keeping the GitHub release wheel out of the lock lets Dependabot
 # resolve uv updates.
 qwen3-vllm-metal = [
-    "qwen3-asr-causal>=0.1.0",
+    "qwen3-asr-causal>=0.2.0",
     'mlx>=0.11.0; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
 qwen3-vllm = [
-    "qwen3-asr-causal[vllm]>=0.1.0",
+    "qwen3-asr-causal[vllm]>=0.2.0",
 ]
 qwen3-streaming = [
-    "qwen3-asr-causal[streaming]>=0.1.0",
+    "qwen3-asr-causal[streaming]>=0.2.0",
 ]
 listen = ["sounddevice>=0.4.6"]
 mcp = ["mcp>=2.3,<3"]
@@ -136,12 +134,6 @@ diarization-diart = [
 dev = ["rich>=14.3.3", "ruff>=0.16,<0.18"]
 
 [tool.uv]
-# qwen-asr lists gradio as a hard dependency, but only its demo script
-# imports it. qwen-asr also pins transformers==4.57.6, which keeps
-# huggingface-hub below 1.0; the gradio releases that accept that range
-# require pillow<13. Leaving gradio out lets every environment use one
-# current Pillow.
-exclude-dependencies = ["gradio"]
 # Resolve Diart's Python <3.13 dependency graph separately from Python 3.13.
 # Only lock the platforms Torch publishes wheels for. uv 0.13 (used by
 # Dependabot and the Docker images) rejects a fork that has no Torch wheel, and
@@ -159,10 +151,6 @@ environments = [
 # extras that do not really conflict. Declare one entry per conflicting pair
 # and never fold two pairs into one entry.
 conflicts = [
-    [
-        { extra = "cohere" },
-        { extra = "qwen3-streaming" },
-    ],
     [
         { extra = "cohere" },
         { extra = "qwen3-vllm" },
@@ -185,18 +173,10 @@ conflicts = [
     ],
     [
         { extra = "qwen3-vllm" },
-        { extra = "voxtral-hf" },
-    ],
-    [
-        { extra = "qwen3-vllm" },
         { extra = "diarization-diart" },
     ],
     [
         { extra = "qwen3-vllm" },
-        { extra = "qwen3-vllm-metal" },
-    ],
-    [
-        { extra = "qwen3-streaming" },
         { extra = "qwen3-vllm-metal" },
     ],
     [
@@ -212,10 +192,6 @@ conflicts = [
         { extra = "diarization-diart" },
     ],
     [
-        { extra = "qwen3-streaming" },
-        { extra = "voxtral-hf" },
-    ],
-    [
         { extra = "canary" },
         { extra = "voxtral-hf" },
     ],
@@ -225,23 +201,7 @@ conflicts = [
     ],
     [
         { extra = "mlx-llm-mt" },
-        { extra = "qwen3-streaming" },
-    ],
-    [
-        { extra = "mlx-llm-mt" },
-        { extra = "qwen3-vllm" },
-    ],
-    [
-        { extra = "mlx-llm-mt" },
         { extra = "qwen3-vllm-metal" },
-    ],
-    [
-        { extra = "mlx-qwen3-asr" },
-        { extra = "qwen3-streaming" },
-    ],
-    [
-        { extra = "mlx-qwen3-asr" },
-        { extra = "qwen3-vllm" },
     ],
     [
         { extra = "mlx-qwen3-asr" },
@@ -249,23 +209,7 @@ conflicts = [
     ],
     [
         { extra = "nemotron-mlx-asr" },
-        { extra = "qwen3-streaming" },
-    ],
-    [
-        { extra = "nemotron-mlx-asr" },
-        { extra = "qwen3-vllm" },
-    ],
-    [
-        { extra = "nemotron-mlx-asr" },
         { extra = "qwen3-vllm-metal" },
-    ],
-    [
-        { extra = "qwen3-streaming" },
-        { extra = "diarization-mlx-sortformer" },
-    ],
-    [
-        { extra = "qwen3-vllm" },
-        { extra = "diarization-mlx-sortformer" },
     ],
     [
         { extra = "qwen3-vllm-metal" },

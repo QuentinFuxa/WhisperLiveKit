@@ -6,6 +6,74 @@ It also must not be dismissed merely because the default installation is safe.
 This review distinguishes installed code, reachable operations and blocked
 upgrades. No NVIDIA inference validation was available on the M5 host.
 
+## Late December 2026: Qwen without qwen-asr
+
+`qwen3-asr-causal` 0.2 runs on the Qwen3-ASR implementation of Transformers 5
+and no longer depends on `qwen-asr`, whose exact pins (Transformers 4.57.6,
+Accelerate 1.12.0) blocked every newer vLLM. Compared alert by alert against
+the new lock, 45 of the 55 advisories open on 21 December 2026 no longer match
+any locked version:
+
+| Package (alerts) | Before | After |
+|---|---|---|
+| vLLM (38) | 0.22.1 | 0.33.0. Every advisory is fixed in 0.32 or earlier. |
+| Transformers (5) | 4.57.6, 5.27.1 | 5.20.2 with vLLM, 5.27.1 elsewhere |
+| Accelerate (1) | 1.12.0, 1.16.0 | 1.16.0. The affected range stops at 1.14.0. |
+| DiskCache (1) | 5.6.3 | Not in the lock. vLLM no longer requires it. |
+
+Ten stay open, none of them caused by the Qwen model code:
+
+| Package (alerts) | Affected locked version | Held by |
+|---|---|---|
+| Torch (4) | 2.8.0 (all four), 2.11.0 (`torch.jit.script`) | The Diart extra pins Torch below 2.9. 2.11.0 remains in the `cu129`, macOS and Windows graphs. |
+| setuptools (2) | 80.10.2, 81.0.0, 84.0.0 | vLLM 0.33 to 0.35 still require setuptools below 81. The rest is unchanged from November. |
+| Hydra (2), Lightning (1), fsspec (1) | 1.3.2, 2.4.0, 2025.12.0 | NeMo 3.0.0. NeMo 3.1.0 requires Hydra 1.3.8 and Lightning 2.6.6 or later; that upgrade was not tried here. |
+
+Two alerts opened on 22 December 2026 and also stay open:
+
+- Transformers below 5.25.0 (GHSA-p9cj-vqc4-6qf6, high): `transformers serve`
+  can be made to load arbitrary models. The `qwen3-vllm` graph on Linux locks
+  5.20.2, because vLLM 0.33 requires Transformers below 5.21. WLK never starts
+  that server. vLLM 0.35 accepts 5.25, but it removed the internal modules that
+  the causal decoder modes patch, so moving to it needs a port first.
+- Pillow up to 13.0.0 (GHSA-rr9w-vmjp-9cg9, medium): no fixed release yet.
+
+One package gets worse. vLLM 0.33 and later require orjson, and its latest
+release, 3.13.0, has four advisories without a fix (GHSA-8w9h-qcf8-jg86,
+GHSA-gxwc-9pfr-x84p, GHSA-xx49-6mph-j9xm, GHSA-x24x-6cph-g679). Dependabot did
+not list them when this was written. vLLM calls orjson in its HTTP server
+helpers and in one KV-transfer metadata server, neither of which WLK runs.
+vLLM 0.32 does not need orjson, but its CPU build fails on macOS in vLLM's own
+kernels, so it could not be tested here.
+
+Other effects of the change:
+
+- `qwen3-vllm` is limited to vLLM 0.33 because the causal decoder modes patch
+  vLLM internals.
+- Every vLLM release from 0.32 requires FastAPI below 0.137, so the base
+  requirement goes from `fastapi>=0.141.1` to `>=0.136`. Only the `qwen3-vllm`
+  graph resolves to 0.136.3; the others keep 0.168.3. The Starlette floor is
+  unchanged.
+- vLLM pins Torch exactly, and uv shares that choice with the other Linux
+  graphs: they move from Torch 2.11.0 to 2.14.0, as they followed vLLM 0.22
+  before. Torchaudio stays at 2.11.0, which supports later Torch releases.
+  `cu129`, macOS and Windows stay on Torch 2.11.0.
+- `cu129` on Linux aarch64 resolves to 2.11.0+cu129 (a CUDA 12.9 build) again
+  instead of the PyPI CUDA 13 build.
+- Twelve extra conflicts that only existed because of the 4.57.6 pin are gone.
+  `qwen3-streaming` can be installed with `cohere`, `voxtral-hf` and the MLX
+  extras. This was checked by the resolver, not by running the combinations.
+- `gradio` no longer needs to be excluded from the lock.
+
+Validation on macOS arm64: streaming transcripts of `qwen3-streaming` are
+identical before and after on the same audio (694 of 694 chunk events, causal
+and windowed modes, MPS float16 and CPU float32). The four `qwen3-vllm` decoder
+modes transcribe a short clip on the vLLM 0.33.0 CPU build.
+
+**No NVIDIA validation was done.** CUDA graphs, bfloat16, the forked engine
+process of `vllm-live`, concurrent sessions, memory use and speed on vLLM 0.33
+are untested. Validate them before releasing the `qwen3-vllm` extra.
+
 ## Late November 2026 refresh
 
 Dependabot listed 96 open advisories on `uv.lock`. A lock refresh that keeps
@@ -133,15 +201,16 @@ containing an older transitive setuptools is not the package build environment.
 The runtime upgrade is blocked separately: the Qwen-compatible vLLM graph
 requires setuptools below 81 on Python 3.12 and later. vLLM 0.24 removes that
 graph constraint but requires Transformers 5, conflicting with Qwen ASR's
-4.57.6 pin. Keep this pending with the Qwen/vLLM migration.
+4.57.6 pin. Superseded in December 2026: the migration is done, but vLLM 0.32
+and later require setuptools below 81 again.
 
 ### Backend-specific findings
 
 | Environment | Finding | Disposition |
 |---|---|---|
 | Default Whisper and local MLX MT | Model paths are startup configuration; HTTP uploads are decoded as audio. The server does not load a checkpoint supplied by a session. | Explicit weights-only loading and minimum Torch above apply. Use trusted model artifacts. |
-| Qwen HF streaming | `qwen-asr==0.0.6` pins Transformers 4.57.6. The lock also contains Transformers 5.15.0 for compatible extras. | The 4.x branch remains affected by advisories for Trainer, model loading and chat-template saving. WLK uses ASR inference and does not expose Trainer or `save_pretrained` to clients. A Transformers 5 migration needs the upstream Qwen pin and runtime tests, not a forced lock override. |
-| Qwen CUDA/vLLM | vLLM 0.22.1 is behind fixes in 0.24 and 0.26. | WLK calls the in-process engine, not vLLM's public upload, derender, Anthropic or regex-output endpoints. Do not infer that the library is fully safe: engine/kernel issues need a compatible vLLM upgrade and NVIDIA validation. Keep this upgrade pending. |
+| Qwen HF streaming | Superseded in December 2026: the graph uses Transformers 5.27.1, without `qwen-asr`. | Outside every open Transformers advisory range. |
+| Qwen CUDA/vLLM | Superseded in December 2026: vLLM 0.33.0 has the fixes for every open vLLM advisory. | WLK calls the in-process engine, not vLLM's HTTP endpoints. NVIDIA validation is still needed. |
 | Qwen Metal | Superseded in November 2026: vllm-metal and its CPU vLLM package are now both outside the WLK lock. | Record both versions when validating an installation. |
 | NeMo Canary/Sortformer | NeMo 3.0.0 pins `hydra-core>1.3,<=1.3.2` and Lightning `>2.2.1,<=2.4.0`. | Hydra's fix starts at 1.3.4. Updating it violates the upstream pin; forcing it requires a tested NeMo compatibility change. Keep the NVIDIA-dependent runtime update pending. |
 | FunASR | Its Hydra requirement is `>=1.3.2`, but the shared locked graph can retain 1.3.2 alongside NeMo-compatible combinations. | A targeted lock refresh does not fix all those combinations. Do not present a partially upgraded lock as a general remedy or pass untrusted model metadata to Hydra. |

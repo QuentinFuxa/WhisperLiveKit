@@ -66,7 +66,7 @@ except (ImportError, Exception):
     pass
 
 try:
-    import qwen_asr  # noqa: F401
+    from transformers import Qwen3ASRConfig  # noqa: F401
 
     from whisperlivekit.qwen3_streaming import Qwen3StreamingASR  # noqa: F401
     AVAILABLE_BACKENDS.append("qwen3-streaming")

@@ -157,7 +157,7 @@ uv sync --extra cu129 --extra voxtral-hf --extra translation
 uv sync --extra qwen3-vllm
 ```
 
-`qwen3-vllm` uses vLLM's CUDA wheel stack and must be installed in a separate environment from `cu129`. Several heavy extras (`voxtral-hf`, `qwen3-vllm-metal`, and the vLLM stacks) intentionally conflict with one another and must be installed in separate environments; the authoritative list is `[tool.uv].conflicts` in `pyproject.toml`. The `canary` extra conflicts with `voxtral-hf` and `qwen3-vllm-metal`, but is compatible with `diarization-sortformer` (both pull `nemo-toolkit[asr]`).
+`qwen3-vllm` uses vLLM's CUDA wheel stack and must be installed in a separate environment from `cu129`. Several other extras (`qwen3-vllm-metal`, `diarization-diart` and the NeMo ones among them) conflict with some of the rest and need separate environments; the authoritative list is `[tool.uv].conflicts` in `pyproject.toml`. The `canary` extra conflicts with `voxtral-hf` and `qwen3-vllm-metal`, but is compatible with `diarization-sortformer` (both pull `nemo-toolkit[asr]`).
 
 See **Parameters & Configuration** below on how to use them.
 
@@ -473,9 +473,9 @@ is a conversion of `nvidia/diar_streaming_sortformer_4spk-v2.1`. Its model card
 declares no license of its own; the upstream v2.1 weights are distributed under
 the NVIDIA Open Model License linked above. The extra uses the same mlx-audio
 range as `nemotron-mlx-asr`, so both install together, and has the same
-conflicts (`qwen3-streaming`, `qwen3-vllm`, `qwen3-vllm-metal`, and the NeMo
-extras `canary` and `diarization-sortformer`). It also installs alongside
-`mlx-qwen3-asr`.
+conflicts (`qwen3-vllm-metal`, and the NeMo extras `canary` and
+`diarization-sortformer`). It also installs alongside `mlx-qwen3-asr` and
+`qwen3-streaming`.
 `--sortformer-max-speakers` applies the same arrival-order cap.
 
 | Canary backend options (only used with `--backend canary`) | Description | Default |
