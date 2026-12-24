@@ -836,3 +836,33 @@ async def test_segment_backend_buffer_before_first_asr_line_is_ignored(tmp_path,
     assert result.translation == ""
     assert result.chrf == 0
     assert result.first_translation_time_s is None
+
+
+@pytest.mark.parametrize("backend", ["mlx-audio-asr", "nemotron-mlx-asr", "cohere-mlx"])
+def test_mlx_audio_benchmark_languages(backend):
+    from whisperlivekit.benchmark.compat import backend_supports_language
+
+    assert backend_supports_language(backend, "ko")
+    assert backend_supports_language(backend, "pl") == (backend == "cohere-mlx")
+    assert not backend_supports_language(backend, "ru")
+
+
+@pytest.mark.asyncio
+async def test_mlx_audio_benchmark_uses_configured_profile(tmp_path):
+    from whisperlivekit.benchmark.datasets import BenchmarkSample
+    from whisperlivekit.benchmark.runner import BenchmarkRunner
+
+    path = tmp_path / "silence.wav"
+    with wave.open(str(path), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(16000)
+        audio.writeframes(bytes(3200))
+    sample = BenchmarkSample("silence", str(path), "", .1, "pl", "clean")
+    runner = BenchmarkRunner(
+        backend="mlx-audio-asr", samples=[sample],
+        engine_kwargs=dict(asr_model="mlx-community/cohere-transcribe-2.0-nano-8bit",
+                           transcription=False, vac=False),
+    )
+    report = await runner.run()
+    assert report.results[0].status == "ok", report.results[0].error
