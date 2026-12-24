@@ -431,8 +431,14 @@ def _format_openai_response(front_data, response_format: str, language: Optional
     d = front_data.to_dict()
     lines = d.get("lines", [])
 
+    # Text left in a buffer when the stream ended, e.g. words after the last
+    # audio the diarization covered.
+    tail = " ".join((d.get("buffer_diarization", "") + d.get("buffer_transcription", "")).split())
+
     # Combine all speech text (exclude silence segments)
     text_parts = [l["text"] for l in lines if l.get("text") and l.get("speaker", 0) != -2]
+    if tail:
+        text_parts.append(tail)
     full_text = " ".join(text_parts).strip()
 
     if response_format == "text":
@@ -469,6 +475,9 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             # Match the diarized_json top-level transcript style by preserving
             # speaker turns in the combined text instead of flattening them.
             text_parts.append(f"{speaker}: {text}")
+        if tail:
+            # No speaker is known for this text, so it gets no segment.
+            text_parts.append(tail)
 
         return {
             "task": "transcribe",
@@ -502,6 +511,11 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             for line in lines
             if line.get("speaker") != -2 and line.get("text")
         ]
+
+    if tail:
+        # The buffers carry no timestamps: span the rest of the file.
+        start = seg_iter[-1][1] if seg_iter else 0.0
+        seg_iter.append((start, max(start, duration), tail, None))
 
     for start, end, text, real_tokens in seg_iter:
         segments.append({

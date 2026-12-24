@@ -99,6 +99,11 @@ When no speech is detected, the endpoint still returns the schema selected by
 where applicable. Text and SRT responses are empty, while VTT contains its
 `WEBVTT` header.
 
+Text can still be buffered when the file ends, such as words after the last
+audio the diarization covered. It is added at the end of `text`. In
+`verbose_json`, `srt` and `vtt` it is one last segment that runs to the end of
+the file. `diarized_json` has no segment for it, because its speaker is unknown.
+
 ### GET /v1/models
 
 List the currently loaded model.
