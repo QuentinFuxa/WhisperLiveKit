@@ -418,3 +418,40 @@ def test_diarization_lag_keeps_pause_behind_buffered_speech():
         tokens[1],
         tokens[3],
     ]
+
+
+@pytest.mark.asyncio
+async def test_words_after_a_long_pause_keep_their_stream_time():
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+
+    class ToneASR:
+        sep = " "
+        tokenizer = None
+        confidence_validation = False
+        buffer_trimming = "segment"
+        buffer_trimming_sec = 15.0
+
+        def transcribe(self, audio, init_prompt=""):
+            tone = np.flatnonzero(audio) / 16_000
+            return [ASRToken(tone[0], tone[-1], "word")]
+
+        def ts_words(self, result):
+            return result
+
+    processor = _boundary_processor()
+    processor.transcription = OnlineASRProcessor(ToneASR())
+    audio = np.zeros(2 * 16_000, dtype=np.float32)
+    audio[8_000:16_000] = 0.1  # one word from 0.5 to 1 s, then 1 s without words
+    for item in (
+        audio,
+        Silence(start=2.0, is_starting=True),
+        Silence(start=2.0, end=8.0, duration=6.0, has_ended=True),
+        audio,
+        Silence(start=10.0, is_starting=True),
+        SENTINEL,
+    ):
+        await processor.transcription_queue.put(item)
+
+    await processor.transcription_processor()
+
+    assert [token.start for token in processor.state.tokens] == pytest.approx([0.5, 8.5])

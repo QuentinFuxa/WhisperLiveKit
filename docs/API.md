@@ -28,6 +28,8 @@ curl http://localhost:8000/v1/audio/transcriptions \
 | `response_format`        | string   | `"json"` | `json`, `verbose_json`, `diarized_json`, `text`, `srt`, `vtt` |
 | `timestamp_granularities`| array    | `null`   | Accepted for compatibility |
 
+A file from which ffmpeg can't decode any audio returns HTTP 400 with the reason.
+
 **Response formats:**
 
 `json` (default):
@@ -96,6 +98,11 @@ When no speech is detected, the endpoint still returns the schema selected by
 `response_format`. JSON formats contain empty text and segment or word arrays
 where applicable. Text and SRT responses are empty, while VTT contains its
 `WEBVTT` header.
+
+Text can still be buffered when the file ends, such as words after the last
+audio the diarization covered. It is added at the end of `text`. In
+`verbose_json`, `srt` and `vtt` it is one last segment that runs to the end of
+the file. `diarized_json` has no segment for it, because its speaker is unknown.
 
 ### GET /v1/models
 
