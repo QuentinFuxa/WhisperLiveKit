@@ -724,10 +724,16 @@ async def create_transcription(
     if final_result is None:
         final_result = FrontData()
 
+    used_language = config.lan if language is None else language
+    if used_language in (None, "", "auto"):
+        used_language = next(
+            (line.detected_language for line in final_result.lines if line.detected_language), None
+        )
+
     result = _format_openai_response(
         final_result,
         response_format,
-        language,
+        used_language,
         duration,
         diarization_enabled=diarization_enabled,
     )

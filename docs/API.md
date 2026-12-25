@@ -58,6 +58,8 @@ A file from which ffmpeg can't decode any audio returns HTTP 400 with the reason
 }
 ```
 
+`language` is the one requested, or the server's `--language` when the request has none. With auto-detection it is the language the backend detected, or `unknown` if the backend doesn't report one.
+
 `diarized_json`:
 
 This format requires the server to be started with `--diarization`. Requests

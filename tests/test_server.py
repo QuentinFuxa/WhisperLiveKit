@@ -539,6 +539,57 @@ async def test_openai_rest_empty_result_uses_requested_formatter(
         assert response.body.decode() == expected_body
 
 
+@pytest.mark.parametrize(
+    "server, requested, detected, reported",
+    [
+        ("auto", None, "fr", "fr"),
+        (None, None, "fr", "fr"),
+        ("de", None, None, "de"),
+        ("de", "auto", "fr", "fr"),
+        ("de", "auto", None, "unknown"),
+        ("de", "es", "fr", "es"),
+    ],
+)
+def test_openai_rest_verbose_json_reports_the_language_used(monkeypatch, server, requested, detected, reported):
+    from fastapi.testclient import TestClient
+
+    from whisperlivekit.config import WhisperLiveKitConfig
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+
+    basic_server = _import_basic_server(monkeypatch)
+
+    class Processor:
+        def __init__(self, **kwargs):
+            pass
+
+        async def create_tasks(self):
+            async def results():
+                yield FrontData(lines=[
+                    Segment(start=0.0, end=1.0, speaker=-2),
+                    Segment.from_tokens([ASRToken(1.0, 2.0, "bonjour", detected_language=detected)]),
+                ])
+            return results()
+
+        async def process_audio(self, data):
+            pass
+
+        async def cleanup(self):
+            pass
+
+    async def pcm(audio_bytes):
+        return bytes(32000 * 2)
+
+    monkeypatch.setattr(basic_server, "AudioProcessor", Processor)
+    monkeypatch.setattr(basic_server, "_convert_to_pcm", pcm)
+    client = TestClient(basic_server.create_app(WhisperLiveKitConfig(lan=server)))
+    data = {"response_format": "verbose_json"}
+    if requested:
+        data["language"] = requested
+    body = client.post("/v1/audio/transcriptions", files={"file": ("a.wav", b"audio")}, data=data).json()
+
+    assert body["language"] == reported
+
+
 def test_openai_rest_json_includes_duration_usage(monkeypatch):
     basic_server = _import_basic_server(monkeypatch)
 
