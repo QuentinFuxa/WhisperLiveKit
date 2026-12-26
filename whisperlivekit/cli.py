@@ -22,6 +22,7 @@ import sys
 
 from whisperlivekit.config import ASR_BACKENDS, COHERE_FILES, COHERE_MODELS, TRANSLATION_BACKENDS
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _subtitle_timestamp
+from whisperlivekit.timed_objects import join_texts
 
 logger = logging.getLogger(__name__)
 
@@ -962,8 +963,7 @@ async def _transcribe_files(parsed):
 
 def _final_text(result) -> str:
     """Committed text, including words still waiting for a speaker, or the buffered text."""
-    parts = (result.committed_text, result.buffer_diarization.strip())
-    return " ".join(part for part in parts if part) or result.text
+    return join_texts((result.committed_text, result.buffer_diarization)) or result.text
 
 
 def _unattributed_segment(result, duration: float) -> tuple[float, float, str] | None:

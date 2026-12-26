@@ -21,7 +21,7 @@ import numpy as np
 
 from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
-from whisperlivekit.timed_objects import is_spaceless_char
+from whisperlivekit.timed_objects import join_texts
 
 logger = logging.getLogger(__name__)
 
@@ -315,13 +315,7 @@ def _transcript_text(front_data: Any) -> tuple[str, Optional[str]]:
     # Words after the last audio the diarization covered, then the unstable hypothesis.
     parts.append(getattr(front_data, "buffer_diarization", "") or "")
     parts.append(getattr(front_data, "buffer_transcription", "") or "")
-    text = ""
-    for part in parts:
-        # Most backends put the spacing in the text; add it where it is missing.
-        if text and part and part[0].isalnum() and not (is_spaceless_char(text[-1]) or is_spaceless_char(part[0])):
-            text += " "
-        text += part
-    return " ".join(text.split()), language
+    return join_texts(parts), language
 
 
 class _Connection:
