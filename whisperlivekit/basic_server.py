@@ -18,7 +18,7 @@ from whisperlivekit.caption_events import validate_event_log_path
 from whisperlivekit.config import WhisperLiveKitConfig, parse_cors_origins
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
 from whisperlivekit.session_limits import WebSocketSessionLimitMiddleware, deny_upgrade
-from whisperlivekit.timed_objects import FrontData
+from whisperlivekit.timed_objects import FrontData, join_texts
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _srt_timestamp
 
 logger = logging.getLogger(__name__)
@@ -433,13 +433,11 @@ def _format_openai_response(front_data, response_format: str, language: Optional
 
     # Text left in a buffer when the stream ended, e.g. words after the last
     # audio the diarization covered.
-    tail = " ".join((d.get("buffer_diarization", "") + d.get("buffer_transcription", "")).split())
+    tail = join_texts((d.get("buffer_diarization"), d.get("buffer_transcription")))
 
     # Combine all speech text (exclude silence segments)
     text_parts = [l["text"] for l in lines if l.get("text") and l.get("speaker", 0) != -2]
-    if tail:
-        text_parts.append(tail)
-    full_text = " ".join(text_parts).strip()
+    full_text = join_texts(text_parts + [tail])
 
     if response_format == "text":
         return full_text
@@ -474,7 +472,7 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             })
             # Match the diarized_json top-level transcript style by preserving
             # speaker turns in the combined text instead of flattening them.
-            text_parts.append(f"{speaker}: {text}")
+            text_parts.append(f"{speaker}: {text.strip()}")
         if tail:
             # No speaker is known for this text, so it gets no segment.
             text_parts.append(tail)

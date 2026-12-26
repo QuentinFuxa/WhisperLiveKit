@@ -316,6 +316,41 @@ def test_openai_rest_keeps_words_after_the_last_diarized_audio(monkeypatch):
     assert [segment["text"] for segment in diarized["segments"]] == ["Hello there"]
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "transcript"),
+    [
+        ([" Good", " morning", "."], [" Let", " us", " start", "."], "Good morning. Let us start."),
+        (["Good", " morning."], ["(laughs)", " Yes"], "Good morning. (laughs) Yes"),
+        (["こんにちは", "。"], ["元気", "です", "か", "。"], "こんにちは。元気ですか。"),
+    ],
+)
+def test_transcript_spacing_across_a_pause(monkeypatch, before, after, transcript):
+    """Whisper words carry their own leading space, so lines must not add a second one."""
+    from whisperlivekit.cli import _final_text
+    from whisperlivekit.mcp_server import format_transcript
+    from whisperlivekit.test_harness import TestState
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Silence, State
+    from whisperlivekit.tokens_alignment import TokensAlignment
+
+    basic_server = _import_basic_server(monkeypatch)
+    state = State(
+        new_tokens=[
+            *(ASRToken(start=i, end=i + 1, text=text) for i, text in enumerate(before)),
+            Silence(start=10, end=20, has_ended=True),
+            *(ASRToken(start=20 + i, end=21 + i, text=text) for i, text in enumerate(after)),
+        ],
+    )
+    alignment = TokensAlignment(state, SimpleNamespace(diarization=False), "")
+    alignment.update()
+    lines, _, _ = alignment.get_lines(audio_time=30)
+    front_data = FrontData(lines=lines)
+
+    assert basic_server._format_openai_response(front_data, "text", "en", 30) == transcript
+    assert basic_server._format_openai_response(front_data, "json", "en", 30)["text"] == transcript
+    assert json.loads(format_transcript(front_data, "json", 30, "en", False))["text"] == transcript
+    assert _final_text(TestState.from_front_data(front_data)) == transcript
+
+
 def test_openai_rest_keeps_text_without_finalized_lines(monkeypatch):
     from whisperlivekit.timed_objects import FrontData
 
