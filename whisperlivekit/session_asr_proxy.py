@@ -24,6 +24,7 @@ _NON_PROMPT_BACKENDS = frozenset({
     "canary",
     "cohere",
     "funasr",
+    "nemotron-onnx",
     "qwen3-streaming",
     "qwen3-vllm",
     "qwen3-vllm-metal",

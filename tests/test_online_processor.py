@@ -9,7 +9,7 @@ from whisperlivekit.online_processor import OnlineProcessor
 PROCESSORS = [
     ("whisperlivekit.simul_whisper.backend", "SimulStreamingOnlineProcessor"),
     ("whisperlivekit.local_agreement.online_asr", "OnlineASRProcessor"),
-    ("whisperlivekit.asr_mlx_audio", "MlxAudioRnnOnlineProcessor"),
+    ("whisperlivekit.transducer", "RnntOnlineProcessor"),
     ("whisperlivekit.asr_mlx_qwen3", "MlxQwen3AsrOnlineProcessor"),
     ("whisperlivekit.voxtral_mlx_asr", "VoxtralMLXOnlineProcessor"),
     ("whisperlivekit.voxtral_hf_streaming", "VoxtralHFStreamingOnlineProcessor"),

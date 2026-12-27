@@ -986,7 +986,7 @@ def build_parser():
         help="Encoder attention context of a Nemotron model, in 80 ms frames: "
              "LEFT RIGHT for Nemotron 3.5 (default 56 6), LEFT CHUNK RIGHT for "
              "Nemotron Unified (default 70 7 7, a latency of 1.12 s; 70 2 5 "
-             "lowers it to 0.56 s for more computation).",
+             "lowers it to 0.56 s for more computation). Also for --backend nemotron-onnx.",
     )
     mlx_audio_group.add_argument(
         "--cohere-mlx-model",

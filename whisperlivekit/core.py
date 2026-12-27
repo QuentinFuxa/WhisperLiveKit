@@ -180,6 +180,14 @@ class TranscriptionEngine:
                     **transcription_common_params, **qwen3_streaming_params
                 )
                 logger.info("Using Qwen3-ASR streaming (HF Transformers) backend")
+            elif config.backend == "nemotron-onnx":
+                from whisperlivekit.asr_onnx import OnnxNemotronASR
+                self.tokenizer = None
+                self.asr = OnnxNemotronASR(
+                    lan=config.lan, model_dir=config.asr_model,
+                    att_context=config.nemotron_mlx_asr_att_context,
+                )
+                logger.info("Using Nemotron Unified on the CPU (ONNX Runtime)")
             elif config.backend == "tinyasr":
                 from whisperlivekit.asr_tinyasr import TinyASR
                 self.tokenizer = None
@@ -538,6 +546,9 @@ def online_factory(args, asr, language=None, context=None):
     if backend == "qwen3-streaming":
         from whisperlivekit.qwen3_streaming import Qwen3StreamingOnlineProcessor
         return _ASRTokenNormalizer(Qwen3StreamingOnlineProcessor(asr))
+    if backend == "nemotron-onnx":
+        from whisperlivekit.transducer import RnntOnlineProcessor
+        return RnntOnlineProcessor(asr)
     if backend == "tinyasr":
         from whisperlivekit.asr_tinyasr import TinyASROnlineProcessor
         return TinyASROnlineProcessor(asr)
@@ -562,13 +573,13 @@ def online_factory(args, asr, language=None, context=None):
         return _ASRTokenNormalizer(Qwen3VLLMMetalOnlineProcessor(asr))
     if backend == "mlx-audio-asr":
         from whisperlivekit.asr_capabilities import COMMIT_TOKEN
-        from whisperlivekit.asr_mlx_audio import MlxAudioRnnOnlineProcessor
+        from whisperlivekit.transducer import RnntOnlineProcessor
 
         # The declaration, not the name, says what a commit is: a mid-stream
         # symbol stream is the RNNT loop's, a window belongs to LocalAgreement
         # (the generic path at the end of this factory).
         if asr.capabilities.commit_shape == COMMIT_TOKEN:
-            return MlxAudioRnnOnlineProcessor(asr)
+            return RnntOnlineProcessor(asr)
     if backend == "voxtral-mlx":
         from whisperlivekit.voxtral_mlx_asr import VoxtralMLXOnlineProcessor
         return VoxtralMLXOnlineProcessor(asr)

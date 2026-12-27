@@ -4,6 +4,7 @@ import logging
 from typing import Dict, List, Optional, Set
 
 from whisperlivekit.asr_capabilities import MLX_AUDIO_BACKEND, canonical_backend
+from whisperlivekit.asr_onnx import PROMPTS as NEMOTRON_UNIFIED_PROMPTS
 from whisperlivekit.asr_tinyasr import TINYASR_PACKS
 from whisperlivekit.backend_support import QWEN_LANGUAGES
 from whisperlivekit.config import COHERE_LANGUAGES, WhisperLiveKitConfig
@@ -28,6 +29,7 @@ BACKEND_LANGUAGES: Dict[str, Optional[Set[str]]] = {
     # tower is English-only, the windowed tower is multilingual).
     "funasr": {"zh", "yue", "en", "ja", "ko"},
     "cohere": set(COHERE_LANGUAGES),
+    "nemotron-onnx": {code.split("-")[0] for code in NEMOTRON_UNIFIED_PROMPTS},
     "tinyasr": set(TINYASR_PACKS),
 }
 
@@ -35,12 +37,19 @@ BACKEND_LANGUAGES: Dict[str, Optional[Set[str]]] = {
 def backend_supports_language(backend: str, language: str, engine_kwargs: Optional[dict] = None) -> bool:
     """Check if a backend supports a given language code."""
     if canonical_backend(backend) == MLX_AUDIO_BACKEND:
-        from whisperlivekit.asr_mlx_audio import COHERE_PROFILE, NEMOTRON_PROFILE, profile_for
+        from whisperlivekit.asr_mlx_audio import (
+            COHERE_PROFILE,
+            NEMOTRON_PROFILE,
+            UNIFIED_PROFILE,
+            profile_for,
+        )
 
         config = WhisperLiveKitConfig(backend=backend, **(engine_kwargs or {}))
         profile = profile_for(config.asr_model)
         if profile is COHERE_PROFILE:
             return language in COHERE_LANGUAGES
+        if profile is UNIFIED_PROFILE:
+            return language in BACKEND_LANGUAGES["nemotron-onnx"]
         if profile is not NEMOTRON_PROFILE:
             # Generic mlx-audio models handle the language prompt themselves.
             return True
