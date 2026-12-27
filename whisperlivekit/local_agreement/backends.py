@@ -9,7 +9,6 @@ import soundfile as sf
 
 from whisperlivekit.model_paths import detect_model_format, resolve_model_path
 from whisperlivekit.timed_objects import ASRToken, is_spaceless_char
-from whisperlivekit.whisper.transcribe import transcribe as whisper_transcribe
 
 logger = logging.getLogger(__name__)
 class ASRBase:
@@ -64,6 +63,8 @@ class WhisperASR(ASRBase):
         options.pop("vad", None)
         options.pop("vad_filter", None)
         language = self.original_language if self.original_language else None
+
+        from whisperlivekit.whisper.transcribe import transcribe as whisper_transcribe
 
         result = whisper_transcribe(
             self.model,
