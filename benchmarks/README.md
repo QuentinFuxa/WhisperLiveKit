@@ -95,7 +95,9 @@ calls per excerpt, never an average presented as a global percentile. English
 and French use normalized word error rate; Chinese uses character error rate
 with whitespace removed. In WER, `I'm` and `I’m` count as the same single
 word: a right single quotation mark between word characters is normalized
-to a straight apostrophe. Text normalization is recorded in the report.
+to a straight apostrophe. Outside words, straight and curly single quotes
+are punctuation, so `'Bonjour' Paul` and `Bonjour Paul` score identically.
+Text normalization is recorded in the report.
 
 Failures and timeouts remain visible, keep their partial hypothesis, and have
 null quality scores. Translation errors also invalidate a measured sample.
