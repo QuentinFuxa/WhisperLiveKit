@@ -93,7 +93,7 @@ def test_create_tokenizer_rejects_unknown_language_with_value_error():
             "The tribal chief called for 50 pieces.",
             ["The", "tribal", "chief", "called", "for", "5", "0", "pieces"],
             [
-                "The",
+                " The",
                 " tribal",
                 " chief",
                 " called",
@@ -116,7 +116,7 @@ def test_create_tokenizer_rejects_unknown_language_with_value_error():
         (
             "조금만 생각을 하면서 살면 편할 거야.",
             ["조금만", "생각을", "하면서", "살면", "편할", "거야"],
-            ["조금만", " 생각을", " 하면서", " 살면", " 편할", " 거야."],
+            [" 조금만", " 생각을", " 하면서", " 살면", " 편할", " 거야."],
         ),
     ],
 )
@@ -132,7 +132,8 @@ def test_funasr_tokens_reconstruct_postprocessed_text_exactly(
     tokens = asr.ts_words(result)
 
     assert [token.text for token in tokens] == expected_parts
-    assert "".join(token.text for token in tokens) == text
+    # The text opens with a space too: it may follow a trimmed buffer in its line.
+    assert "".join(token.text for token in tokens).lstrip() == text
     assert [(token.start, token.end) for token in tokens] == [
         (index / 10, (index + 1) / 10) for index in range(len(words))
     ]

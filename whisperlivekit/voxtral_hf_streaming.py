@@ -15,7 +15,7 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
-from whisperlivekit.timed_objects import ASRToken, Transcript
+from whisperlivekit.timed_objects import ASRToken, Transcript, spaced_word
 
 logger = logging.getLogger(__name__)
 
@@ -502,7 +502,7 @@ class VoxtralHFStreamingOnlineProcessor:
             start_time = self._pos_to_time(tok_start)
             end_time = self._pos_to_time(max(tok_end, tok_start + 1))
 
-            text_out = word if self._n_committed_words == 0 else " " + word
+            text_out = spaced_word(word)
             new_words.append(ASRToken(start=start_time, end=end_time, text=text_out))
             self._n_committed_words += 1
 
@@ -528,7 +528,7 @@ class VoxtralHFStreamingOnlineProcessor:
             start_time = self._pos_to_time(tok_start)
             end_time = self._pos_to_time(max(tok_end, tok_start + 1))
 
-            text_out = word if self._n_committed_words == 0 else " " + word
+            text_out = spaced_word(word)
             new_words.append(ASRToken(start=start_time, end=end_time, text=text_out))
             self._n_committed_words += 1
 

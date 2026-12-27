@@ -20,7 +20,7 @@ import mlx.core as mx
 import numpy as np
 from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy
 
-from whisperlivekit.timed_objects import ASRToken, Transcript
+from whisperlivekit.timed_objects import ASRToken, Transcript, spaced_word
 from whisperlivekit.voxtral_mlx.loader import DEFAULT_MODEL_ID, load_voxtral_model
 from whisperlivekit.voxtral_mlx.model import SlidingKVCache
 from whisperlivekit.voxtral_mlx.spectrogram import (
@@ -452,8 +452,7 @@ class VoxtralMLXOnlineProcessor:
             w = words[self._n_committed_words]
             idx = self._n_committed_words
             t0, t1 = self._word_time_range(idx, n_total)
-            label = w if idx == 0 else " " + w
-            tokens.append(ASRToken(start=t0, end=t1, text=label))
+            tokens.append(ASRToken(start=t0, end=t1, text=spaced_word(w)))
             self._n_committed_words += 1
 
         return tokens
@@ -470,8 +469,7 @@ class VoxtralMLXOnlineProcessor:
             w = words[self._n_committed_words]
             idx = self._n_committed_words
             t0, t1 = self._word_time_range(idx, n_total)
-            label = w if idx == 0 else " " + w
-            tokens.append(ASRToken(start=t0, end=t1, text=label))
+            tokens.append(ASRToken(start=t0, end=t1, text=spaced_word(w)))
             self._n_committed_words += 1
 
         return tokens

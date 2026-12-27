@@ -8,7 +8,7 @@ from whisperlivekit.config import WhisperLiveKitConfig
 from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
 from whisperlivekit.local_agreement.whisper_online import backend_factory
 from whisperlivekit.simul_whisper import SimulStreamingASR
-from whisperlivekit.timed_objects import ASRToken, TimedText
+from whisperlivekit.timed_objects import ASRToken, TimedText, spaced_word
 
 logger = logging.getLogger(__name__)
 
@@ -416,7 +416,7 @@ def _to_wlk_token(tok):
     return ASRToken(
         start=tok.start,
         end=tok.end,
-        text=tok.text or "",
+        text=spaced_word(tok.text or ""),
         speaker=getattr(tok, "speaker", -1),
         detected_language=getattr(tok, "detected_language", None),
         probability=getattr(tok, "probability", None),
