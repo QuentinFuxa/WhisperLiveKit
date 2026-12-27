@@ -370,7 +370,7 @@ def test_simulstreaming_new_speaker_returns_tokens_and_position():
 
     token = ASRToken(0.0, 2.5, "tail")
     processor = object.__new__(SimulStreamingOnlineProcessor)
-    processor.asr = SimpleNamespace(use_full_mlx=True)
+    processor.asr = SimpleNamespace()
     processor.process_iter = lambda is_last=False: ([token], 2.5)
     processor.model = FakeModel()
     processor._last_committed_end = 0.0

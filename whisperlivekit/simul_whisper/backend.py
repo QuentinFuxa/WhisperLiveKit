@@ -23,11 +23,9 @@ _WORD_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)*", re.UNICODE)
 
 HAS_MLX_WHISPER = mlx_backend_available(warn_on_missing=True)
 if HAS_MLX_WHISPER:
-    from .mlx import MLXAlignAtt
-    from .mlx_encoder import load_mlx_encoder, load_mlx_model, mlx_model_mapping
+    from .mlx_encoder import load_mlx_encoder, mlx_model_mapping
 else:
     mlx_model_mapping = {}
-    MLXAlignAtt = None
 HAS_FASTER_WHISPER = faster_backend_available(warn_on_missing=not HAS_MLX_WHISPER)
 if HAS_FASTER_WHISPER:
     from faster_whisper import WhisperModel
@@ -64,16 +62,12 @@ class SimulStreamingOnlineProcessor:
             self.model.state.tokenizer = asr.tokenizer
 
     def _create_alignatt(self):
-        """Create the AlignAtt decoder instance based on ASR mode."""
-        if self.asr.use_full_mlx and HAS_MLX_WHISPER:
-            return MLXAlignAtt(cfg=self.asr.cfg, mlx_model=self.asr.mlx_model)
-        else:
-            return AlignAtt(
-                cfg=self.asr.cfg,
-                loaded_model=self.asr.shared_model,
-                mlx_encoder=self.asr.mlx_encoder,
-                fw_encoder=self.asr.fw_encoder,
-            )
+        return AlignAtt(
+            cfg=self.asr.cfg,
+            loaded_model=self.asr.shared_model,
+            mlx_encoder=self.asr.mlx_encoder,
+            fw_encoder=self.asr.fw_encoder,
+        )
 
     def start_silence(self):
         tokens, processed_upto = self.process_iter(is_last=True)
@@ -94,10 +88,7 @@ class SimulStreamingOnlineProcessor:
         if not self._audio_since_boundary:
             return [], self.end
         padding_len = int(self.SAMPLING_RATE * self._CUT_PADDING_SECONDS)
-        if self.asr.use_full_mlx:
-            padding = np.zeros(padding_len, dtype=np.float32)
-        else:
-            padding = torch.zeros(padding_len)
+        padding = torch.zeros(padding_len)
         self.model.insert_audio(padding)
         tokens, processed_upto = self.process_iter(is_last=True)
         # The padding is not part of the stream: take it back out, so audio
@@ -126,10 +117,7 @@ class SimulStreamingOnlineProcessor:
         if not long_silence:
             gap_len = int(16000 * silence_duration)
             if gap_len > 0:
-                if self.asr.use_full_mlx:
-                    gap_silence = np.zeros(gap_len, dtype=np.float32)
-                else:
-                    gap_silence = torch.zeros(gap_len)
+                gap_silence = torch.zeros(gap_len)
                 self.model.insert_audio(gap_silence)
                 # The pause was decoded when it started, but a token held back
                 # then can be decoded now that silence follows it.
@@ -152,11 +140,7 @@ class SimulStreamingOnlineProcessor:
         """Append an audio chunk to be processed by SimulStreaming."""
         self.end = audio_stream_end_time
         self._audio_since_boundary = True
-        if self.asr.use_full_mlx:
-            self.model.insert_audio(audio)
-        else:
-            audio_tensor = torch.from_numpy(audio).float()
-            self.model.insert_audio(audio_tensor)
+        self.model.insert_audio(torch.from_numpy(audio).float())
 
     def new_speaker(
         self,
@@ -327,10 +311,6 @@ class SimulStreamingOnlineProcessor:
     def warmup(self, audio, init_prompt=""):
         """Warmup the SimulStreaming model."""
         try:
-            if self.asr.use_full_mlx:
-                # MLX mode: ensure numpy array
-                if hasattr(audio, 'numpy'):
-                    audio = audio.numpy()
             self.model.insert_audio(audio)
             self.model.infer(True)
             self.model.refresh_segment(complete=True)
@@ -340,7 +320,7 @@ class SimulStreamingOnlineProcessor:
 
     def __del__(self):
         gc.collect()
-        if not getattr(self.asr, 'use_full_mlx', True) and torch is not None:
+        if torch is not None:
             try:
                 torch.cuda.empty_cache()
             except Exception:
@@ -370,7 +350,6 @@ class SimulStreamingASR:
         self._resolved_decoder_model_path = None
         self._resolved_encoder_model_path = None
         self.encoder_backend = "whisper"
-        self.use_full_mlx = getattr(self, "use_full_mlx", False)
         preferred_backend = getattr(self, "backend", "auto")
         compatible_whisper_mlx, compatible_faster_whisper = True, True
 
@@ -385,7 +364,7 @@ class SimulStreamingASR:
                 self.model_path = str(resolved_decoder_path)
 
             decoder_model_info = detect_model_format(resolved_decoder_path)
-            if not self.use_full_mlx and not decoder_model_info.has_pytorch:
+            if not decoder_model_info.has_pytorch:
                 raise FileNotFoundError(
                     self._decoder_path_error(resolved_decoder_path, decoder_model_info)
                 )
@@ -420,13 +399,6 @@ class SimulStreamingASR:
         if self.encoder_backend == "whisper":
             self.disable_fast_encoder = True
 
-        # MLX full decoder disabled by default — MLXAlignAtt has known issues
-        # with token generation after punctuation. Users can opt-in with
-        # --use-full-mlx if they want to test it.
-        # if self.encoder_backend == "mlx-whisper" and platform.system() == "Darwin":
-        #     if not hasattr(self, '_full_mlx_disabled'):
-        #         self.use_full_mlx = True
-
         self.cfg = AlignAttConfig(
                 tokenizer_is_multilingual= is_multilingual,
                 segment_length=self.min_chunk_size,
@@ -450,24 +422,10 @@ class SimulStreamingASR:
         else:
             self.tokenizer = None
 
-        self.mlx_encoder, self.fw_encoder, self.mlx_model = None, None, None
+        self.mlx_encoder, self.fw_encoder = None, None
         self.shared_model = None
 
-        if self.use_full_mlx and HAS_MLX_WHISPER:
-            logger.info('MLX Whisper backend used.')
-            if self._resolved_encoder_model_path is not None:
-                mlx_model_path = str(self._resolved_encoder_model_path)
-            elif self._resolved_decoder_model_path is not None:
-                mlx_model_path = str(self._resolved_decoder_model_path)
-            else:
-                mlx_model_path = mlx_model_mapping.get(self.model_name)
-            if not mlx_model_path:
-                raise FileNotFoundError(
-                    f"MLX Whisper backend requested but no compatible weights found for model '{self.model_name}'."
-                )
-            self.mlx_model = load_mlx_model(path_or_hf_repo=mlx_model_path)
-            self._warmup_mlx_model()
-        elif self.encoder_backend == "mlx-whisper":
+        if self.encoder_backend == "mlx-whisper":
             # hybrid mode: mlx encoder + pytorch decoder
             logger.info('SimulStreaming will use MLX Whisper encoder with PyTorch decoder.')
             if self._resolved_encoder_model_path is not None:
@@ -532,18 +490,6 @@ class SimulStreamingASR:
                 "or provide --decoder-model-path <pytorch_dir> for the decoder."
             )
         return f"No PyTorch checkpoint (.pt/.bin/.safetensors) found under {path}"
-
-    def _warmup_mlx_model(self):
-        """Warmup the full MLX model."""
-        warmup_audio = load_file(self.warmup_file)
-        if warmup_audio is not None:
-            temp_model = MLXAlignAtt(
-                cfg=self.cfg,
-                mlx_model=self.mlx_model,
-            )
-            temp_model.warmup(warmup_audio)
-            logger.info("Full MLX model warmed up successfully")
-
 
     def _resolve_encoder_backend(self, preferred_backend, compatible_whisper_mlx, compatible_faster_whisper):
         choice = preferred_backend or "auto"
