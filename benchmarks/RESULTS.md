@@ -31,14 +31,34 @@ percentile.
 | Backend | Shown for good | Committed | Rewritten words | ASR compute per second of audio |
 |---|---|---|---|---|
 | Whisper small, LocalAgreement | **0.53** / 1.55 | 1.14 / 1.97 | 39% | 0.51 |
-| TinyASR | 0.58 / **1.27** | 1.87 / 2.34 | 34% | 0.22 |
+| TinyASR | 0.58 / 1.27 | 1.87 / 2.34 | 34% | 0.22 |
+| Nemotron Unified, 0.56 s context | 0.60 / **0.90** | 0.99 / **1.28** | 3% | 0.15 |
+| Nemotron Unified, 1.12 s context | 0.78 / 1.25 | 1.28 / 1.72 | 4% | **0.09** |
 | Whisper base, SimulStreaming | 0.83 / 2.38 | **0.83** / 2.38 | 0% | 0.21 |
+| Nemotron Unified on the CPU, 1.12 s context | 0.85 / 1.33 | 1.38 / 1.83 | 5% | 0.23 |
 | Nemotron 3.5 | 0.93 / 1.37 | 0.93 / 1.37 | 0% | 0.14 |
 | Whisper small, SimulStreaming | 0.98 / 3.76 | 0.98 / 3.76 | 0% | 0.44 |
-| Nemotron Unified, 0.56 s context | 0.99 / 1.29 | 0.99 / **1.29** | 0% | 0.15 |
 | Voxtral Mini 4B | 1.27 / 1.65 | 1.55 / 2.02 | 0% | 0.32 |
-| Nemotron Unified, 1.12 s context | 1.28 / 1.71 | 1.28 / 1.71 | 0% | **0.08** |
-| Qwen3-ASR 0.6B | 1.40 / 2.45 | 2.27 / 4.03 | 3% | 0.09 |
+| Qwen3-ASR 0.6B | 1.40 / 2.45 | 2.27 / 4.03 | 3% | **0.09** |
+
+## What about people who do not read aloud?
+
+The [180 clips of debates and meetings](README.md#spontaneous-speech), word error rate:
+
+| Backend | Debates, English | Debates, French | Meetings, close microphone | Meetings, table microphone |
+|---|---|---|---|---|
+| Nemotron Unified, 1.12 s context | **6.1%** | **12.4%** | **14.2%** | **32.0%** |
+| TinyASR | 8.8% | 13.3% | 19.7% | 36.7% |
+| Whisper small, LocalAgreement | 8.5% | 17.9% | 22.7% | 39.2% |
+
+And the delays, on 30 of them without digits, sent in real time:
+
+| Backend | Shown for good | Committed | Rewritten words |
+|---|---|---|---|
+| TinyASR | **0.46** / 1.23 | 1.79 / 2.19 | 32% |
+| Whisper small, LocalAgreement | 0.51 / 1.52 | **1.10** / 2.05 | 41% |
+| Nemotron Unified, 1.12 s context | 0.74 / **1.22** | 1.24 / **1.75** | **6%** |
+| Nemotron Unified on the CPU, 1.12 s context | 0.81 / 1.33 | 1.31 / 1.80 | 8% |
 
 ## How to read them
 
@@ -46,6 +66,9 @@ percentile.
   gives the interval.
 - FLEURS is read speech from one speaker, without noise. The
   [stress corpus](README.md#stress-corpus) covers pauses, noise and quiet voices.
+- Parliament transcripts are edited, so no backend can reach 0% on debates.
+- Nemotron Unified ran with its 8-bit weights in the tables of delays and of spontaneous
+  speech. They make as many errors as the original ones.
 - Nemotron Unified knows 25 European languages and no Asian one. TinyASR needs the
   language of the speaker, and its library compiled from source.
 - Whisper large, CUDA backends, Linux and Windows were not measured here.
