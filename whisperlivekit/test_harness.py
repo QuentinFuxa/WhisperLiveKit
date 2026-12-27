@@ -43,7 +43,7 @@ import logging
 import math
 import subprocess
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from whisperlivekit.timed_objects import FrontData, join_texts
 
@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 # Engine cache: avoids reloading models when switching backends in tests.
 # Key is a frozen config tuple, value is the TranscriptionEngine instance.
-_engine_cache: Dict[Tuple, "Any"] = {}
+_engine_cache: Dict[str, "Any"] = {}
 
 SAMPLE_RATE = 16000
 BYTES_PER_SAMPLE = 2  # s16le
@@ -533,7 +533,8 @@ class TestHarness:
         # Cache engines by config to avoid reloading models when switching
         # backends between tests. The singleton is reset only when the
         # requested config doesn't match any cached engine.
-        cache_key = tuple(sorted(self._engine_kwargs.items()))
+        # A list option (an attention context) is not hashable.
+        cache_key = repr(sorted(self._engine_kwargs.items()))
 
         if cache_key not in _engine_cache:
             TranscriptionEngine.reset()

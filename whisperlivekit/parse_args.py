@@ -964,12 +964,13 @@ def build_parser():
     mlx_audio_group.add_argument(
         "--nemotron-mlx-asr-att-context",
         type=int,
-        nargs=2,
-        default=[56, 6],
+        nargs="+",
+        default=None,
         dest="nemotron_mlx_asr_att_context",
-        help="Encoder attention context [left, right] in subsampled frames, for "
-             "the RNNT transducer profile. Default 56 6 (left cache, right+1 "
-             "feed chunk).",
+        help="Encoder attention context of a Nemotron model, in 80 ms frames: "
+             "LEFT RIGHT for Nemotron 3.5 (default 56 6), LEFT CHUNK RIGHT for "
+             "Nemotron Unified (default 70 7 7, a latency of 1.12 s; 70 2 5 "
+             "lowers it to 0.56 s for more computation).",
     )
     mlx_audio_group.add_argument(
         "--cohere-mlx-model",
