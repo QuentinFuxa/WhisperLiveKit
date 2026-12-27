@@ -42,8 +42,8 @@ async def test_native_websocket_passes_context_and_advertises_capability(monkeyp
         async def send_json(self, message):
             self.sent.append(message)
 
-        async def receive_bytes(self):
-            raise WebSocketDisconnect()
+        async def receive(self):
+            return {"type": "websocket.disconnect", "code": 1000}
 
         async def close(self, code, **kwargs):
             self.closed = code

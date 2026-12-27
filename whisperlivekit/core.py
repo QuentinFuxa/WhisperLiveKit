@@ -9,6 +9,7 @@ from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
 from whisperlivekit.local_agreement.whisper_online import backend_factory
 from whisperlivekit.simul_whisper import SimulStreamingASR
 from whisperlivekit.timed_objects import ASRToken, TimedText
+from whisperlivekit.vocabulary import read_vocabulary
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,7 @@ class TranscriptionEngine:
         self.args = Namespace(**asdict(config))
 
         self.asr = None
+        self.vocabulary = read_vocabulary(config.vocabulary) if config.vocabulary else ()
         self.tokenizer = None
         self.diarization = None
         self.vac_session = None

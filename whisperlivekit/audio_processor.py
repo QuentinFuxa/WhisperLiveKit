@@ -40,6 +40,7 @@ from whisperlivekit.timed_objects import (
 )
 from whisperlivekit.tokens_alignment import TokensAlignment, resolve_retention_seconds
 from whisperlivekit.translation_processor import close_translation, run_translation
+from whisperlivekit.vocabulary import normalize_phrases
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +227,9 @@ class AudioProcessor:
                 context=session_context,
             )
             self.sep = self.transcription.asr.sep
+            self._server_vocabulary = getattr(models, "vocabulary", ())
+            if self._server_vocabulary:
+                self.transcription.set_vocabulary(self._server_vocabulary)
         if self.args.diarization:
             self.diarization = online_diarization_factory(self.args, models.diarization_model)
         if models.translation_model:
@@ -1236,6 +1240,18 @@ class AudioProcessor:
             if getattr(self, "processing_error", None):
                 raise RuntimeError(self.processing_error) from None
             raise
+
+    def set_vocabulary(self, phrases: List[str]) -> tuple[int, int]:
+        """Replace the phrases this session expects, on top of the server's.
+
+        Takes effect on the audio not transcribed yet, at any time in the session.
+        Returns how many phrases were kept, and how many were ignored.
+        """
+        if not hasattr(self.transcription, "set_vocabulary"):
+            raise ValueError("This server's backend takes no vocabulary.")
+        kept, ignored = normalize_phrases(phrases)
+        self.transcription.set_vocabulary(self._server_vocabulary + kept)
+        return len(kept), ignored
 
     async def request_flush(self, ref: Optional[int] = None) -> bool:
         """Commit the pending ASR hypothesis without ending the session.

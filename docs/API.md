@@ -637,6 +637,10 @@ Sent once, immediately after the connection is accepted.
     "supported": true,
     "maxCharacters": 1000,
     "backend": "faster-whisper"
+  },
+  "vocabulary": {
+    "supported": false,
+    "maxPhrases": 2000
   }
 }
 ```
@@ -647,6 +651,7 @@ Sent once, immediately after the connection is accepted.
 | `useAudioWorklet` | bool   | `true` when the server expects PCM s16le 16kHz mono input (started with `--pcm-input`). `false` when the server expects encoded audio (decoded server-side via FFmpeg). |
 | `mode`            | string | `"full"` or `"diff"`, echoing the requested mode. |
 | `context`         | object | Decoder-context capability for the configured backend. |
+| `vocabulary`      | object | Whether the backend takes a [live vocabulary](#live-vocabulary), and how many phrases. |
 
 ### Transcription Update (full mode)
 
@@ -805,6 +810,25 @@ Send binary WebSocket frames containing audio data.
 - Raw encoded audio bytes (any format FFmpeg can decode: WAV, MP3, FLAC, OGG, etc.).
 - The server pipes these bytes through FFmpeg for decoding.
 
+### Vocabulary
+
+Send a text frame, at any time, with the phrases the user is likely to say next:
+
+```json
+{"type": "vocabulary", "phrases": ["Export as CSV", "Quentin Fuxa", "README.md"]}
+```
+
+The server answers with the number of phrases it kept, and the number it ignored
+because they are longer than 100 characters or have no letter or digit:
+
+```json
+{"type": "vocabulary", "phrases": 3, "ignored": 0}
+```
+
+Each message replaces the previous one; an empty list clears it. See
+[Live Vocabulary](#live-vocabulary). A message the server cannot apply is answered
+with `{"type": "error", "error": "..."}` and the session goes on.
+
 ### End-of-Audio Signal
 
 Send an empty binary frame (`b""`) to tell the server that no more audio will follow. The server will finish processing any remaining audio and then send a `ready_to_stop` message.
@@ -901,6 +925,44 @@ The `language` query parameter creates an isolated language context for the sess
 - Each WebSocket session can transcribe in a different language.
 - Sessions are thread-safe and do not interfere with each other.
 - Pass `"auto"` to use automatic language detection for the session regardless of the server-wide setting.
+
+## Live Vocabulary
+
+With a Nemotron model (`--backend mlx-audio-asr`), a session can be told which
+phrases to expect: names, product words, or the labels of the page on screen. The
+list can change at every page. Nothing is encoded again: the decoder favors the
+phrases, and words that look like one are compared with it on the audio that is
+already encoded.
+
+Phrases given to every session come from a file, one per line:
+
+```bash
+wlk --backend mlx-audio-asr --asr-model mlx-community/nemotron-labs-unified-asr-0.6b-bf16 \
+  --language en --pcm-input --vocabulary names.txt
+```
+
+A client adds its own with the [`vocabulary` message](#vocabulary), on top of them.
+
+- The new list applies to the audio not transcribed yet. Committed text does not
+  change.
+- Words that a phrase may still correct are sent as `buffer_transcription` first.
+  They are committed about 0.25 s later than without a vocabulary.
+- A phrase is written as listed when speech does not tell its spelling, such as
+  `README.md` or `WhisperLiveKit`. `Settings` keeps the case that the sentence needs.
+- List what is specific to the page. Common words such as "Open" or "Edit" are
+  recognized without help, and hundreds of them make other words a little worse.
+- In Python, call `AudioProcessor.set_vocabulary(phrases)`.
+
+Measured with Nemotron Unified on public recordings, each with its own list:
+
+| Recordings | Listed phrases recognized | WER |
+|---|---|---|
+| [Contextual Earnings-22](https://huggingface.co/datasets/argmaxinc/contextual-earnings22) test split, 772 clips of earnings calls | 47% to 72% | 22.5% to 20.9% |
+| [Talk2AgentBench](https://huggingface.co/datasets/tterumiimurett1/Talk2AgentBench), 351 spoken desktop tasks, phrases from each screen | 65% to 81% | 14.5% to 14.2% |
+| The same tasks with 200 ordinary macOS labels added to each list | 65% to 80% | 14.5% to 14.5% |
+| FLEURS, 137 French sentences, with the proper names of all of them | 69% to 88% | 9.7% to 9.7% |
+
+Replacing a list takes 0.1 ms for 20 phrases and 3 ms for 200, on an M5 MacBook.
 
 ## Per-Session Decoder Context
 
