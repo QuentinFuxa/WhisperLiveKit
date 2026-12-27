@@ -69,8 +69,8 @@ And the delays, on 30 of them without digits, sent in real time:
 - Parliament transcripts are edited, so no backend can reach 0% on debates.
 - Nemotron Unified ran with its 8-bit weights in the tables of delays and of spontaneous
   speech. They make as many errors as the original ones.
-- Nemotron Unified knows 25 European languages and no Asian one. TinyASR needs the
-  language of the speaker, and its library compiled from source.
+- Nemotron Unified knows 25 European languages and no Asian one. TinyASR was given the
+  language of each clip, and needs its library compiled from source.
 - Whisper large, CUDA backends, Linux and Windows were not measured here.
 
 ## Reproduce

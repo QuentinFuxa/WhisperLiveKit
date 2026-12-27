@@ -550,8 +550,8 @@ def online_factory(args, asr, language=None, context=None):
         from whisperlivekit.transducer import RnntOnlineProcessor
         return RnntOnlineProcessor(asr)
     if backend == "tinyasr":
-        from whisperlivekit.asr_tinyasr import TinyASROnlineProcessor
-        return TinyASROnlineProcessor(asr)
+        from whisperlivekit.asr_tinyasr import tinyasr_session
+        return tinyasr_session(asr)
     if backend == "mlx-qwen3-asr":
         from whisperlivekit.asr_mlx_qwen3 import MlxQwen3AsrOnlineProcessor
         return MlxQwen3AsrOnlineProcessor(asr)

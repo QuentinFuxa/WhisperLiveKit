@@ -140,8 +140,16 @@ export WLK_TINYASR_LIB=$PWD/target/release/libtinyasr.dylib   # .so on Linux
 wlk --backend tinyasr --language en
 ```
 
-The pack for the language downloads on first use from a pinned revision. An explicit `--language` is
-required. `--model` has no effect.
+The pack for the language downloads on first use from a pinned revision. `--model` has
+no effect.
+
+With `--language auto`, TinyLID, a 4 MB model of the same library, listens to the start of each
+utterance. A likely language is shown at once as provisional text, and its words are committed when
+TinyLID is sure, after 1 to 5 s of speech. At a pause the best guess has to do: its words are committed,
+and a language that turns out to be sure takes over after them. The language can also change after a pause
+of 0.8 s, and each new one loads its pack. Pass `--language` when it is known: on 138 clips in six
+languages, WER is 11.7% with the language given and 13.1% without, as three clips out of 138 come out in
+another language.
 
 TinyASR decodes the open sentence again every 0.32 s and freezes it only when it ends. WhisperLiveKit
 commits earlier: a word becomes final once the audio extends 1.5 s past it, as AlignAtt does with

@@ -407,7 +407,7 @@ class WhisperLiveKitConfig:
 
         if self.vocabulary and not declared_capabilities(self.backend, self.asr_model).takes_vocabulary:
             raise ValueError(
-                f"backend {self.backend!r} takes no vocabulary; use nemotron-onnx, "
+                f"backend {self.backend!r} takes no vocabulary; use nemotron-onnx, tinyasr, "
                 "or mlx-audio-asr with a Nemotron model."
             )
         if declared_capabilities(self.backend, self.asr_model).requires_local_agreement:

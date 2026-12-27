@@ -116,6 +116,12 @@ _DECLARED_BY_BACKEND = {
         resolves_language_region=True,
         takes_vocabulary=True,
     ),
+    "tinyasr": AsrCapabilities(
+        emits_provisionals=True,
+        has_word_timestamps=False,
+        commit_shape=COMMIT_TOKEN,
+        takes_vocabulary=True,
+    ),
 }
 
 

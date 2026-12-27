@@ -988,6 +988,10 @@ screen. The list can change at every page. Nothing is encoded again: the decoder
 favors the phrases, and words that look like one are compared with it on the audio
 that is already encoded.
 
+[TinyASR](backends.md#tinyasr-experimental) takes the same lists, with its own
+decoding: it keeps the 32 rarest words, and applies a new list to the open sentence.
+Send it short lists of what is specific to the page.
+
 Phrases given to every session come from a file, one per line:
 
 ```bash
