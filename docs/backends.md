@@ -239,13 +239,14 @@ values, `LEFT CHUNK RIGHT`:
 
 | Model and context | English WER | French WER | Commit delay | ASR RTF |
 |---|---|---|---|---|
-| Unified `70 7 7` (default, 1.12 s) | 10.0% | 10.5% | 1.1 s | 0.05 |
-| Unified `70 2 5` (0.56 s) | 9.6% | 10.4% | 0.8 s | 0.12 |
-| Nemotron 3.5 `56 6` | 15.9% | 13.3% | 0.6 s | 0.11 |
+| Unified `70 7 7` (default, 1.12 s) | 10.0% | 10.5% | 1.3 s | 0.05 |
+| Unified `70 2 5` (0.56 s) | 9.6% | 10.4% | 1.0 s | 0.12 |
+| Nemotron 3.5 `56 6` | 15.9% | 13.3% | 0.9 s | 0.11 |
 
 These come from the 30 clips per language of the fixed
 [corpus](../benchmarks/README.md) on an M5 MacBook. The commit delay is the median
-time from the end of a word to its commit, on six of those clips fed in real time.
+time from the end of a word, timed by a separate aligner, to its commit. It was
+measured on twelve sentences per language sent in real time.
 
 Pass `--language` when it is known. With `auto`, the model follows a speaker who
 changes language after a pause of 0.8 s, but it does not report which language it
