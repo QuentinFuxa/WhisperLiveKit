@@ -18,7 +18,7 @@ from whisperlivekit.caption_events import validate_event_log_path
 from whisperlivekit.config import WhisperLiveKitConfig, parse_cors_origins
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
 from whisperlivekit.session_limits import WebSocketSessionLimitMiddleware, deny_upgrade
-from whisperlivekit.timed_objects import FrontData
+from whisperlivekit.timed_objects import FrontData, reported_language
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _srt_timestamp
 
 logger = logging.getLogger(__name__)
@@ -724,16 +724,13 @@ async def create_transcription(
     if final_result is None:
         final_result = FrontData()
 
-    used_language = config.lan if language is None else language
-    if used_language in (None, "", "auto"):
-        used_language = next(
-            (line.detected_language for line in final_result.lines if line.detected_language), None
-        )
-
     result = _format_openai_response(
         final_result,
         response_format,
-        used_language,
+        reported_language(
+            config.lan if language is None else language,
+            (line.detected_language for line in final_result.lines),
+        ),
         duration,
         diarization_enabled=diarization_enabled,
     )

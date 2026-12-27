@@ -457,7 +457,7 @@ wlk transcribe --model large-v3 --language fr *.wav # Multiple files
 wlk transcribe --output result.srt --format srt audio.wav
 ```
 
-With `--format verbose_json`, a single input produces one JSON object. Multiple inputs produce an array of objects in input order, both on stdout and with `--output`.
+With `--format verbose_json`, a single input produces one JSON object. Multiple inputs produce an array of objects in input order, both on stdout and with `--output`. `language` is the `--language` given, or `en` for a `.en` model. With auto-detection it is the language the backend detected, or `unknown` if the backend doesn't report one.
 
 ### `wlk bench`
 

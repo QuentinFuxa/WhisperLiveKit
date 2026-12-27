@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional, Protocol, Sequence
 
-from whisperlivekit.timed_objects import Segment
+from whisperlivekit.timed_objects import Segment, reported_language
 
 logger = logging.getLogger(__name__)
 
@@ -551,7 +551,12 @@ def format_transcript(front: Any, fmt: str, duration: float, language: Optional[
         })
     text = " ".join([segment["text"] for segment in segments] + ([tail] if tail else []))
     return json.dumps(
-        {"text": text, "language": language, "duration": round(duration, 2), "segments": segments},
+        {
+            "text": text,
+            "language": reported_language(language, (line.detected_language for line in lines)),
+            "duration": round(duration, 2),
+            "segments": segments,
+        },
         ensure_ascii=False,
     )
 
