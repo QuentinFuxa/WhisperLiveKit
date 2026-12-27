@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 
 import whisperlivekit.audio_processor as audio_processor_module
-from whisperlivekit.timed_objects import FrontData, Segment
+from whisperlivekit.timed_objects import ASRToken, FrontData, Segment, SpeakerSegment, State
+from whisperlivekit.tokens_alignment import TokensAlignment
 from whisperlivekit.wyoming_server import PcmConverter, WyomingServer
 
 
@@ -28,7 +29,6 @@ class FakeProcessor:
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
-        self.sep = " "
         self.processed = []
         self.cleanup_called = False
         self.updates = asyncio.Queue()
@@ -155,6 +155,60 @@ async def test_home_assistant_client_gets_streamed_and_final_transcript(monkeypa
     assert b"".join(processor.processed) == audio
     assert processor.processed[-1] == b""
     assert processor.cleanup_called
+
+
+def _diarized_snapshot(words, speakers, pending=""):
+    """Last snapshot of a diarized session; words are (text, start, end)."""
+    state = State(
+        new_tokens=[ASRToken(start=start, end=end, text=text) for text, start, end in words],
+        new_diarization=[SpeakerSegment(start=start, end=end, speaker=n) for n, start, end in speakers],
+    )
+    alignment = TokensAlignment(state, SimpleNamespace(diarization=True), "")
+    alignment.update()
+    lines, buffer_diarization, _ = alignment.get_lines(diarization=True, audio_time=words[-1][2])
+    return FrontData(lines=lines, buffer_diarization=buffer_diarization, buffer_transcription=pending)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("final", "expected"), [
+    # Diarization stopped at 1.95 s: the last words never got a speaker.
+    (
+        _diarized_snapshot(
+            [(" Hello", 0.0, 0.5), (" there.", 0.5, 0.9), (" How", 1.0, 1.4), (" are", 1.4, 1.9),
+             (" you", 2.0, 2.3)],
+            [(0, 0.0, 0.95), (1, 0.95, 1.95)],
+            pending=" today?",
+        ),
+        "Hello there. How are you today?",
+    ),
+    # Some backends start a line without a leading space.
+    (
+        FrontData(lines=[_line("Hello there."), _line("How are")], buffer_transcription="you?"),
+        "Hello there. How are you?",
+    ),
+    # Scripts written without spaces must not gain any.
+    (
+        _diarized_snapshot(
+            [("你好。", 0.0, 0.9), ("再", 1.0, 1.4), ("见", 2.0, 2.3)],
+            [(0, 0.0, 0.95), (1, 0.95, 1.95)],
+        ),
+        "你好。再见",
+    ),
+])
+async def test_transcript_keeps_words_without_a_speaker_and_word_spacing(monkeypatch, final, expected):
+    monkeypatch.setattr(FakeProcessor, "final", final)
+    async with _serve(monkeypatch) as port:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        await _send(writer, "audio-chunk", {"rate": 16000, "width": 2, "channels": 1}, _pcm(0.1))
+        await _send(writer, "audio-stop")
+        events = await _receive_until_closed(reader)
+        writer.close()
+
+    assert events[-3:] == [
+        ("transcript-chunk", {"text": expected}),
+        ("transcript", {"text": expected}),
+        ("transcript-stop", {}),
+    ]
 
 
 @pytest.mark.asyncio
