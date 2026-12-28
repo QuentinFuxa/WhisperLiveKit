@@ -43,7 +43,7 @@ test = [
     "datasets>=2.14",
     "librosa",
     "deepgram-sdk==7.24.0",
-    "openai[realtime]==3.73.0",
+    "openai[realtime]==3.76.1",
     "psutil>=5.9",
     "matplotlib>=3.8",
     "wyoming>=1.11",
@@ -68,7 +68,7 @@ voxtral-mlx = [
 # mlx-lm>=0.32.2 wants mlx>=0.32.2; the floor here is mlx-audio 0.6.10's
 # mlx>=0.32.4, so every MLX extra resolves on one mlx version.
 mlx-llm-mt = [
-    'mlx>=0.32.4,<0.33; sys_platform == "darwin" and platform_machine == "arm64"',
+    'mlx>=0.32.4,<0.34; sys_platform == "darwin" and platform_machine == "arm64"',
     'mlx-lm>=0.32.2,<0.33; sys_platform == "darwin" and platform_machine == "arm64"',
 ]
 mlx-qwen3-asr = [
