@@ -58,6 +58,8 @@ A file from which ffmpeg can't decode any audio returns HTTP 400 with the reason
 }
 ```
 
+`language` is the one requested, or the server's `--language` when the request has none. With auto-detection it is the language the backend detected, or `unknown` if the backend doesn't report one.
+
 `diarized_json`:
 
 This format requires the server to be started with `--diarization`. Requests
@@ -455,7 +457,7 @@ wlk transcribe --model large-v3 --language fr *.wav # Multiple files
 wlk transcribe --output result.srt --format srt audio.wav
 ```
 
-With `--format verbose_json`, a single input produces one JSON object. Multiple inputs produce an array of objects in input order, both on stdout and with `--output`.
+With `--format verbose_json`, a single input produces one JSON object. Multiple inputs produce an array of objects in input order, both on stdout and with `--output`. `language` is the `--language` given, or `en` for a `.en` model. With auto-detection it is the language the backend detected, or `unknown` if the backend doesn't report one.
 
 ### `wlk bench`
 

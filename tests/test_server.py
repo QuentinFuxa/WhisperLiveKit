@@ -255,6 +255,58 @@ def test_openai_rest_verbose_json_uses_real_asr_token_timestamps(monkeypatch):
     ]
 
 
+def test_openai_rest_verbose_json_returns_whole_words(monkeypatch):
+    """Under SimulStreaming, punctuation and the rest of a word are tokens of their own."""
+    from fastapi.testclient import TestClient
+
+    from whisperlivekit.config import WhisperLiveKitConfig
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+
+    basic_server = _import_basic_server(monkeypatch)
+    tokens = [
+        ASRToken(0.0, 0.4, " A"), ASRToken(0.4, 0.9, " plant"), ASRToken(0.9, 1.2, "able"),
+        ASRToken(1.2, 1.6, " seed"), ASRToken(1.6, 1.7, ","), ASRToken(1.7, 2.0, " $3"),
+        ASRToken(2.0, 2.4, ".50"), ASRToken(2.4, 2.5, "."),
+    ]
+
+    class Processor:
+        sep = ""
+
+        def __init__(self, **kwargs):
+            pass
+
+        async def create_tasks(self):
+            async def results():
+                yield FrontData(lines=[Segment.from_tokens(tokens)])
+            return results()
+
+        async def process_audio(self, data):
+            pass
+
+        async def cleanup(self):
+            pass
+
+    async def pcm(audio_bytes):
+        return bytes(32000 * 3)
+
+    monkeypatch.setattr(basic_server, "AudioProcessor", Processor)
+    monkeypatch.setattr(basic_server, "_convert_to_pcm", pcm)
+    client = TestClient(basic_server.create_app(WhisperLiveKitConfig()))
+    body = client.post(
+        "/v1/audio/transcriptions",
+        files={"file": ("a.wav", b"audio")},
+        data={"response_format": "verbose_json"},
+    ).json()
+
+    assert body["text"] == "A plantable seed, $3.50."
+    assert body["words"] == [
+        {"word": "A", "start": 0.0, "end": 0.4},
+        {"word": "plantable", "start": 0.4, "end": 1.2},
+        {"word": "seed,", "start": 1.2, "end": 1.6},
+        {"word": "$3.50.", "start": 1.7, "end": 2.4},
+    ]
+
+
 def test_openai_rest_verbose_json_falls_back_to_interpolation_without_tokens(monkeypatch):
     """When Segment.tokens is None, verbose_json falls back to interpolated timestamps."""
     from whisperlivekit.timed_objects import FrontData, Segment
@@ -314,6 +366,67 @@ def test_openai_rest_keeps_words_after_the_last_diarized_audio(monkeypatch):
     diarized = render("diarized_json")
     assert diarized["text"] == "A: Hello there\nand goodbye"
     assert [segment["text"] for segment in diarized["segments"]] == ["Hello there"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "transcript"),
+    [
+        ([" Good", " morning", "."], [" Let", " us", " start", "."], "Good morning. Let us start."),
+        (["Good", " morning."], ["(laughs)", " Yes"], "Good morning. (laughs) Yes"),
+        (["こんにちは", "。"], ["元気", "です", "か", "。"], "こんにちは。元気ですか。"),
+    ],
+)
+def test_transcript_spacing_across_a_pause(monkeypatch, before, after, transcript):
+    """Whisper words carry their own leading space, so lines must not add a second one."""
+    from whisperlivekit.cli import _final_text
+    from whisperlivekit.mcp_server import format_transcript
+    from whisperlivekit.test_harness import TestState
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Silence, State
+    from whisperlivekit.tokens_alignment import TokensAlignment
+
+    basic_server = _import_basic_server(monkeypatch)
+    state = State(
+        new_tokens=[
+            *(ASRToken(start=i, end=i + 1, text=text) for i, text in enumerate(before)),
+            Silence(start=10, end=20, has_ended=True),
+            *(ASRToken(start=20 + i, end=21 + i, text=text) for i, text in enumerate(after)),
+        ],
+    )
+    alignment = TokensAlignment(state, SimpleNamespace(diarization=False), "")
+    alignment.update()
+    lines, _, _ = alignment.get_lines(audio_time=30)
+    front_data = FrontData(lines=lines)
+
+    assert basic_server._format_openai_response(front_data, "text", "en", 30) == transcript
+    assert basic_server._format_openai_response(front_data, "json", "en", 30)["text"] == transcript
+    assert json.loads(format_transcript(front_data, "json", 30, "en", False))["text"] == transcript
+    assert _final_text(TestState.from_front_data(front_data)) == transcript
+
+
+@pytest.mark.parametrize(
+    ("sep", "waiting", "hypothesis", "transcript"),
+    [
+        # SimulStreaming can decode a word over two steps.
+        ("", " a plant", "able seed", "Hello. a plantable seed"),
+        # Voxtral sends its pending words without a leading space.
+        (" ", " a plantable", "seed", "Hello. a plantable seed"),
+    ],
+)
+def test_transcript_spacing_between_the_two_buffers(monkeypatch, sep, waiting, hypothesis, transcript):
+    from whisperlivekit.mcp_server import format_transcript
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+    from whisperlivekit.wyoming_server import _transcript_text
+
+    basic_server = _import_basic_server(monkeypatch)
+    front_data = FrontData(
+        lines=[Segment.from_tokens([ASRToken(0.0, 1.0, " Hello.")])],
+        buffer_diarization=waiting,
+        buffer_transcription=hypothesis,
+    )
+
+    assert basic_server._format_openai_response(front_data, "text", "en", 3, sep=sep) == transcript
+    assert json.loads(format_transcript(front_data, "json", 3, "en", False, sep=sep))["text"] == transcript
+    assert _transcript_text(front_data, sep)[0] == transcript
 
 
 def test_openai_rest_keeps_text_without_finalized_lines(monkeypatch):
@@ -537,6 +650,57 @@ async def test_openai_rest_empty_result_uses_requested_formatter(
         assert json.loads(response.body) == expected_body
     else:
         assert response.body.decode() == expected_body
+
+
+@pytest.mark.parametrize(
+    "server, requested, detected, reported",
+    [
+        ("auto", None, "fr", "fr"),
+        (None, None, "fr", "fr"),
+        ("de", None, None, "de"),
+        ("de", "auto", "fr", "fr"),
+        ("de", "auto", None, "unknown"),
+        ("de", "es", "fr", "es"),
+    ],
+)
+def test_openai_rest_verbose_json_reports_the_language_used(monkeypatch, server, requested, detected, reported):
+    from fastapi.testclient import TestClient
+
+    from whisperlivekit.config import WhisperLiveKitConfig
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+
+    basic_server = _import_basic_server(monkeypatch)
+
+    class Processor:
+        def __init__(self, **kwargs):
+            pass
+
+        async def create_tasks(self):
+            async def results():
+                yield FrontData(lines=[
+                    Segment(start=0.0, end=1.0, speaker=-2),
+                    Segment.from_tokens([ASRToken(1.0, 2.0, "bonjour", detected_language=detected)]),
+                ])
+            return results()
+
+        async def process_audio(self, data):
+            pass
+
+        async def cleanup(self):
+            pass
+
+    async def pcm(audio_bytes):
+        return bytes(32000 * 2)
+
+    monkeypatch.setattr(basic_server, "AudioProcessor", Processor)
+    monkeypatch.setattr(basic_server, "_convert_to_pcm", pcm)
+    client = TestClient(basic_server.create_app(WhisperLiveKitConfig(lan=server)))
+    data = {"response_format": "verbose_json"}
+    if requested:
+        data["language"] = requested
+    body = client.post("/v1/audio/transcriptions", files={"file": ("a.wav", b"audio")}, data=data).json()
+
+    assert body["language"] == reported
 
 
 def test_openai_rest_json_includes_duration_usage(monkeypatch):

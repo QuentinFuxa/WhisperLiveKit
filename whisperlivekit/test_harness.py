@@ -45,7 +45,7 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from whisperlivekit.timed_objects import FrontData
+from whisperlivekit.timed_objects import FrontData, join_texts
 
 logger = logging.getLogger(__name__)
 
@@ -169,15 +169,12 @@ class TestState:
     @property
     def text(self) -> str:
         """Full transcription: committed lines + buffer."""
-        parts = [l["text"] for l in self.lines if l.get("text")]
-        if self.buffer_transcription:
-            parts.append(self.buffer_transcription)
-        return " ".join(parts)
+        return join_texts([l.get("text") for l in self.lines] + [self.buffer_transcription])
 
     @property
     def committed_text(self) -> str:
         """Only committed (finalized) lines, no buffer."""
-        return " ".join(l["text"] for l in self.lines if l.get("text"))
+        return join_texts(l.get("text") for l in self.lines)
 
     @property
     def committed_word_count(self) -> int:

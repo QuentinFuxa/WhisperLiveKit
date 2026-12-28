@@ -17,6 +17,7 @@ from whisperlivekit.mcp_server import (
     INSTALL_HINT,
     ToolInputError,
     WLKService,
+    format_transcript,
     resolve_allowed_dirs,
     resolve_allowed_path,
 )
@@ -243,6 +244,37 @@ async def test_transcribe_file_formats(tmp_path, fmt):
     else:
         assert out.startswith("WEBVTT\n")
         assert "00:00:02.000 --> 00:00:03.000\n Second line" in out
+
+
+@pytest.mark.parametrize(
+    "requested, detected, reported",
+    [("auto", "fr", "fr"), (None, "fr", "fr"), ("auto", None, "unknown"), ("de", "fr", "de")],
+)
+def test_transcript_json_reports_the_language_used(requested, detected, reported):
+    front = _front(Segment.from_tokens([ASRToken(0.0, 1.0, "bonjour", detected_language=detected)]))
+
+    data = json.loads(format_transcript(front, "json", 1.0, requested, diarized=False))
+
+    assert data["language"] == reported
+
+
+@pytest.mark.asyncio
+async def test_transcribe_file_json_returns_whole_words(tmp_path):
+    """Under SimulStreaming, punctuation and the rest of a word are tokens of their own."""
+    audio = tmp_path / "talk.wav"
+    _write_wav(audio)
+    tokens = [
+        ASRToken(0.0, 0.2, " "), ASRToken(1.0, 1.5, "plant"), ASRToken(1.5, 1.8, "able"), ASRToken(1.8, 2.6, "."),
+    ]
+    japanese = [ASRToken(3.0 + i, 4.0 + i, text) for i, text in enumerate(["です", "。", "AI", "は", "20", "26", "年"])]
+    processor = ScriptedProcessor([], _front(Segment.from_tokens(tokens), Segment.from_tokens(japanese)))
+    processor.sep = ""
+
+    out = await _service(tmp_path, processor).transcribe_file(str(audio), "en", "json")
+
+    first, second = json.loads(out)["segments"]
+    assert first["words"] == [{"word": "plantable.", "start": 1.0, "end": 1.8}]
+    assert [word["word"] for word in second["words"]] == ["です", "。", "AI", "は", "2026", "年"]
 
 
 @pytest.mark.asyncio

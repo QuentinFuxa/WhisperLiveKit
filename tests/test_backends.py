@@ -803,6 +803,28 @@ def test_openai_api_asr_initializes_transcribe_kwargs_and_routes_tasks(monkeypat
     assert [t.text for t in asr.ts_words(response)] == ["hello"]
 
 
+@pytest.mark.parametrize(
+    ("words", "transcript"),
+    [
+        (["The", "meeting", "starts"], "The meeting starts"),
+        (["今日", "は", "AI", "です"], "今日はAIです"),
+        ([" Send", " an", " e", "-mail"], "Send an e-mail"),
+    ],
+)
+def test_openai_api_words_keep_their_spacing_in_transcript_lines(monkeypatch, words, transcript):
+    """Lines concatenate token texts, and only some servers send the leading spaces."""
+    from whisperlivekit.local_agreement.backends import OpenaiApiASR
+    from whisperlivekit.timed_objects import Segment
+
+    monkeypatch.setattr(OpenaiApiASR, "load_model", lambda self: None)
+    asr = OpenaiApiASR(lan="auto")
+    response = SimpleNamespace(
+        words=[SimpleNamespace(word=word, start=i, end=i + 1) for i, word in enumerate(words)],
+    )
+
+    assert Segment.from_tokens(asr.ts_words(response)).text.strip() == transcript
+
+
 def test_translation_pieces_are_joined_for_the_target_script():
     from whisperlivekit.timed_objects import ASRToken, State, TimedText, is_spaceless_language
     from whisperlivekit.tokens_alignment import TokensAlignment
@@ -1043,6 +1065,49 @@ def test_verbose_json_fallback_creates_segment_when_text_has_no_lines():
     ]
 
 
+@pytest.mark.parametrize(
+    "requested, detected, reported",
+    [("auto", "fr", "fr"), ("auto", None, "unknown"), ("de", "fr", "de")],
+)
+def test_cli_verbose_json_reports_the_language_used(requested, detected, reported):
+    from whisperlivekit.cli import _format_verbose_json_result
+    from whisperlivekit.test_harness import TestState
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+
+    front = FrontData(lines=[Segment.from_tokens([ASRToken(0.0, 1.0, "bonjour", detected_language=detected)])])
+    payload = _format_verbose_json_result(TestState.from_front_data(front), duration=1.0, language=requested)
+
+    assert payload["language"] == reported
+
+
+def test_cli_verbose_json_reports_the_language_used_by_an_english_model(monkeypatch, tmp_path):
+    import json
+    import wave
+    from unittest.mock import MagicMock
+
+    from whisperlivekit import test_harness
+    from whisperlivekit.cli import cmd_transcribe
+    from whisperlivekit.config import WhisperLiveKitConfig
+
+    audio = tmp_path / "clip.wav"
+    with wave.open(str(audio), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(bytes(32000))
+
+    def harness(**kwargs):
+        fake = MagicMock()
+        session = fake.__aenter__.return_value
+        session.engine.config = WhisperLiveKitConfig.from_kwargs(**kwargs)
+        session.finish.return_value = test_harness.TestState(buffer_transcription="hello")
+        return fake
+
+    monkeypatch.setattr(test_harness, "TestHarness", harness)
+    output = tmp_path / "result.json"
+    cmd_transcribe(["--verbose", "--model", "base.en", "--format", "verbose_json", "-o", str(output), str(audio)])
+
+    assert json.loads(output.read_text())["language"] == "en"
+
+
 def test_cli_verbose_json_file_order(monkeypatch, tmp_path):
     import json
     import wave
@@ -1063,6 +1128,7 @@ def test_cli_verbose_json_file_order(monkeypatch, tmp_path):
     harness.return_value.__aenter__.return_value.finish.return_value = test_harness.TestState(
         buffer_transcription="hello"
     )
+    harness.return_value.__aenter__.return_value.engine.config.lan = "auto"
     monkeypatch.setattr(test_harness, "TestHarness", harness)
     output = tmp_path / "result.json"
     args = ["--verbose", "--format", "verbose_json", "-o", str(output)]
@@ -1135,6 +1201,7 @@ def test_cli_transcribe_keeps_words_after_the_last_diarized_audio(monkeypatch, t
     harness = MagicMock()
     finish = harness.return_value.__aenter__.return_value.finish
     finish.return_value = test_harness.TestState.from_front_data(front_data)
+    harness.return_value.__aenter__.return_value.engine.config.lan = "auto"
     monkeypatch.setattr(test_harness, "TestHarness", harness)
     output = tmp_path / "result"
 

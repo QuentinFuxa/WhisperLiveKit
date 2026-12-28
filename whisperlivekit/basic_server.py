@@ -18,8 +18,9 @@ from whisperlivekit.caption_events import validate_event_log_path
 from whisperlivekit.config import WhisperLiveKitConfig, parse_cors_origins
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
 from whisperlivekit.session_limits import WebSocketSessionLimitMiddleware, deny_upgrade
-from whisperlivekit.timed_objects import FrontData
+from whisperlivekit.timed_objects import FrontData, join_buffers, join_texts, reported_language
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _srt_timestamp
+from whisperlivekit.tokens_alignment import TokensAlignment
 
 logger = logging.getLogger(__name__)
 
@@ -426,20 +427,21 @@ def _duration_usage(duration: float) -> dict:
     }
 
 
-def _format_openai_response(front_data, response_format: str, language: Optional[str], duration: float, diarization_enabled: bool = True) -> dict:
-    """Convert FrontData to OpenAI-compatible response."""
+def _format_openai_response(front_data, response_format: str, language: Optional[str], duration: float, diarization_enabled: bool = True, sep: str = " ") -> dict:
+    """Convert FrontData to OpenAI-compatible response.
+
+    ``sep`` is the separator of the backend's tokens (``AudioProcessor.sep``).
+    """
     d = front_data.to_dict()
     lines = d.get("lines", [])
 
     # Text left in a buffer when the stream ended, e.g. words after the last
     # audio the diarization covered.
-    tail = " ".join((d.get("buffer_diarization", "") + d.get("buffer_transcription", "")).split())
+    tail = join_buffers(d.get("buffer_diarization", ""), d.get("buffer_transcription", ""), sep)
 
     # Combine all speech text (exclude silence segments)
     text_parts = [l["text"] for l in lines if l.get("text") and l.get("speaker", 0) != -2]
-    if tail:
-        text_parts.append(tail)
-    full_text = " ".join(text_parts).strip()
+    full_text = join_texts(text_parts + [tail])
 
     if response_format == "text":
         return full_text
@@ -474,7 +476,7 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             })
             # Match the diarized_json top-level transcript style by preserving
             # speaker turns in the combined text instead of flattening them.
-            text_parts.append(f"{speaker}: {text}")
+            text_parts.append(f"{speaker}: {text.strip()}")
         if tail:
             # No speaker is known for this text, so it gets no segment.
             text_parts.append(tail)
@@ -525,13 +527,12 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             "text": text,
         })
         if real_tokens:
-            for tok in real_tokens:
-                if tok.text and tok.text.strip():
-                    words.append({
-                        "word": tok.text.strip(),
-                        "start": round(tok.start, 2),
-                        "end": round(tok.end, 2),
-                    })
+            for word in TokensAlignment.words(real_tokens, sep):
+                words.append({
+                    "word": word.text,
+                    "start": round(word.start, 2),
+                    "end": round(word.end, 2),
+                })
         else:
             # Fallback: interpolate word timestamps from segment boundaries
             seg_words = text.split()
@@ -727,9 +728,13 @@ async def create_transcription(
     result = _format_openai_response(
         final_result,
         response_format,
-        language,
+        reported_language(
+            config.lan if language is None else language,
+            (line.detected_language for line in final_result.lines),
+        ),
         duration,
         diarization_enabled=diarization_enabled,
+        sep=getattr(processor, "sep", " "),
     )
 
     if isinstance(result, str):

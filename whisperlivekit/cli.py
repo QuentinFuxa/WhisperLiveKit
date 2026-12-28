@@ -22,6 +22,7 @@ import sys
 
 from whisperlivekit.config import ASR_BACKENDS, COHERE_FILES, COHERE_MODELS, TRANSLATION_BACKENDS
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _subtitle_timestamp
+from whisperlivekit.timed_objects import join_texts
 
 logger = logging.getLogger(__name__)
 
@@ -943,7 +944,8 @@ async def _transcribe_files(parsed):
         elif parsed.format == "json":
             results.append(json_module.dumps({"text": _final_text(result)}))
         elif parsed.format == "verbose_json":
-            results.append(_format_verbose_json_result(result, duration, parsed.lan))
+            # Not parsed.lan: a .en model sets the language to "en".
+            results.append(_format_verbose_json_result(result, duration, h.engine.config.lan))
         elif parsed.format in ("srt", "vtt"):
             results.append(_format_subtitle(result, parsed.format, duration=duration))
 
@@ -962,8 +964,7 @@ async def _transcribe_files(parsed):
 
 def _final_text(result) -> str:
     """Committed text, including words still waiting for a speaker, or the buffered text."""
-    parts = (result.committed_text, result.buffer_diarization.strip())
-    return " ".join(part for part in parts if part) or result.text
+    return join_texts((result.committed_text, result.buffer_diarization)) or result.text
 
 
 def _unattributed_segment(result, duration: float) -> tuple[float, float, str] | None:
@@ -979,7 +980,7 @@ def _unattributed_segment(result, duration: float) -> tuple[float, float, str] |
 
 def _format_verbose_json_result(result, duration: float, language: str) -> dict:
     """Format CLI verbose_json, with a fallback when no lines were finalized."""
-    from whisperlivekit.timed_objects import format_time
+    from whisperlivekit.timed_objects import format_time, reported_language
 
     text = _final_text(result)
     segments = [
@@ -1013,7 +1014,7 @@ def _format_verbose_json_result(result, duration: float, language: str) -> dict:
     return {
         "text": text,
         "duration": round(duration, 2),
-        "language": language,
+        "language": reported_language(language, (line.get("detected_language") for line in result.lines)),
         "segments": segments,
     }
 
