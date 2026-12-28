@@ -760,7 +760,9 @@ class AudioProcessor:
                         asr_processing_logs += f" + Silence of = {item.duration:.2f}s"
                         cumulative_pcm_duration_stream_time += item.duration
                         current_audio_processed_upto = cumulative_pcm_duration_stream_time
-                        self.transcription.end_silence(item.duration, self.state.tokens[-1].end if self.state.tokens else 0)
+                        # The pause began at the current stream position. The last word
+                        # usually ends before it.
+                        self.transcription.end_silence(item.duration, stream_time_end_of_current_pcm)
                         if self._is_pause_segmentation_boundary(item):
                             segmentation_silence = item
                     if self.state.tokens:

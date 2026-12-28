@@ -45,6 +45,14 @@ When `ctranslate2` or `faster-whisper` cannot find `cudnn_ops64_9.dll`:
 
 Installing NVIDIA's standalone cuDNN 9.x and pointing `PATH`/`CUDNN_PATH` to it works as well, but is usually not required.
 
+### Windows error: `Library cublas64_12.dll is not found or cannot be loaded`
+> Reported in issue #347
+
+CTranslate2 runs the SimulStreaming encoder on the GPU as soon as the NVIDIA driver reports one, even when PyTorch is a CPU-only build and decodes on the CPU. That needs the cuBLAS library of CUDA 12. Either:
+
+- install the CUDA 12 toolkit (CTranslate2 looks for the DLL in `%CUDA_PATH%\bin` and on `PATH`), or
+- start with `--disable-fast-encoder` to run the encoder in PyTorch as well.
+
 ---
 
 ## PyTorch / CTranslate2 GPU builds

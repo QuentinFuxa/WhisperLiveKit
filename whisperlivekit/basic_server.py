@@ -2,7 +2,9 @@ import asyncio
 import hmac
 import logging
 import os
+import tempfile
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -16,8 +18,9 @@ from whisperlivekit.caption_events import validate_event_log_path
 from whisperlivekit.config import WhisperLiveKitConfig, parse_cors_origins
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
 from whisperlivekit.session_limits import WebSocketSessionLimitMiddleware, deny_upgrade
-from whisperlivekit.timed_objects import FrontData
+from whisperlivekit.timed_objects import FrontData, join_buffers, join_texts, reported_language
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _srt_timestamp
+from whisperlivekit.tokens_alignment import TokensAlignment
 
 logger = logging.getLogger(__name__)
 
@@ -299,22 +302,51 @@ _OPENAI_RESPONSE_FORMATS = frozenset({
 _MAX_AUDIO_BYTES = 512 * 1024 * 1024
 
 
+def _index_is_last(data: bytes) -> bool:
+    """Whether this is an MP4 or MOV file with its index (moov) after the audio (mdat)."""
+    offset = 0
+    for _ in range(16):  # only a few small boxes come before these two
+        size, box = int.from_bytes(data[offset:offset + 4], "big"), data[offset + 4:offset + 8]
+        if box in (b"moov", b"mdat"):
+            return box == b"mdat"
+        if size < 8:
+            break
+        offset += size
+    return False
+
+
 async def _convert_to_pcm(audio_bytes: bytes) -> bytes:
-    """Convert audio with bounded output and a reaped process on every exit."""
+    """Convert an uploaded file to 16 kHz mono PCM."""
+    if not _index_is_last(audio_bytes):
+        return await _run_ffmpeg("-i", "pipe:0", stdin=audio_bytes)
+    # ffmpeg has to seek to that index, which it can only do in a file. With -f mov, only
+    # its MP4 demuxer reads that file, whatever the upload contains.
+    folder = tempfile.TemporaryDirectory(prefix="wlk-", ignore_cleanup_errors=True)
+    copying = asyncio.create_task(asyncio.to_thread(Path(folder.name, "audio").write_bytes, audio_bytes))
+    try:
+        await asyncio.shield(copying)
+        return await _run_ffmpeg("-nostdin", "-f", "mov", "-i", "audio", cwd=folder.name)
+    finally:
+        await asyncio.gather(copying, return_exceptions=True)  # a running thread can't be cancelled
+        await asyncio.to_thread(folder.cleanup)
+
+
+async def _run_ffmpeg(*source: str, stdin: bytes = b"", cwd: Optional[str] = None) -> bytes:
+    """Decode a source with bounded output and a reaped process on every exit."""
     from fastapi import HTTPException
 
     proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-i", "pipe:0",
+        "ffmpeg", *source,
         "-f", "s16le", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
         "-loglevel", "error", "pipe:1",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE, cwd=cwd,
     )
 
     async def feed():
         try:
-            for offset in range(0, len(audio_bytes), 65536):
-                proc.stdin.write(audio_bytes[offset:offset + 65536])
+            for offset in range(0, len(stdin), 65536):
+                proc.stdin.write(stdin[offset:offset + 65536])
                 await proc.stdin.drain()
         except (BrokenPipeError, ConnectionResetError):
             pass  # ffmpeg's exit code and stderr explain an invalid input
@@ -338,7 +370,8 @@ async def _convert_to_pcm(audio_bytes: bytes) -> bytes:
         await feeder
         detail = await errors
         await proc.wait()
-        if proc.returncode != 0:
+        if proc.returncode != 0 or not pcm:
+            detail = detail or "no audio could be decoded"
             raise HTTPException(status_code=400, detail=f"Audio conversion failed: {detail}")
         return bytes(pcm)
     finally:
@@ -394,14 +427,21 @@ def _duration_usage(duration: float) -> dict:
     }
 
 
-def _format_openai_response(front_data, response_format: str, language: Optional[str], duration: float, diarization_enabled: bool = True) -> dict:
-    """Convert FrontData to OpenAI-compatible response."""
+def _format_openai_response(front_data, response_format: str, language: Optional[str], duration: float, diarization_enabled: bool = True, sep: str = " ") -> dict:
+    """Convert FrontData to OpenAI-compatible response.
+
+    ``sep`` is the separator of the backend's tokens (``AudioProcessor.sep``).
+    """
     d = front_data.to_dict()
     lines = d.get("lines", [])
 
+    # Text left in a buffer when the stream ended, e.g. words after the last
+    # audio the diarization covered.
+    tail = join_buffers(d.get("buffer_diarization", ""), d.get("buffer_transcription", ""), sep)
+
     # Combine all speech text (exclude silence segments)
     text_parts = [l["text"] for l in lines if l.get("text") and l.get("speaker", 0) != -2]
-    full_text = " ".join(text_parts).strip()
+    full_text = join_texts(text_parts + [tail])
 
     if response_format == "text":
         return full_text
@@ -436,7 +476,10 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             })
             # Match the diarized_json top-level transcript style by preserving
             # speaker turns in the combined text instead of flattening them.
-            text_parts.append(f"{speaker}: {text}")
+            text_parts.append(f"{speaker}: {text.strip()}")
+        if tail:
+            # No speaker is known for this text, so it gets no segment.
+            text_parts.append(tail)
 
         return {
             "task": "transcribe",
@@ -471,6 +514,11 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             if line.get("speaker") != -2 and line.get("text")
         ]
 
+    if tail:
+        # The buffers carry no timestamps: span the rest of the file.
+        start = seg_iter[-1][1] if seg_iter else 0.0
+        seg_iter.append((start, max(start, duration), tail, None))
+
     for start, end, text, real_tokens in seg_iter:
         segments.append({
             "id": len(segments),
@@ -479,13 +527,12 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             "text": text,
         })
         if real_tokens:
-            for tok in real_tokens:
-                if tok.text and tok.text.strip():
-                    words.append({
-                        "word": tok.text.strip(),
-                        "start": round(tok.start, 2),
-                        "end": round(tok.end, 2),
-                    })
+            for word in TokensAlignment.words(real_tokens, sep):
+                words.append({
+                    "word": word.text,
+                    "start": round(word.start, 2),
+                    "end": round(word.end, 2),
+                })
         else:
             # Fallback: interpolate word timestamps from segment boundaries
             seg_words = text.split()
@@ -681,9 +728,13 @@ async def create_transcription(
     result = _format_openai_response(
         final_result,
         response_format,
-        language,
+        reported_language(
+            config.lan if language is None else language,
+            (line.detected_language for line in final_result.lines),
+        ),
         duration,
         diarization_enabled=diarization_enabled,
+        sep=getattr(processor, "sep", " "),
     )
 
     if isinstance(result, str):

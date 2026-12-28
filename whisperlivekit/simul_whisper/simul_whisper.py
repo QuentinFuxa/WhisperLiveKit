@@ -25,6 +25,7 @@ if mlx_backend_available():
     from mlx_whisper.transcribe import pad_or_trim as mlx_pad_or_trim
 
 if faster_backend_available():
+    import ctranslate2
     from faster_whisper.audio import pad_or_trim as fw_pad_or_trim
     from faster_whisper.feature_extractor import FeatureExtractor
 
@@ -51,10 +52,9 @@ def _as_float32_array(value: Any) -> np.ndarray:
     except (TypeError, ValueError):
         to_device = getattr(value, "to_device", None)
         if callable(to_device):
-            try:
-                arr = np.asarray(to_device("cpu"), dtype=np.float32)
-            except (TypeError, ValueError):
-                arr = np.asarray(value, dtype=object)
+            # NumPy cannot read a StorageView on the GPU, so copy it first.
+            # CTranslate2 takes its own Device enum here, not a device name.
+            arr = np.asarray(to_device(ctranslate2.Device.cpu), dtype=np.float32)
         else:
             arr = np.asarray(value, dtype=object)
 
