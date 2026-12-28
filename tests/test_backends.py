@@ -803,6 +803,28 @@ def test_openai_api_asr_initializes_transcribe_kwargs_and_routes_tasks(monkeypat
     assert [t.text for t in asr.ts_words(response)] == ["hello"]
 
 
+@pytest.mark.parametrize(
+    ("words", "transcript"),
+    [
+        (["The", "meeting", "starts"], "The meeting starts"),
+        (["今日", "は", "AI", "です"], "今日はAIです"),
+        ([" Send", " an", " e", "-mail"], "Send an e-mail"),
+    ],
+)
+def test_openai_api_words_keep_their_spacing_in_transcript_lines(monkeypatch, words, transcript):
+    """Lines concatenate token texts, and only some servers send the leading spaces."""
+    from whisperlivekit.local_agreement.backends import OpenaiApiASR
+    from whisperlivekit.timed_objects import Segment
+
+    monkeypatch.setattr(OpenaiApiASR, "load_model", lambda self: None)
+    asr = OpenaiApiASR(lan="auto")
+    response = SimpleNamespace(
+        words=[SimpleNamespace(word=word, start=i, end=i + 1) for i, word in enumerate(words)],
+    )
+
+    assert Segment.from_tokens(asr.ts_words(response)).text.strip() == transcript
+
+
 def test_translation_pieces_are_joined_for_the_target_script():
     from whisperlivekit.timed_objects import ASRToken, State, TimedText, is_spaceless_language
     from whisperlivekit.tokens_alignment import TokensAlignment
