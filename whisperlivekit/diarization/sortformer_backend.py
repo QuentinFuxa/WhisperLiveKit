@@ -19,7 +19,8 @@ except ImportError:
     raise SystemExit(
         "Sortformer diarization requires NeMo. Install it with "
         '`pip install "whisperlivekit[diarization-sortformer]"` or '
-        "`uv sync --extra diarization-sortformer`."
+        "`uv sync --extra diarization-sortformer`. "
+        "The extra needs Python 3.12 or 3.13; on Python 3.11 it does not install NeMo."
     )
 
 
@@ -32,6 +33,7 @@ class StreamingSortformerState:
         spkcache (torch.Tensor): Speaker cache to store embeddings from start
         spkcache_lengths (torch.Tensor): Lengths of the speaker cache
         spkcache_preds (torch.Tensor): The speaker predictions for the speaker cache parts
+        spkcache_compressed (bool): Whether NeMo keeps spkcache_preds across cache updates
         fifo (torch.Tensor): FIFO queue to save the embedding from the latest chunks
         fifo_lengths (torch.Tensor): Lengths of the FIFO queue
         fifo_preds (torch.Tensor): The speaker predictions for the FIFO queue parts
@@ -44,6 +46,10 @@ class StreamingSortformerState:
         self.spkcache = None  # Speaker cache to store embeddings from start
         self.spkcache_lengths = None
         self.spkcache_preds = None  # speaker cache predictions
+        # NeMo 3.1 reads this flag instead of testing spkcache_preds for None.
+        # _init_streaming_state() starts with a full cache and its predictions,
+        # so they are kept from the first update, as with NeMo 3.0.
+        self.spkcache_compressed = True
         self.fifo = None  # to save the embedding from the latest chunks
         self.fifo_lengths = None
         self.fifo_preds = None
