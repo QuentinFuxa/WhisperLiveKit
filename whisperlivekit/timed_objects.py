@@ -1,6 +1,6 @@
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Iterable, List, Optional, Union
 
 PUNCTUATION_MARKS = {'.', '!', '?', '。', '！', '？'}
 
@@ -258,6 +258,13 @@ class FrontData():
         if self.error:
             _dict['error'] = self.error
         return _dict
+
+def reported_language(requested: Optional[str], detected: Iterable[Optional[str]]) -> str:
+    """The language to report: the requested one or, with auto-detection, the first detected one."""
+    if requested not in (None, "", "auto"):
+        return requested
+    return next(filter(None, detected), "unknown")
+
 
 @dataclass
 class ChangeSpeaker:

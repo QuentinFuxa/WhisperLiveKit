@@ -1043,6 +1043,49 @@ def test_verbose_json_fallback_creates_segment_when_text_has_no_lines():
     ]
 
 
+@pytest.mark.parametrize(
+    "requested, detected, reported",
+    [("auto", "fr", "fr"), ("auto", None, "unknown"), ("de", "fr", "de")],
+)
+def test_cli_verbose_json_reports_the_language_used(requested, detected, reported):
+    from whisperlivekit.cli import _format_verbose_json_result
+    from whisperlivekit.test_harness import TestState
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+
+    front = FrontData(lines=[Segment.from_tokens([ASRToken(0.0, 1.0, "bonjour", detected_language=detected)])])
+    payload = _format_verbose_json_result(TestState.from_front_data(front), duration=1.0, language=requested)
+
+    assert payload["language"] == reported
+
+
+def test_cli_verbose_json_reports_the_language_used_by_an_english_model(monkeypatch, tmp_path):
+    import json
+    import wave
+    from unittest.mock import MagicMock
+
+    from whisperlivekit import test_harness
+    from whisperlivekit.cli import cmd_transcribe
+    from whisperlivekit.config import WhisperLiveKitConfig
+
+    audio = tmp_path / "clip.wav"
+    with wave.open(str(audio), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(bytes(32000))
+
+    def harness(**kwargs):
+        fake = MagicMock()
+        session = fake.__aenter__.return_value
+        session.engine.config = WhisperLiveKitConfig.from_kwargs(**kwargs)
+        session.finish.return_value = test_harness.TestState(buffer_transcription="hello")
+        return fake
+
+    monkeypatch.setattr(test_harness, "TestHarness", harness)
+    output = tmp_path / "result.json"
+    cmd_transcribe(["--verbose", "--model", "base.en", "--format", "verbose_json", "-o", str(output), str(audio)])
+
+    assert json.loads(output.read_text())["language"] == "en"
+
+
 def test_cli_verbose_json_file_order(monkeypatch, tmp_path):
     import json
     import wave
@@ -1063,6 +1106,7 @@ def test_cli_verbose_json_file_order(monkeypatch, tmp_path):
     harness.return_value.__aenter__.return_value.finish.return_value = test_harness.TestState(
         buffer_transcription="hello"
     )
+    harness.return_value.__aenter__.return_value.engine.config.lan = "auto"
     monkeypatch.setattr(test_harness, "TestHarness", harness)
     output = tmp_path / "result.json"
     args = ["--verbose", "--format", "verbose_json", "-o", str(output)]
@@ -1135,6 +1179,7 @@ def test_cli_transcribe_keeps_words_after_the_last_diarized_audio(monkeypatch, t
     harness = MagicMock()
     finish = harness.return_value.__aenter__.return_value.finish
     finish.return_value = test_harness.TestState.from_front_data(front_data)
+    harness.return_value.__aenter__.return_value.engine.config.lan = "auto"
     monkeypatch.setattr(test_harness, "TestHarness", harness)
     output = tmp_path / "result"
 
