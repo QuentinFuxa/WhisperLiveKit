@@ -1,7 +1,7 @@
 
 from argparse import ArgumentParser, BooleanOptionalAction
 
-from whisperlivekit.config import TRANSLATION_BACKENDS
+from whisperlivekit.config import ASR_BACKENDS, TRANSLATION_BACKENDS
 
 
 def build_parser():
@@ -262,7 +262,7 @@ def build_parser():
         "--backend",
         type=str,
         default="auto",
-        choices=["auto", "mlx-whisper", "faster-whisper", "whisper", "openai-api", "funasr", "cohere", "voxtral", "voxtral-mlx", "mlx-audio-asr", "nemotron-mlx-asr", "cohere-mlx", "qwen3-vllm", "qwen3-vllm-metal", "qwen3-streaming", "mlx-qwen3-asr", "canary"],
+        choices=list(ASR_BACKENDS),
         help="Select the ASR backend implementation. Use 'mlx-audio-asr' for any mlx-audio speech model (--asr-model picks the family: Nemotron's RNNT transducer, Cohere Transcribe 2 through MLX, or any other mlx-audio STT repository); 'nemotron-mlx-asr' and 'cohere-mlx' are aliases for it that keep their own model flags. Use 'cohere' for local Cohere Transcribe 2 through LocalAgreement. Use 'funasr' for SenseVoiceSmall through LocalAgreement (zh/yue/en/ja/ko or auto). Use 'qwen3-vllm' for Qwen3-ASR through in-process vLLM with ForcedAligner on GPU. Use 'qwen3-vllm-metal' for Qwen3-ASR through vllm-metal in-process STT on Apple Silicon. Use 'qwen3-streaming' for Qwen3-ASR through plain HF Transformers with a bounded-recompute audio cache (CUDA/MPS/CPU, no vLLM; requires an explicit --language). Use 'canary' for NVIDIA Canary through NeMo on CUDA or CPU with LocalAgreement.",
     )
     parser.add_argument(
@@ -761,7 +761,7 @@ def build_parser():
     )
 
     # SimulStreaming-specific arguments
-    simulstreaming_group = parser.add_argument_group('SimulStreaming arguments (only used with --backend simulstreaming)')
+    simulstreaming_group = parser.add_argument_group('SimulStreaming arguments (only used with --backend-policy simulstreaming)')
 
     simulstreaming_group.add_argument(
         "--disable-fast-encoder",

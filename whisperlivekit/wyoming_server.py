@@ -21,6 +21,7 @@ import numpy as np
 
 from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
+from whisperlivekit.timed_objects import join_buffers, join_texts
 
 logger = logging.getLogger(__name__)
 
@@ -302,17 +303,25 @@ def build_info(config: Any, languages: list[str]) -> dict:
     }
 
 
-def _transcript_text(front_data: Any, separator: str) -> tuple[str, Optional[str]]:
+def _transcript_text(front_data: Any, sep: str = " ") -> tuple[str, Optional[str]]:
+    """Whole transcript of a snapshot, including text still held in a buffer.
+
+    ``sep`` is the separator of the backend's tokens (``AudioProcessor.sep``).
+    """
     parts = []
     language = None
     for line in getattr(front_data, "lines", None) or []:
         if getattr(line, "speaker", None) == -2 or not getattr(line, "text", None):
             continue
-        parts.append(line.text.strip())
+        parts.append(line.text)
         language = language or getattr(line, "detected_language", None)
-    parts.append((getattr(front_data, "buffer_transcription", "") or "").strip())
-    joiner = "" if separator == "" else " "
-    return joiner.join(part for part in parts if part), language
+    # Words after the last audio the diarization covered, then the unstable hypothesis.
+    parts.append(join_buffers(
+        getattr(front_data, "buffer_diarization", "") or "",
+        getattr(front_data, "buffer_transcription", "") or "",
+        sep,
+    ))
+    return join_texts(parts), language
 
 
 class _Connection:
@@ -422,13 +431,12 @@ class _Connection:
         return lan if self.language is None and lan and lan != "auto" else None
 
     async def consume(self, results) -> None:
-        separator = getattr(self.processor, "sep", " ")
         try:
             async for front_data in results:
                 if getattr(front_data, "status", "") == "error" or getattr(front_data, "error", ""):
                     self.failure = getattr(front_data, "error", "") or "Transcription failed."
                     return
-                text, language = _transcript_text(front_data, separator)
+                text, language = _transcript_text(front_data, getattr(self.processor, "sep", " "))
                 self.detected_language = language or self.detected_language
                 if text and text != self.text:
                     self.text = text

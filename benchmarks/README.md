@@ -40,6 +40,10 @@ model files are hashed after timing and snapshot revisions are recorded. An
 alias such as `base` alone does not pin a model; resolve it to a snapshot before
 publishing a comparison. Keep downloads outside measured runs.
 
+For `--backend mlx-audio-asr`, the language check uses the selected model.
+The default is Nemotron (`nemotron-mlx-asr`). Use `--backend cohere-mlx` or
+set `asr_model` to a Cohere repository in `--config` to benchmark Cohere.
+
 ## Measurements
 
 JSON schema 3.3 includes hypotheses, references, WER/CER edit counts, errors,
@@ -95,7 +99,9 @@ calls per excerpt, never an average presented as a global percentile. English
 and French use normalized word error rate; Chinese uses character error rate
 with whitespace removed. In WER, `I'm` and `I’m` count as the same single
 word: a right single quotation mark between word characters is normalized
-to a straight apostrophe. Text normalization is recorded in the report.
+to a straight apostrophe. Outside words, straight and curly single quotes
+are punctuation, so `'Bonjour' Paul` and `Bonjour Paul` score identically.
+Text normalization is recorded in the report.
 
 Failures and timeouts remain visible, keep their partial hypothesis, and have
 null quality scores. Translation errors also invalidate a measured sample.

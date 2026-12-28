@@ -28,6 +28,8 @@ curl http://localhost:8000/v1/audio/transcriptions \
 | `response_format`        | string   | `"json"` | `json`, `verbose_json`, `diarized_json`, `text`, `srt`, `vtt` |
 | `timestamp_granularities`| array    | `null`   | Accepted for compatibility |
 
+A file from which ffmpeg can't decode any audio returns HTTP 400 with the reason.
+
 **Response formats:**
 
 `json` (default):
@@ -55,6 +57,8 @@ curl http://localhost:8000/v1/audio/transcriptions \
   "usage": {"type": "duration", "seconds": 7}
 }
 ```
+
+`language` is the one requested, or the server's `--language` when the request has none. With auto-detection it is the language the backend detected, or `unknown` if the backend doesn't report one.
 
 `diarized_json`:
 
@@ -96,6 +100,11 @@ When no speech is detected, the endpoint still returns the schema selected by
 `response_format`. JSON formats contain empty text and segment or word arrays
 where applicable. Text and SRT responses are empty, while VTT contains its
 `WEBVTT` header.
+
+Text can still be buffered when the file ends, such as words after the last
+audio the diarization covered. It is added at the end of `text`. In
+`verbose_json`, `srt` and `vtt` it is one last segment that runs to the end of
+the file. `diarized_json` has no segment for it, because its speaker is unknown.
 
 ### GET /v1/models
 
@@ -435,7 +444,9 @@ wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 
 ### `wlk transcribe`
 
-Transcribe audio files offline (no server needed). If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. When timed speech lines exist, only those lines are exported.
+Transcribe audio files offline (no server needed). If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. Otherwise the unstable buffered text is left out.
+
+With `--diarization`, the last words of a file can come after the last audio the diarization covered. They are added at the end of the text. In SRT, VTT and `verbose_json` they are one last cue or segment that runs to the end of the file, with `"speaker": null` in `verbose_json` because the speaker is unknown. A subtitle whose last cue already reaches the end of the file gets them in that cue.
 
 ```bash
 wlk transcribe audio.wav                          # Plain text output
@@ -445,6 +456,8 @@ wlk transcribe --backend voxtral audio.wav         # Specific backend
 wlk transcribe --model large-v3 --language fr *.wav # Multiple files
 wlk transcribe --output result.srt --format srt audio.wav
 ```
+
+With `--format verbose_json`, a single input produces one JSON object. Multiple inputs produce an array of objects in input order, both on stdout and with `--output`. `language` is the `--language` given, or `en` for a `.en` model. With auto-detection it is the language the backend detected, or `unknown` if the backend doesn't report one.
 
 ### `wlk bench`
 

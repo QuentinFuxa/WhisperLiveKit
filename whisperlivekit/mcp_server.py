@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional, Protocol, Sequence
 
-from whisperlivekit.timed_objects import Segment
+from whisperlivekit.timed_objects import Segment, join_buffers, join_texts, reported_language
 
 logger = logging.getLogger(__name__)
 
@@ -479,7 +479,7 @@ class WLKService:
             await processor.cleanup()
         duration = len(pcm) / BYTES_PER_SECOND
         diarized = bool(getattr(self.config, "diarization", False))
-        return format_transcript(final, fmt, duration, language or getattr(self.config, "lan", None), diarized)
+        return format_transcript(final, fmt, duration, language or getattr(self.config, "lan", None), diarized, sep=getattr(processor, "sep", " "))
 
     async def listen_start(self, source: str, language: Optional[str]) -> ListenSession:
         audio = self._source_factory(source)
@@ -520,13 +520,17 @@ class WLKService:
 # Output formats and catalog
 # ---------------------------------------------------------------------------
 
-def format_transcript(front: Any, fmt: str, duration: float, language: Optional[str], diarized: bool) -> str:
-    """Render the final snapshot of a file transcription."""
+def format_transcript(front: Any, fmt: str, duration: float, language: Optional[str], diarized: bool, sep: str = " ") -> str:
+    """Render the final snapshot of a file transcription.
+
+    ``sep`` is the separator of the backend's tokens (``AudioProcessor.sep``).
+    """
     from whisperlivekit.cli import _format_subtitle
     from whisperlivekit.test_harness import TestState
+    from whisperlivekit.tokens_alignment import TokensAlignment
 
     lines = [line for line in (front.lines if front else []) if line.speaker != -2 and line.text]
-    tail = " ".join(((front.buffer_diarization + front.buffer_transcription) if front else "").split())
+    tail = join_buffers(front.buffer_diarization, front.buffer_transcription, sep) if front else ""
     if fmt in ("srt", "vtt"):
         return _format_subtitle(TestState.from_front_data(front) if front else TestState(), fmt, duration)
     if fmt == "text":
@@ -538,9 +542,8 @@ def format_transcript(front: Any, fmt: str, duration: float, language: Optional[
     segments = []
     for line in lines:
         words = [
-            {"word": token.text.strip(), "start": round(token.start, 2), "end": round(token.end, 2)}
-            for token in (line.tokens or [])
-            if token.text and token.text.strip()
+            {"word": word.text, "start": round(word.start, 2), "end": round(word.end, 2)}
+            for word in TokensAlignment.words(line.tokens or [], sep)
         ]
         segments.append({
             "start": round(line.start, 2),
@@ -549,9 +552,14 @@ def format_transcript(front: Any, fmt: str, duration: float, language: Optional[
             "text": line.text.strip(),
             "words": words,
         })
-    text = " ".join([segment["text"] for segment in segments] + ([tail] if tail else []))
+    text = join_texts([line.text for line in lines] + [tail])
     return json.dumps(
-        {"text": text, "language": language, "duration": round(duration, 2), "segments": segments},
+        {
+            "text": text,
+            "language": reported_language(language, (line.detected_language for line in lines)),
+            "duration": round(duration, 2),
+            "segments": segments,
+        },
         ensure_ascii=False,
     )
 

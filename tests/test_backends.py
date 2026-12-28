@@ -731,6 +731,28 @@ def test_ctranslate2_storage_view_list_converts_to_tensor():
     np.testing.assert_allclose(tensor.numpy(), np.stack([first, second]))
 
 
+def test_ctranslate2_gpu_storage_view_converts_to_tensor():
+    """CTranslate2 can run the encoder on a GPU that a CPU-only PyTorch cannot read."""
+    import torch
+
+    ctranslate2 = pytest.importorskip("ctranslate2")
+    from whisperlivekit.simul_whisper.simul_whisper import _encoder_features_to_tensor
+
+    # compute_type="auto" returns float16 on most GPUs.
+    data = np.arange(6, dtype=np.float16).reshape(1, 2, 3)
+
+    class GpuStorageView:
+        """Unreadable for NumPy and PyTorch until the real binding copies it."""
+
+        def to_device(self, device):
+            return ctranslate2.StorageView.from_array(data).to_device(device)
+
+    tensor = _encoder_features_to_tensor(GpuStorageView(), "cpu")
+
+    assert tensor.dtype == torch.float32
+    np.testing.assert_allclose(tensor.numpy(), data)
+
+
 def test_openai_api_asr_initializes_transcribe_kwargs_and_routes_tasks(monkeypatch):
     from whisperlivekit.local_agreement.backends import OpenaiApiASR
 
@@ -779,6 +801,28 @@ def test_openai_api_asr_initializes_transcribe_kwargs_and_routes_tasks(monkeypat
     assert asr.segments_end_ts(response) == [1.2, 2.5]
     asr.use_vad_opt = True
     assert [t.text for t in asr.ts_words(response)] == ["hello"]
+
+
+@pytest.mark.parametrize(
+    ("words", "transcript"),
+    [
+        (["The", "meeting", "starts"], "The meeting starts"),
+        (["今日", "は", "AI", "です"], "今日はAIです"),
+        ([" Send", " an", " e", "-mail"], "Send an e-mail"),
+    ],
+)
+def test_openai_api_words_keep_their_spacing_in_transcript_lines(monkeypatch, words, transcript):
+    """Lines concatenate token texts, and only some servers send the leading spaces."""
+    from whisperlivekit.local_agreement.backends import OpenaiApiASR
+    from whisperlivekit.timed_objects import Segment
+
+    monkeypatch.setattr(OpenaiApiASR, "load_model", lambda self: None)
+    asr = OpenaiApiASR(lan="auto")
+    response = SimpleNamespace(
+        words=[SimpleNamespace(word=word, start=i, end=i + 1) for i, word in enumerate(words)],
+    )
+
+    assert Segment.from_tokens(asr.ts_words(response)).text.strip() == transcript
 
 
 def test_translation_pieces_are_joined_for_the_target_script():
@@ -1004,12 +1048,9 @@ async def test_audio_processor_finish_commits_pending_buffer_as_interpolated_wor
 
 def test_verbose_json_fallback_creates_segment_when_text_has_no_lines():
     from whisperlivekit.cli import _format_verbose_json_result
+    from whisperlivekit.test_harness import TestState
 
-    result = SimpleNamespace(
-        committed_text="",
-        text="hello world",
-        lines=[],
-    )
+    result = TestState(buffer_transcription="hello world")
 
     payload = _format_verbose_json_result(result, duration=12.5, language="en")
 
@@ -1022,6 +1063,83 @@ def test_verbose_json_fallback_creates_segment_when_text_has_no_lines():
             "speaker": 1,
         }
     ]
+
+
+@pytest.mark.parametrize(
+    "requested, detected, reported",
+    [("auto", "fr", "fr"), ("auto", None, "unknown"), ("de", "fr", "de")],
+)
+def test_cli_verbose_json_reports_the_language_used(requested, detected, reported):
+    from whisperlivekit.cli import _format_verbose_json_result
+    from whisperlivekit.test_harness import TestState
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+
+    front = FrontData(lines=[Segment.from_tokens([ASRToken(0.0, 1.0, "bonjour", detected_language=detected)])])
+    payload = _format_verbose_json_result(TestState.from_front_data(front), duration=1.0, language=requested)
+
+    assert payload["language"] == reported
+
+
+def test_cli_verbose_json_reports_the_language_used_by_an_english_model(monkeypatch, tmp_path):
+    import json
+    import wave
+    from unittest.mock import MagicMock
+
+    from whisperlivekit import test_harness
+    from whisperlivekit.cli import cmd_transcribe
+    from whisperlivekit.config import WhisperLiveKitConfig
+
+    audio = tmp_path / "clip.wav"
+    with wave.open(str(audio), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(bytes(32000))
+
+    def harness(**kwargs):
+        fake = MagicMock()
+        session = fake.__aenter__.return_value
+        session.engine.config = WhisperLiveKitConfig.from_kwargs(**kwargs)
+        session.finish.return_value = test_harness.TestState(buffer_transcription="hello")
+        return fake
+
+    monkeypatch.setattr(test_harness, "TestHarness", harness)
+    output = tmp_path / "result.json"
+    cmd_transcribe(["--verbose", "--model", "base.en", "--format", "verbose_json", "-o", str(output), str(audio)])
+
+    assert json.loads(output.read_text())["language"] == "en"
+
+
+def test_cli_verbose_json_file_order(monkeypatch, tmp_path):
+    import json
+    import wave
+    from unittest.mock import MagicMock
+
+    from whisperlivekit import test_harness
+    from whisperlivekit.cli import cmd_transcribe
+
+    files = []
+    for seconds in (2, 1):
+        audio = tmp_path / f"{seconds}.wav"
+        with wave.open(str(audio), "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", ""))
+            wav.writeframes(bytes(32000 * seconds))
+        files.append(str(audio))
+
+    harness = MagicMock()
+    harness.return_value.__aenter__.return_value.finish.return_value = test_harness.TestState(
+        buffer_transcription="hello"
+    )
+    harness.return_value.__aenter__.return_value.engine.config.lan = "auto"
+    monkeypatch.setattr(test_harness, "TestHarness", harness)
+    output = tmp_path / "result.json"
+    args = ["--verbose", "--format", "verbose_json", "-o", str(output)]
+    cmd_transcribe([*args, files[0]])
+    single = json.loads(output.read_text())
+    assert single["duration"] == 2
+
+    cmd_transcribe([*args, *files])
+    batch = json.loads(output.read_text())
+    assert [item["duration"] for item in batch] == [2, 1]
+    assert batch[0] == single
 
 
 @pytest.mark.parametrize("fmt, separator", [("srt", ","), ("vtt", ".")])
@@ -1047,6 +1165,73 @@ def test_cli_subtitles_keep_buffered_text_when_no_line_was_finalized(monkeypatch
     subtitle = output.read_text()
     assert f"00:00:00{separator}000 --> 00:00:01{separator}250\nhello world" in subtitle
     assert subtitle.startswith("1\n" if fmt == "srt" else "WEBVTT\n\n")
+
+
+def test_cli_transcribe_keeps_words_after_the_last_diarized_audio(monkeypatch, tmp_path):
+    """Committed words that never got a speaker must reach every format."""
+    import json
+    import wave
+    from unittest.mock import MagicMock
+
+    from whisperlivekit import test_harness
+    from whisperlivekit.cli import cmd_transcribe
+    from whisperlivekit.timed_objects import ASRToken, FrontData, SpeakerSegment, State
+    from whisperlivekit.tokens_alignment import TokensAlignment
+
+    audio = tmp_path / "clip.wav"
+    with wave.open(str(audio), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(bytes(64000))  # 2 seconds
+
+    pipeline_state = State(
+        new_tokens=[
+            ASRToken(start=0.0, end=0.5, text="Hello"),
+            ASRToken(start=0.5, end=0.9, text=" there"),
+            ASRToken(start=1.0, end=1.4, text=" and"),
+            ASRToken(start=1.4, end=1.8, text=" goodbye"),
+        ],
+        new_diarization=[SpeakerSegment(start=0.0, end=0.95, speaker=0)],
+    )
+    alignment = TokensAlignment(pipeline_state, SimpleNamespace(diarization=True), "")
+    alignment.update()
+    lines, buffer_diarization, _ = alignment.get_lines(diarization=True, audio_time=2.0)
+    # The unstable hypothesis stays out when there is committed text.
+    front_data = FrontData(lines=lines, buffer_diarization=buffer_diarization, buffer_transcription=" draft")
+
+    harness = MagicMock()
+    finish = harness.return_value.__aenter__.return_value.finish
+    finish.return_value = test_harness.TestState.from_front_data(front_data)
+    harness.return_value.__aenter__.return_value.engine.config.lan = "auto"
+    monkeypatch.setattr(test_harness, "TestHarness", harness)
+    output = tmp_path / "result"
+
+    def render(fmt):
+        cmd_transcribe(["--verbose", "--diarization", "--format", fmt, "-o", str(output), str(audio)])
+        return output.read_text()
+
+    assert render("text") == "Hello there and goodbye"
+    assert json.loads(render("json")) == {"text": "Hello there and goodbye"}
+    verbose = json.loads(render("verbose_json"))
+    assert verbose["text"] == "Hello there and goodbye"
+    assert [(segment["text"], segment["speaker"]) for segment in verbose["segments"]] == [
+        ("Hello there", 1), ("and goodbye", None),
+    ]
+    assert (verbose["segments"][1]["start"], verbose["segments"][1]["end"]) == ("0:00:00.90", "0:00:02.00")
+    assert render("srt") == (
+        "1\n00:00:00,000 --> 00:00:00,900\nHello there\n\n"
+        "2\n00:00:00,900 --> 00:00:02,000\nand goodbye\n"
+    )
+    assert render("vtt").endswith("00:00:00.900 --> 00:00:02.000\nand goodbye\n")
+
+    # The last line already runs to the end of the file: no zero-length cue.
+    finish.return_value.lines[-1]["end"] = "0:00:02.00"
+    assert render("srt") == "1\n00:00:00,000 --> 00:00:02,000\nHello there and goodbye\n"
+
+    # Diarization covered nothing: the committed words still win over the draft.
+    finish.return_value = test_harness.TestState(buffer_diarization=" and goodbye", buffer_transcription=" draft")
+    assert render("text") == "and goodbye"
+    assert render("srt") == "1\n00:00:00,000 --> 00:00:02,000\nand goodbye\n"
+    assert len(json.loads(render("verbose_json"))["segments"]) == 1
 
 
 def test_cli_subtitle_fallback_preserves_line_times_and_skips_silence():
@@ -1202,3 +1387,38 @@ def test_wlk_pull_requests_what_each_whisper_runtime_loads(tmp_path, monkeypatch
         runtime_repo, pulled_repo, runtime_checkpoint, pulled_checkpoint = requests
         assert pulled_repo == runtime_repo, size
         assert pulled_checkpoint == runtime_checkpoint, size
+
+
+# ---------------------------------------------------------------------------
+# ASR backend names
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command, args", [
+    ("cmd_transcribe", ["audio.wav"]),
+    ("cmd_listen", []),
+    ("cmd_bench", []),
+    ("cmd_diagnose", []),
+])
+def test_cli_rejects_an_unknown_asr_backend(command, args, capsys):
+    """SimulStreaming used to load Whisper for a misspelled backend and exit 0."""
+    from whisperlivekit import cli
+
+    with pytest.raises(SystemExit) as exc_info:
+        getattr(cli, command)([*args, "--backend", "nemotron-mlx"])
+
+    assert exc_info.value.code == 2
+    error = capsys.readouterr().err
+    assert "nemotron-mlx" in error
+    assert "nemotron-mlx-asr" in error
+
+
+def test_config_accepts_only_known_asr_backends():
+    from whisperlivekit.cli import BACKENDS
+    from whisperlivekit.config import ASR_BACKENDS, WhisperLiveKitConfig
+
+    with pytest.raises(ValueError, match="'nemotron-mlx' is not one of: auto, "):
+        WhisperLiveKitConfig.from_kwargs(backend="nemotron-mlx")
+    for name in ASR_BACKENDS:
+        WhisperLiveKitConfig(backend=name)
+    assert WhisperLiveKitConfig(backend=None).backend == "auto"
+    assert {entry["id"] for entry in BACKENDS} == set(ASR_BACKENDS) - {"auto"}

@@ -79,6 +79,8 @@ or a negative explicit value means unlimited retention. A finite retention in
 full mode intentionally removes older lines from subsequent responses.
 
 REST accepts up to 512 MB of encoded audio and up to 512 MB after PCM conversion.
+MP4, M4A and MOV files that have their index at the end are copied to the system
+temporary directory during the conversion.
 Conversion has a 120-second timeout by default. The subsequent pipeline budget,
 including feeding and final drainage, is `max(120 seconds, 2.5 × audio duration)`.
 `--rest-timeout N` sets each phase's budget to N seconds. Timeout returns HTTP 408;
