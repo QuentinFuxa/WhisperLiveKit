@@ -149,6 +149,17 @@ def join_texts(parts: Iterable[Optional[str]]) -> str:
         text += part
     return " ".join(text.split())
 
+
+def join_buffers(buffer_diarization: str, buffer_transcription: str, sep: str) -> str:
+    """Join the text waiting for a speaker with the unstable hypothesis that follows it.
+
+    With an empty ``sep`` the tokens carry their own spacing, so the hypothesis
+    can start in the middle of a word and must not get a space.
+    """
+    if sep:
+        return join_texts((buffer_diarization, buffer_transcription))
+    return join_texts((buffer_diarization + buffer_transcription,))
+
 @dataclass
 class HypothesisTail(TimedText):
     """Snapshot of the ASR's unstable hypothesis tail.

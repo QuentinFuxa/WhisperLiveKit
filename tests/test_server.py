@@ -403,6 +403,32 @@ def test_transcript_spacing_across_a_pause(monkeypatch, before, after, transcrip
     assert _final_text(TestState.from_front_data(front_data)) == transcript
 
 
+@pytest.mark.parametrize(
+    ("sep", "waiting", "hypothesis", "transcript"),
+    [
+        # SimulStreaming can decode a word over two steps.
+        ("", " a plant", "able seed", "Hello. a plantable seed"),
+        # Voxtral sends its pending words without a leading space.
+        (" ", " a plantable", "seed", "Hello. a plantable seed"),
+    ],
+)
+def test_transcript_spacing_between_the_two_buffers(monkeypatch, sep, waiting, hypothesis, transcript):
+    from whisperlivekit.mcp_server import format_transcript
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+    from whisperlivekit.wyoming_server import _transcript_text
+
+    basic_server = _import_basic_server(monkeypatch)
+    front_data = FrontData(
+        lines=[Segment.from_tokens([ASRToken(0.0, 1.0, " Hello.")])],
+        buffer_diarization=waiting,
+        buffer_transcription=hypothesis,
+    )
+
+    assert basic_server._format_openai_response(front_data, "text", "en", 3, sep=sep) == transcript
+    assert json.loads(format_transcript(front_data, "json", 3, "en", False, sep=sep))["text"] == transcript
+    assert _transcript_text(front_data, sep)[0] == transcript
+
+
 def test_openai_rest_keeps_text_without_finalized_lines(monkeypatch):
     from whisperlivekit.timed_objects import FrontData
 

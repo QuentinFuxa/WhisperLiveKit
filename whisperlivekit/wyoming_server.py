@@ -21,7 +21,7 @@ import numpy as np
 
 from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
-from whisperlivekit.timed_objects import join_texts
+from whisperlivekit.timed_objects import join_buffers, join_texts
 
 logger = logging.getLogger(__name__)
 
@@ -303,8 +303,11 @@ def build_info(config: Any, languages: list[str]) -> dict:
     }
 
 
-def _transcript_text(front_data: Any) -> tuple[str, Optional[str]]:
-    """Whole transcript of a snapshot, including text still held in a buffer."""
+def _transcript_text(front_data: Any, sep: str = " ") -> tuple[str, Optional[str]]:
+    """Whole transcript of a snapshot, including text still held in a buffer.
+
+    ``sep`` is the separator of the backend's tokens (``AudioProcessor.sep``).
+    """
     parts = []
     language = None
     for line in getattr(front_data, "lines", None) or []:
@@ -313,8 +316,11 @@ def _transcript_text(front_data: Any) -> tuple[str, Optional[str]]:
         parts.append(line.text)
         language = language or getattr(line, "detected_language", None)
     # Words after the last audio the diarization covered, then the unstable hypothesis.
-    parts.append(getattr(front_data, "buffer_diarization", "") or "")
-    parts.append(getattr(front_data, "buffer_transcription", "") or "")
+    parts.append(join_buffers(
+        getattr(front_data, "buffer_diarization", "") or "",
+        getattr(front_data, "buffer_transcription", "") or "",
+        sep,
+    ))
     return join_texts(parts), language
 
 
@@ -430,7 +436,7 @@ class _Connection:
                 if getattr(front_data, "status", "") == "error" or getattr(front_data, "error", ""):
                     self.failure = getattr(front_data, "error", "") or "Transcription failed."
                     return
-                text, language = _transcript_text(front_data)
+                text, language = _transcript_text(front_data, getattr(self.processor, "sep", " "))
                 self.detected_language = language or self.detected_language
                 if text and text != self.text:
                     self.text = text

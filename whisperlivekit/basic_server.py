@@ -18,7 +18,7 @@ from whisperlivekit.caption_events import validate_event_log_path
 from whisperlivekit.config import WhisperLiveKitConfig, parse_cors_origins
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
 from whisperlivekit.session_limits import WebSocketSessionLimitMiddleware, deny_upgrade
-from whisperlivekit.timed_objects import FrontData, join_texts, reported_language
+from whisperlivekit.timed_objects import FrontData, join_buffers, join_texts, reported_language
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _srt_timestamp
 from whisperlivekit.tokens_alignment import TokensAlignment
 
@@ -437,7 +437,7 @@ def _format_openai_response(front_data, response_format: str, language: Optional
 
     # Text left in a buffer when the stream ended, e.g. words after the last
     # audio the diarization covered.
-    tail = join_texts((d.get("buffer_diarization"), d.get("buffer_transcription")))
+    tail = join_buffers(d.get("buffer_diarization", ""), d.get("buffer_transcription", ""), sep)
 
     # Combine all speech text (exclude silence segments)
     text_parts = [l["text"] for l in lines if l.get("text") and l.get("speaker", 0) != -2]

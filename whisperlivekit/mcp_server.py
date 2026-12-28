@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional, Protocol, Sequence
 
-from whisperlivekit.timed_objects import Segment, join_texts, reported_language
+from whisperlivekit.timed_objects import Segment, join_buffers, join_texts, reported_language
 
 logger = logging.getLogger(__name__)
 
@@ -530,7 +530,7 @@ def format_transcript(front: Any, fmt: str, duration: float, language: Optional[
     from whisperlivekit.tokens_alignment import TokensAlignment
 
     lines = [line for line in (front.lines if front else []) if line.speaker != -2 and line.text]
-    tail = join_texts((front.buffer_diarization, front.buffer_transcription)) if front else ""
+    tail = join_buffers(front.buffer_diarization, front.buffer_transcription, sep) if front else ""
     if fmt in ("srt", "vtt"):
         return _format_subtitle(TestState.from_front_data(front) if front else TestState(), fmt, duration)
     if fmt == "text":
