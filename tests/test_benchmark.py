@@ -177,6 +177,9 @@ def test_wer_preserves_edit_breakdown(reference, hypothesis, edits):
     ("I’m here", "I'm here"),
     ("L'été arrive", "L’été arrive"),
     ("‘Bonjour’ Paul", "Bonjour Paul"),
+    ("'Bonjour' Paul", "Bonjour Paul"),
+    ("'I'm' here", "‘I’m’ here"),
+    ("hello ' world", "hello world"),
 ])
 def test_wer_keeps_contractions_together_without_changing_quoted_words(reference, hypothesis):
     from whisperlivekit.metrics import compute_wer

@@ -17,7 +17,8 @@ def normalize_text(text: str) -> str:
     # Normalize unicode (e.g., accented chars to composed form)
     text = unicodedata.normalize("NFC", text)
     text = re.sub(r"(?<=\w)\u2019(?=\w)", "'", text)
-    # Remove punctuation (keep letters, numbers, spaces, hyphens within words)
+    # Keep apostrophes inside words, but treat surrounding single quotes as punctuation.
+    text = re.sub(r"(?<!\w)'|'(?!\w)", " ", text)
     text = re.sub(r"[^\w\s\-']", " ", text)
     # Collapse whitespace
     text = re.sub(r"\s+", " ", text).strip()
