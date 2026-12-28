@@ -137,10 +137,10 @@ For a native SwiftUI macOS client, see [macos/WhisperLiveKitMac](macos/WhisperLi
 | **Qwen3-ASR vLLM (CUDA)** | `uv sync --extra qwen3-vllm` | `pip install -e ".[qwen3-vllm]"` |
 | **Qwen3-ASR streaming (HF, CUDA/MPS/CPU)** | `uv sync --extra qwen3-streaming` | `pip install -e ".[qwen3-streaming]"` |
 | **Qwen3-ASR vLLM Metal (Apple Silicon)** | Install vllm-metal with its official installer, activate `~/.venv-vllm-metal`, then `uv pip install -e ".[qwen3-vllm-metal]"` | Install vllm-metal with its official installer, activate `~/.venv-vllm-metal`, then `pip install -e ".[qwen3-vllm-metal]"` |
-| **Speaker diarization (Sortformer / NeMo 3)** | `uv sync --extra diarization-sortformer` | `pip install -e ".[diarization-sortformer]"` |
+| **Speaker diarization (Sortformer / NeMo 3.1, Python 3.12+)** | `uv sync --extra diarization-sortformer` | `pip install -e ".[diarization-sortformer]"` |
 | **Speaker diarization (Sortformer / MLX, Apple Silicon, no NeMo)** | `uv sync --extra diarization-mlx-sortformer` | `pip install -e ".[diarization-mlx-sortformer]"` |
 | *[Deprecated]* Speaker diarization with Diart (Python 3.11 or 3.12) | `uv sync --extra diarization-diart` | `pip install -e ".[diarization-diart]"` |
-| **Canary-1b-v2 (NeMo, CUDA/CPU)** | `uv sync --extra canary` | `pip install -e ".[canary]"` |
+| **Canary-1b-v2 (NeMo 3.1, CUDA/CPU, Python 3.12+)** | `uv sync --extra canary` | `pip install -e ".[canary]"` |
 
 The Diart backend is deprecated: it is limited to Python 3.11 and 3.12 because Diart 0.9.2 requires NumPy below 2, and selecting it emits a `FutureWarning`. Use Sortformer for diarization.
 
@@ -340,9 +340,9 @@ Notes:
   Silicon, NeMo's current restore path uses CPU; this backend does not enable
   MPS device placement. NeMo is a heavy dependency (torch, Lightning, and
   friends).
-- Supports WhisperLiveKit's Python range, 3.11 through 3.13. The `canary` extra
-  intentionally selects `nemo-toolkit[asr]>=3.0,<4`, the NeMo line validated
-  with Canary timestamps and Python 3.13.
+- Requires Python 3.12 or 3.13. The `canary` extra selects
+  `nemo-toolkit[asr]>=3.1,<4`, and NeMo 3.1 does not support Python 3.11, where
+  the extra installs no NeMo.
 - Explicit `--language <code>` skips language detection entirely. Tune detection
   with `--canary-lid-min-sec` (minimum audio before detecting) and
   `--canary-lid-min-conf` (confidence threshold to lock in the detected language).
@@ -461,7 +461,7 @@ simultaneous-speaker output.
 
 The default checkpoint is `nvidia/diar_streaming_sortformer_4spk-v2` (CC-BY-4.0).
 `--sortformer-model-path nvidia/diar_streaming_sortformer_4spk-v2.1` selects the
-newer checkpoint, which loads with the same NeMo 3.0 install but is distributed
+newer checkpoint, which loads with the same NeMo install but is distributed
 under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
 The two have not been compared on WhisperLiveKit's streaming configuration.
 
@@ -473,9 +473,8 @@ is a conversion of `nvidia/diar_streaming_sortformer_4spk-v2.1`. Its model card
 declares no license of its own; the upstream v2.1 weights are distributed under
 the NVIDIA Open Model License linked above. The extra uses the same mlx-audio
 range as `nemotron-mlx-asr`, so both install together, and has the same
-conflicts (`qwen3-streaming`, `qwen3-vllm`, `qwen3-vllm-metal`, and the NeMo
-extras `canary` and `diarization-sortformer`). It also installs alongside
-`mlx-qwen3-asr`.
+conflicts (`qwen3-streaming`, `qwen3-vllm` and `qwen3-vllm-metal`). It also
+installs alongside `mlx-qwen3-asr` and the NeMo extras.
 `--sortformer-max-speakers` applies the same arrival-order cap.
 
 | Canary backend options (only used with `--backend canary`) | Description | Default |
