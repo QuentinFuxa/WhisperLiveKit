@@ -3,8 +3,9 @@
 import logging
 from typing import Dict, List, Optional, Set
 
+from whisperlivekit.asr_capabilities import MLX_AUDIO_BACKEND, canonical_backend
 from whisperlivekit.backend_support import QWEN_LANGUAGES
-from whisperlivekit.config import COHERE_LANGUAGES
+from whisperlivekit.config import COHERE_LANGUAGES, WhisperLiveKitConfig
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +30,19 @@ BACKEND_LANGUAGES: Dict[str, Optional[Set[str]]] = {
 }
 
 
-def backend_supports_language(backend: str, language: str) -> bool:
+def backend_supports_language(backend: str, language: str, engine_kwargs: Optional[dict] = None) -> bool:
     """Check if a backend supports a given language code."""
+    if canonical_backend(backend) == MLX_AUDIO_BACKEND:
+        from whisperlivekit.asr_mlx_audio import COHERE_PROFILE, NEMOTRON_PROFILE, profile_for
+
+        config = WhisperLiveKitConfig(backend=backend, **(engine_kwargs or {}))
+        profile = profile_for(config.asr_model)
+        if profile is COHERE_PROFILE:
+            return language in COHERE_LANGUAGES
+        if profile is not NEMOTRON_PROFILE:
+            # Generic mlx-audio models handle the language prompt themselves.
+            return True
+        backend = "nemotron-mlx-asr"
     if backend == "canary":
         from whisperlivekit.canary_backend import CANARY_LANGS
         return language in CANARY_LANGS

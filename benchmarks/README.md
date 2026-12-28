@@ -40,6 +40,10 @@ model files are hashed after timing and snapshot revisions are recorded. An
 alias such as `base` alone does not pin a model; resolve it to a snapshot before
 publishing a comparison. Keep downloads outside measured runs.
 
+For `--backend mlx-audio-asr`, the language check uses the selected model.
+The default is Nemotron (`nemotron-mlx-asr`). Use `--backend cohere-mlx` or
+set `asr_model` to a Cohere repository in `--config` to benchmark Cohere.
+
 ## Measurements
 
 JSON schema 3.3 includes hypotheses, references, WER/CER edit counts, errors,
