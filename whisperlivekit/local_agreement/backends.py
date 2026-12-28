@@ -8,7 +8,7 @@ import numpy as np
 import soundfile as sf
 
 from whisperlivekit.model_paths import detect_model_format, resolve_model_path
-from whisperlivekit.timed_objects import ASRToken
+from whisperlivekit.timed_objects import ASRToken, is_spaceless_char
 from whisperlivekit.whisper.transcribe import transcribe as whisper_transcribe
 
 logger = logging.getLogger(__name__)
@@ -219,6 +219,8 @@ class MLXWhisper(ASRBase):
 
 class OpenaiApiASR(ASRBase):
     """Uses OpenAI's Whisper API for transcription."""
+    sep = ""  # ts_words puts the spaces into the tokens
+
     def __init__(self, lan=None, temperature=0, logfile=sys.stderr):
         self.logfile = logfile
         self.transcribe_kargs = {}
@@ -255,13 +257,20 @@ class OpenaiApiASR(ASRBase):
                 for segment in segments.segments
                 if not self.use_vad_opt or segment.no_speech_prob <= 0.8
             ]
+        # Token texts are concatenated. OpenAI returns bare words, while some
+        # compatible servers keep Whisper's leading spaces.
+        bare_words = not any(word.word[:1].isspace() for word in words)
         tokens = []
         for word in words:
             start = word.start
             end = word.end
             if any(s[0] <= start <= s[1] for s in no_speech_segments):
                 continue
-            tokens.append(ASRToken(start, end, word.word))
+            text = word.word
+            previous = tokens[-1].text[-1:] if tokens else ""
+            if bare_words and not (is_spaceless_char(previous) or is_spaceless_char(text[:1])):
+                text = " " + text
+            tokens.append(ASRToken(start, end, text))
         return tokens
 
     def segments_end_ts(self, res) -> List[float]:

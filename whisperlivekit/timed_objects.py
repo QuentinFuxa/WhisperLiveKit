@@ -278,6 +278,13 @@ class FrontData():
             _dict['error'] = self.error
         return _dict
 
+def reported_language(requested: Optional[str], detected: Iterable[Optional[str]]) -> str:
+    """The language to report: the requested one or, with auto-detection, the first detected one."""
+    if requested not in (None, "", "auto"):
+        return requested
+    return next(filter(None, detected), "unknown")
+
+
 @dataclass
 class ChangeSpeaker:
     speaker: int

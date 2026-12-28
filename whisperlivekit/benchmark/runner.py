@@ -157,7 +157,7 @@ class BenchmarkRunner:
                               duration_s=sample.duration, reference=sample.reference,
                               source=sample.source, tags=sorted(sample.tags),
                               target_language=target_language)
-        if not backend_supports_language(self.backend, sample.language):
+        if not backend_supports_language(self.backend, sample.language, self.engine_kwargs):
             result.status = "skipped"
             result.error = f"Language {sample.language} unsupported by benchmark backend {self.backend}"
             return result
