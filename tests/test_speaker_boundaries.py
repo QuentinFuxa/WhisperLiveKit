@@ -212,6 +212,31 @@ def test_speaker_turn_still_splits_text_written_without_spaces():
     assert buffer_text == ""
 
 
+def test_speaker_turn_splits_after_full_width_punctuation_but_not_after_a_quote():
+    tokens = _pieces(
+        (0.0, 0.8, "はい"),
+        (0.8, 1.0, "。"),
+        (1.2, 1.6, "AI"),
+        (1.6, 1.8, "は"),
+        (1.8, 2.2, "「"),
+        (2.2, 2.8, "GPT"),
+        (2.8, 3.0, "」"),
+    )
+    alignment, _ = _alignment(
+        tokens,
+        [
+            SpeakerSegment(start=0.0, end=1.1, speaker=0),
+            SpeakerSegment(start=1.1, end=2.1, speaker=1),
+            SpeakerSegment(start=2.1, end=3.0, speaker=0),
+        ],
+    )
+
+    lines, buffer_text, _ = alignment.get_lines(diarization=True, audio_time=3.0)
+
+    assert [(line.speaker, line.text) for line in lines] == [(1, "はい。"), (2, "AIは"), (1, "「GPT」")]
+    assert buffer_text == ""
+
+
 def test_text_waits_for_diarization_then_moves_to_the_new_speaker_once():
     tokens = [
         ASRToken(start=0.1, end=0.9, text="first "),
