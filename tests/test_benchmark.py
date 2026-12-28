@@ -3,10 +3,23 @@
 import asyncio
 import io
 import json
+import sys
 import wave
 from dataclasses import asdict, replace
 
 import pytest
+
+
+@pytest.mark.asyncio
+async def test_benchmark_reports_missing_datasets_on_first_run(tmp_path, monkeypatch):
+    from whisperlivekit.benchmark import datasets
+    from whisperlivekit.benchmark.runner import BenchmarkRunner
+
+    monkeypatch.setattr(datasets, "CACHE_DIR", tmp_path)
+    monkeypatch.setitem(sys.modules, "datasets", None)
+
+    with pytest.raises(ImportError, match=r"datasets.*pip install .*whisperlivekit\[test\]"):
+        await BenchmarkRunner(backend="whisper", languages=["en"]).run()
 
 
 @pytest.mark.asyncio

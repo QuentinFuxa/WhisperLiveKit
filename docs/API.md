@@ -470,7 +470,7 @@ wlk bench --model large-v3             # Larger model
 wlk bench --json results.json          # Export results
 ```
 
-Downloads test audio from LibriSpeech on first run. Reports WER (Word Error Rate) and RTF (Real-Time Factor: processing time / audio duration).
+Install the test extra with `pip install 'whisperlivekit[test]'` to download test audio from LibriSpeech on first run. Reports WER (Word Error Rate) and RTF (Real-Time Factor: processing time / audio duration).
 
 ### `wlk diagnose`
 
