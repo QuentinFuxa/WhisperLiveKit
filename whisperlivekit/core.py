@@ -318,6 +318,8 @@ class TranscriptionEngine:
                     "buffer_trimming": config.buffer_trimming,
                     "confidence_validation": config.confidence_validation,
                     "buffer_trimming_sec": config.buffer_trimming_sec,
+                    # With the VAC on, only pauses under 5 s reach the model, as zeros.
+                    "vad": config.vad and not config.vac,
                 }
 
                 self.asr = backend_factory(

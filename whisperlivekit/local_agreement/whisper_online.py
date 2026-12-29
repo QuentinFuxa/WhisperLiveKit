@@ -85,6 +85,7 @@ def backend_factory(
             confidence_validation,
             warmup_file=None,
             min_chunk_size=None,
+            vad=False,
             **_unused_kwargs,
         ):
     if backend in ("cohere", "funasr"):
@@ -176,6 +177,9 @@ def backend_factory(
         asr.transcribe_kargs["task"] = "translate"
     else:
         tgt_language = lan  # Whisper transcribes in this language
+
+    if vad and backend_choice == "faster-whisper":
+        asr.use_vad()
 
     # Create the tokenizer
     if buffer_trimming == "sentence":

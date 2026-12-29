@@ -204,3 +204,25 @@ async def test_deferred_audio_survives_a_speaker_change(sample):
     # Both totals include the speaker-boundary pass and terminal finish pass.
     # The strict difference therefore still measures arrival-pass coalescing.
     assert coalesced_calls < baseline_calls, "test did not exercise coalescing"
+
+
+@pytest.mark.asyncio
+async def test_silence_without_the_vac_adds_no_words(sample):
+    """With --no-vac, silence reaches the model, which can answer with words
+    nobody said. Speech after the silence must still be transcribed."""
+    pytest.importorskip("faster_whisper")
+    from whisperlivekit.test_harness import TestHarness
+
+    options = {**BASE, "backend": "faster-whisper", "vac": False}
+
+    async with TestHarness(**options) as h:
+        await h.silence(8.0)
+        silence_only = await h.finish(timeout=90)
+
+    async with TestHarness(**options) as h:
+        await h.silence(6.0)
+        await h.load_audio(sample).play_until(CUT_S, speed=1.0, chunk_duration=0.5)
+        speech = await h.finish(timeout=90)
+
+    assert not silence_only.text.strip(), f"silence became '{silence_only.text}'"
+    assert speech.text.lower().split()[:3] == ["the", "english", "forwarded"]
