@@ -1,6 +1,6 @@
 """`wlk bench --config` help text and the read path must agree.
 
-The flag names a JSON file and `_run_bench_new` opens it with
+The flag names a JSON file and `cmd_bench` opens it with
 `Path(parsed.config).read_text()`. The help text said "JSON object" for long
 enough that an inline object was handed to the flag and failed with
 `FileNotFoundError`. The first case reads the help string the bench parser
@@ -38,7 +38,7 @@ def _bench_config_help(monkeypatch: pytest.MonkeyPatch) -> str:
     return recorded["help"]
 
 
-def _engine_kwargs_via_cli(monkeypatch: pytest.MonkeyPatch, config_value: str) -> Dict[str, Any]:
+def _engine_kwargs_via_cli(monkeypatch: pytest.MonkeyPatch, config_value: str, *flags: str) -> Dict[str, Any]:
     """Run `wlk bench` with `--config config_value` and return the engine options it built.
 
     The benchmark itself is replaced: only the reading of `--config` is under test.
@@ -61,7 +61,7 @@ def _engine_kwargs_via_cli(monkeypatch: pytest.MonkeyPatch, config_value: str) -
     monkeypatch.setattr("whisperlivekit.benchmark.runner.BenchmarkRunner", _Runner)
     monkeypatch.setattr("whisperlivekit.benchmark.report.print_report", lambda report: None)
     monkeypatch.setattr(cli, "_suppress_logging", lambda: None)
-    cli.cmd_bench(["--backend", "whisper", "--model", "tiny", "--config", config_value])
+    cli.cmd_bench(["--backend", "whisper", "--model", "tiny", "--config", config_value, *flags])
     return captured["engine_kwargs"]
 
 
@@ -83,3 +83,36 @@ def test_bench_config_reads_the_file_path_the_help_names(monkeypatch, tmp_path):
     # the old help text invited a caller to trip over.
     with pytest.raises(FileNotFoundError):
         _engine_kwargs_via_cli(monkeypatch, '{"pcm_input": true}')
+
+
+def test_bench_translation_flags_use_the_config_for_missing_options(monkeypatch, tmp_path):
+    config = tmp_path / "engine.json"
+    config.write_text('{"target_language": "zh", "translation_backend": "nllb"}')
+    options = _engine_kwargs_via_cli(monkeypatch, str(config), "--translation-backend", "mlx-llm-mt")
+    assert options == {"target_language": "zh", "translation_backend": "mlx-llm-mt"}
+
+
+@pytest.mark.parametrize(("flags", "target"), [((), "zh"), (("--target-language", "fr"), "fr")])
+def test_bench_mt_model_can_override_a_configured_model(monkeypatch, tmp_path, flags, target):
+    config = tmp_path / "engine.json"
+    config.write_text('{"target_language": "zh", "translation_backend": "mlx-llm-mt", "mlx_llm_mt_model": "old"}')
+    options = _engine_kwargs_via_cli(monkeypatch, str(config), *flags, "--mt-model", "new")
+    assert options == {"target_language": target, "translation_backend": "mlx-llm-mt", "mlx_llm_mt_model": "new"}
+
+
+def test_bench_mt_model_still_requires_a_target_language(monkeypatch, tmp_path, capsys):
+    config = tmp_path / "engine.json"
+    config.write_text('{"translation_backend": "mlx-llm-mt"}')
+    with pytest.raises(SystemExit) as exc:
+        _engine_kwargs_via_cli(monkeypatch, str(config), "--mt-model", "new")
+    assert exc.value.code == 2
+    assert "requires --target-language" in capsys.readouterr().err
+
+
+def test_bench_mt_model_checks_the_backend_selected_by_the_flag(monkeypatch, tmp_path, capsys):
+    config = tmp_path / "engine.json"
+    config.write_text('{"target_language": "zh", "translation_backend": "mlx-llm-mt"}')
+    with pytest.raises(SystemExit) as exc:
+        _engine_kwargs_via_cli(monkeypatch, str(config), "--translation-backend", "nllb", "--mt-model", "new")
+    assert exc.value.code == 2
+    assert "requires --translation-backend mlx-llm-mt" in capsys.readouterr().err
