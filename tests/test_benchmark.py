@@ -869,3 +869,23 @@ async def test_mlx_audio_benchmark_uses_configured_profile(tmp_path):
     )
     report = await runner.run()
     assert report.results[0].status == "ok", report.results[0].error
+
+
+@pytest.mark.parametrize("lang", ["ja", "cmn", "yue", "zh", "en"])
+def test_scatter_plots_completed_benchmark(tmp_path, lang):
+    from scripts.run_scatter_benchmark import generate_scatter
+
+    summary = dict(n_successful=1, n_samples=1, n_failed=0, n_skipped=0, overall_rtf=0.05,
+                   weighted_cer=None, weighted_wer=None)
+    if lang == "en":
+        summary["weighted_wer"] = 0.25
+    else:
+        summary["weighted_cer"] = 8 / 21
+    entry = {"label": "tiny", "report": {"summary": summary}}
+    output = tmp_path / "scatter.svg"
+    generate_scatter({"comparison_version": 1, "lang": lang, "results": [entry]}, output)
+
+    svg = output.read_text()
+    assert "no score" not in svg
+    assert "PathCollection_1" in svg
+    assert ("WER (%)" if lang == "en" else "CER (%)") in svg
