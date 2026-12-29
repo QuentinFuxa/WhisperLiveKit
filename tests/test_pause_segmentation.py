@@ -190,6 +190,31 @@ async def test_translation_boundary_follows_words_flushed_at_silence_start(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("translate_on_complete", [False, True])
+async def test_words_returned_at_silence_end_precede_the_pause(translate_on_complete):
+    processor = _boundary_processor(
+        translation=True,
+        translate_on_complete=translate_on_complete,
+    )
+    word = ASRToken(0.5, 0.9, "hello")
+    processor.transcription.start_silence = lambda: ([], 1.0)
+    processor.transcription.end_silence = lambda duration, offset: [word]
+    start = Silence(start=1.0, is_starting=True)
+    pause = Silence(start=1.0, end=8.0, duration=7.0, has_ended=True)
+    for item in (start, pause, SENTINEL):
+        await processor.transcription_queue.put(item)
+
+    await processor.transcription_processor()
+
+    assert processor.state.new_tokens == [word, pause]
+    queued = []
+    while not processor.translation_queue.empty():
+        queued.append(processor.translation_queue.get_nowait())
+    # The word is translated as its own utterance, not with what follows the pause.
+    assert queued == [start, word, start, pause]
+
+
+@pytest.mark.asyncio
 async def test_eof_tail_extends_active_silence_before_committing_boundary():
     processor = _silence_processor(0.65)
     processor.current_silence = Silence(start=0.4, is_starting=True)

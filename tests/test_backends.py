@@ -351,6 +351,28 @@ def test_simulstreaming_decodes_a_token_held_back_at_a_short_pause():
     assert model.is_last == [True, True]
 
 
+def test_simulstreaming_commits_undetected_language_words_at_a_long_pause():
+    from whisperlivekit.timed_objects import ASRToken
+
+    model = FakeSimulStreamingModel([[ASRToken(0.5, 0.9, " hello")], [ASRToken(9.0, 9.4, " again")]])
+    model.cfg.language = "auto"
+    processor = _make_simul_processor(model)
+    processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 1.0)
+
+    # Too little speech to detect the language: the words stay provisional.
+    assert processor.start_silence() == ([], 1.0)
+    assert processor.get_buffer().text == " hello"
+
+    # A short pause keeps the audio, so they can still be decoded again.
+    assert processor.end_silence(1.0, 1.0) == []
+    assert processor.get_buffer().text == " hello"
+
+    # A long pause drops the audio, so they are committed.
+    assert [token.text for token in processor.end_silence(6.0, 2.0)] == [" hello"]
+    assert model.refresh_calls == [True]
+    assert processor.get_buffer().text == ""
+
+
 def test_simulstreaming_resets_repetition_loop_before_emitting_words():
     from whisperlivekit.timed_objects import ASRToken
 

@@ -113,8 +113,14 @@ class SimulStreamingOnlineProcessor:
         self._audio_since_boundary = False
         return tokens, processed_upto
 
-    def end_silence(self, silence_duration, offset):
-        """Handle silence period."""
+    def end_silence(self, silence_duration, offset) -> List[ASRToken]:
+        """Handle silence period.
+
+        A long pause drops the audio before it. Words still waiting for
+        language detection could then never be decoded again, so they are
+        returned to be committed as they are.
+        """
+        pending_words: List[ASRToken] = []
         self.end += silence_duration
         long_silence = silence_duration >= MIN_DURATION_REAL_SILENCE
         if not long_silence:
@@ -129,10 +135,12 @@ class SimulStreamingOnlineProcessor:
                 # then can be decoded now that silence follows it.
                 self._audio_since_boundary = True
         if long_silence:
+            pending_words, self.buffer = self.buffer, []
             self.model.refresh_segment(complete=True)
             self.model.global_time_offset = silence_duration + offset
             self._last_committed_end = max(self._last_committed_end, self.model.global_time_offset)
             self._recent_words = []
+        return pending_words
 
     def insert_audio_chunk(self, audio: np.ndarray, audio_stream_end_time):
         """Append an audio chunk to be processed by SimulStreaming."""
