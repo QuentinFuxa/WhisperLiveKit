@@ -461,5 +461,5 @@ class AlignAtt(AlignAttBase):
         pass  # No-op for PyTorch
 
     @torch.no_grad()
-    def infer(self, is_last=False):
-        return super().infer(is_last)
+    def infer(self, is_last=False, force_language=False):
+        return super().infer(is_last, force_language)

@@ -174,15 +174,21 @@ class FakeSimulStreamingModel:
         self.state = SimpleNamespace(segments=self.audio)
         self.padded = []
         self.is_last = []
+        self.forced_language = []
+        self.languages_forgotten = 0
 
     def insert_audio(self, audio):
         self.audio.append(audio)
         if not np.any(audio):
             self.padded.append(len(audio))
 
-    def infer(self, is_last=False):
+    def infer(self, is_last=False, force_language=False):
         self.is_last.append(is_last)
+        self.forced_language.append(force_language)
         return self.batches.pop(0) if self.batches else []
+
+    def forget_language(self):
+        self.languages_forgotten += 1
 
     def refresh_segment(self, complete=False):
         self.refresh_calls.append(complete)
@@ -349,6 +355,34 @@ def test_simulstreaming_decodes_a_token_held_back_at_a_short_pause():
     # The pause is in the buffer now, so the stream end decodes once more.
     assert [token.text for token in finished] == ["."]
     assert model.is_last == [True, True]
+
+
+def test_simulstreaming_detects_the_language_before_a_long_pause_drops_the_audio():
+    from whisperlivekit.timed_objects import ASRToken
+
+    model = FakeSimulStreamingModel([
+        [ASRToken(0.5, 0.9, " (speaking in foreign language)")],
+        [ASRToken(0.5, 0.9, " Bonjour", detected_language="fr")],
+    ])
+    model.cfg.language = "auto"
+    processor = _make_simul_processor(model)
+    processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 1.0)
+
+    # Too little speech to detect the language: the words stay provisional.
+    assert processor.start_silence() == ([], 1.0)
+    assert processor.get_buffer().text == " (speaking in foreign language)"
+
+    # A short pause keeps the audio, so they can still be decoded again.
+    assert processor.end_silence(1.0, 1.0) == []
+    assert model.forced_language == [False]
+
+    # A long pause drops the audio: detect now, and commit words in that language.
+    assert [token.text for token in processor.end_silence(6.0, 2.0)] == [" Bonjour"]
+    assert model.forced_language == [False, True]
+    assert model.refresh_calls == [True]
+    assert processor.get_buffer().text == ""
+    # Such a short phrase does not settle the language of the whole session.
+    assert model.languages_forgotten == 1
 
 
 def test_simulstreaming_resets_repetition_loop_before_emitting_words():

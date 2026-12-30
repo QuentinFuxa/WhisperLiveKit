@@ -113,8 +113,14 @@ class SimulStreamingOnlineProcessor:
         self._audio_since_boundary = False
         return tokens, processed_upto
 
-    def end_silence(self, silence_duration, offset):
-        """Handle silence period."""
+    def end_silence(self, silence_duration, offset) -> List[ASRToken]:
+        """Handle silence period.
+
+        A long pause drops the audio before it. Words still waiting for
+        language detection could then never be decoded again, so the language is
+        detected on what there is, and the words are returned to be committed.
+        """
+        pending_words: List[ASRToken] = []
         self.end += silence_duration
         long_silence = silence_duration >= MIN_DURATION_REAL_SILENCE
         if not long_silence:
@@ -129,10 +135,18 @@ class SimulStreamingOnlineProcessor:
                 # then can be decoded now that silence follows it.
                 self._audio_since_boundary = True
         if long_silence:
+            if self.buffer:
+                # These words were decoded without a language. Detect it on the
+                # little speech there is and decode once more, without holding
+                # the rest of the session to a guess made on so little audio.
+                pending_words, _ = self.process_iter(is_last=True, force_language=True)
+                self.buffer = []
+                self.model.forget_language()
             self.model.refresh_segment(complete=True)
             self.model.global_time_offset = silence_duration + offset
             self._last_committed_end = max(self._last_committed_end, self.model.global_time_offset)
             self._recent_words = []
+        return pending_words
 
     def insert_audio_chunk(self, audio: np.ndarray, audio_stream_end_time):
         """Append an audio chunk to be processed by SimulStreaming."""
@@ -267,14 +281,14 @@ class SimulStreamingOnlineProcessor:
         if len(self._recent_words) > self._RECENT_WORD_HISTORY:
             self._recent_words = self._recent_words[-self._RECENT_WORD_HISTORY:]
 
-    def process_iter(self, is_last=False) -> Tuple[List[ASRToken], float]:
+    def process_iter(self, is_last=False, force_language=False) -> Tuple[List[ASRToken], float]:
         """
         Process accumulated audio chunks using SimulStreaming.
 
         Returns a tuple: (list of committed ASRToken objects, float representing the audio processed up to time).
         """
         try:
-            timestamped_words = self.model.infer(is_last=is_last)
+            timestamped_words = self.model.infer(is_last=is_last, force_language=force_language)
 
             if not timestamped_words:
                 return [], self.end
