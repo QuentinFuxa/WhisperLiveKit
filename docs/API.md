@@ -603,6 +603,7 @@ ws://<host>:<port>/asr
 | `language` | string | _(none)_ | Per-session language override. ISO 639-1 code (e.g. `fr`, `en`) or `"auto"` for automatic detection. When omitted, uses the server-wide language setting. Multiple sessions with different languages work concurrently. |
 | `context` | string | _(none)_ | Terminology, names, or phrase-list text used as decoder context for this session. Maximum 1000 characters. |
 | `mode`     | string | `"full"` | Output mode. `"full"` sends complete state on every update. `"diff"` sends incremental diffs after an initial snapshot. |
+| `words`    | bool   | `false`  | `true` adds the [words and their times](#word-times) to every speech line. A value other than `true` or `false` is refused with close code 4400. |
 
 Example:
 ```
@@ -647,6 +648,7 @@ Sent once, immediately after the connection is accepted.
 | `useAudioWorklet` | bool   | `true` when the server expects PCM s16le 16kHz mono input (started with `--pcm-input`). `false` when the server expects encoded audio (decoded server-side via FFmpeg). |
 | `mode`            | string | `"full"` or `"diff"`, echoing the requested mode. |
 | `context`         | object | Decoder-context capability for the configured backend. |
+| `words`           | bool   | `true` when the session asked for `words=true`; absent otherwise. |
 
 ### Transcription Update (full mode)
 
@@ -711,6 +713,49 @@ Each element in `lines` has the following shape:
 | `end`               | string | Always      | End timestamp formatted as `H:MM:SS`. |
 | `translation`       | string | Conditional | Present only when translation is enabled and available for this line. |
 | `detected_language` | string | Conditional | Present only when language detection produced a result for this line (e.g. `"en"`). |
+| `words`             | array  | Conditional | Present on speech lines when the session asked for `words=true`. See [Word times](#word-times). |
+
+#### Word times
+
+With `words=true`, every speech line also lists its words, in the shape of the
+REST `verbose_json` format:
+
+```json
+{
+  "speaker": 1,
+  "text": " Hello, plantable seed.",
+  "start": "0:00:00.20",
+  "end": "0:00:02.00",
+  "words": [
+    {"word": "Hello,", "start": 0.2, "end": 0.62},
+    {"word": "plantable", "start": 0.9, "end": 1.52},
+    {"word": "seed.", "start": 1.6, "end": 1.9}
+  ]
+}
+```
+
+- `start` and `end` are seconds from the start of the stream, on the same clock
+  as the line.
+- Punctuation is attached to its word. When the backend times it as a token of
+  its own, it does not count for the times of the word.
+- Entries follow the tokens of the backend. Text written without spaces, such as
+  Chinese or Japanese, gets one entry per token. A backend that commits whole
+  phrases gives one entry per phrase.
+- While a line is still growing, its last word can too: `plant` can become
+  `plantable` in the next update. Replace the words of a line together with the
+  line.
+- Only confirmed text has words. `buffer_transcription` and
+  `buffer_diarization` do not, and silence lines have no `words` field.
+- The times are only as precise as the backend. Whisper and forced aligners
+  place each word. Some backends spread the words evenly over the audio they
+  decoded, and so does the server for a hypothesis that is still unconfirmed when
+  the stream ends. These estimates are not marked. The words are in text order,
+  but neighbours can overlap, and a word can start slightly before the previous
+  one.
+
+Words make a line several times larger, and in full mode every update carries
+all lines again. For long sessions prefer `mode=diff`, which keeps the last 300
+seconds on the server unless `--retention-seconds` says otherwise.
 
 ### Snapshot (diff mode)
 

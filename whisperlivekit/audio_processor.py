@@ -102,6 +102,9 @@ class AudioProcessor:
     # real tap.
     event_tap: EventTap = EventTap()
 
+    # Whether every output line carries its words and their times.
+    include_words: bool = False
+
     def __init__(self, **kwargs: Any) -> None:
         """Initialize the audio processor with configuration, models, and state."""
         # Extract per-session options before passing to TranscriptionEngine
@@ -117,6 +120,7 @@ class AudioProcessor:
         # "diff" clients keep their own copy and allow bounded server memory.
         session_mode = kwargs.pop('mode', 'full')
         session_target_language = kwargs.pop('target_language', None)
+        self.include_words = kwargs.pop('words', False)
         # The display model is a consumer of the caption event stream: a caller
         # that wants to render captions passes its own CaptionDisplay here and
         # the event tap feeds it (see the tap construction below). No consumer,
@@ -1049,7 +1053,8 @@ class AudioProcessor:
                     remaining_time_transcription_processing=state.remaining_time_transcription_processing,
                     remaining_time_transcription_policy=state.remaining_time_transcription_policy,
                     remaining_time_diarization=state.remaining_time_diarization if self.args.diarization else 0,
-                    translation_error=getattr(self.translation, "error", "")
+                    translation_error=getattr(self.translation, "error", ""),
+                    word_sep=self.sep if self.include_words else None,
                 )
 
                 deferred_events = []
