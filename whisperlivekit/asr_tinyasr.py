@@ -9,8 +9,12 @@ and point ``WLK_TINYASR_LIB`` at the resulting shared library. Model packs of 30
 to 40 MB come from the Hugging Face repository on first use, one per language
 group; ``WLK_TINYASR_MODELS`` names a directory of packs to use instead.
 
-A TinyASR session publishes revisable words, then commits them at the pauses and
-sentence ends it detects. It takes exactly one language and never guesses it.
+A TinyASR session decodes the open sentence again every 0.32 s and freezes it only
+when it ends, often ten seconds after its first words. The adapter commits earlier,
+with the rule AlignAtt applies to cross-attention: a transducer has none, but it
+gives the frame that emitted each word, and a word is committed once the audio
+extends far enough past that frame. TinyASR takes exactly one language and never
+guesses it.
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from whisperlivekit.metrics import normalize_text
 from whisperlivekit.timed_objects import ASRToken, Transcript
 
 TINYASR_REPO = "TelegramMessenger/TinyASR"
@@ -38,6 +43,8 @@ _PACKS = (
     "lt-lv", "mn", "my", "nl-sv-no-da-is-af", "pl-cs-sk", "ro-sq", "ta-te-kn-ml", "tg", "th-lo",
     "tk", "tr-az", "tt-ba", "uz", "vi", "yue", "zh", "en-km",
 )
+
+_END_MARKS = ".!?…。！？।؟"
 
 # The first pack that names a language serves it.
 TINYASR_PACKS = {}
@@ -90,7 +97,7 @@ class TinyASR:
 
     sep = ""
 
-    def __init__(self, lan="en"):
+    def __init__(self, lan="en", commit_margin=1.5):
         library = os.environ.get("WLK_TINYASR_LIB")
         if not library:
             raise RuntimeError(
@@ -99,6 +106,7 @@ class TinyASR:
             )
         self.lib = _load_library(library)
         self.original_language = lan
+        self.commit_margin = commit_margin
         self.backend_choice = "tinyasr"
         self.tokenizer = None
         self._models = {}
@@ -134,6 +142,25 @@ class TinyASR:
         return session
 
 
+def _covered(committed, words):
+    """Number of leading ``words`` that the committed ones stand for.
+
+    A new decode can reword, split or merge what was committed: align on the edit
+    distance, and settle ties with the last committed word, then with its time.
+    """
+    if not committed:
+        return 0
+    texts = [normalize_text(word["text"]) for word in words]
+    row = list(range(len(texts) + 1))
+    for i, done in enumerate(committed, 1):
+        done_text, previous, row = normalize_text(done["text"]), row, [i]
+        for j, text in enumerate(texts, 1):
+            row.append(min(previous[j] + 1, row[-1] + 1, previous[j - 1] + (done_text != text)))
+    ends = [0.0] + [word["end"] for word in words]
+    return min(range(len(row)), key=lambda j: (
+        row[j], j == 0 or texts[j - 1] != done_text, abs(ends[j] - committed[-1]["end"])))
+
+
 class TinyASROnlineProcessor:
     """One client stream, fed to a single TinyASR session.
 
@@ -145,8 +172,8 @@ class TinyASROnlineProcessor:
     SAMPLING_RATE = 16_000
     # Silence sent as soon as a pause starts, enough for the end-of-turn decision.
     _PAUSE_START_SECONDS = 0.5
-    # An open sentence always ends after 1.6 s of silence; more would add nothing.
-    _PAUSE_MAX_SECONDS = 2.0
+    # An open sentence always ends after 3 s of silence; more would add nothing.
+    _PAUSE_MAX_SECONDS = 3.2
 
     def __init__(self, asr):
         self.asr = asr
@@ -155,27 +182,33 @@ class TinyASROnlineProcessor:
         asr.models_for(self.language)
         self.sep = ""
         self.end = 0.0
+        self._last_end = 0.0
         self._pending = []
         self._session = None
+        self._start(0.0)
+
+    def _start(self, offset):
         # (session time, seconds to add from there on) after each pause.
-        self._offsets = [(0.0, 0.0)]
+        self._offsets = [(0.0, offset)]
         self._sent = 0.0
-        self._open = []
+        # The open sentence as decoded last, the stream's guess after it, and the
+        # words of that sentence already committed. All in session time.
+        self._words, self._tail, self._early = [], [], []
 
     def insert_audio_chunk(self, audio, audio_stream_end_time):
         audio = np.asarray(audio, dtype=np.float32)
         if not len(audio):
             return
         if self._session is None and not self._pending:
-            self._offsets = [(0.0, max(0.0, audio_stream_end_time - len(audio) / self.SAMPLING_RATE))]
-            self._sent = 0.0
+            self._start(max(0.0, audio_stream_end_time - len(audio) / self.SAMPLING_RATE))
         self._pending.append(audio)
         self.end = audio_stream_end_time
 
     def _tokens(self, words):
         tokens = []
         for word in words:
-            start = self._stream_time(word["start"])
+            # A new decode moves words by a few frames: keep the stream in order.
+            start = max(self._stream_time(word["start"]), self._last_end)
             tokens.append(ASRToken(
                 start=start, end=max(start, self._stream_time(word["end"])),
                 text=word["text"] if word.get("join") else f" {word['text']}",
@@ -184,13 +217,44 @@ class TinyASROnlineProcessor:
         return tokens
 
     def _apply(self, events):
-        committed = []
+        words = []
         for event in json.loads(events or b"[]"):
-            if event["type"] == "commit":
-                committed += self._tokens(event["words"])
+            if event["type"] == "commit" and event["words"]:
+                words += self._rest_of(event["words"])
+                self._words, self._tail = [], []
             elif event["type"] == "partial":
-                self._open = self._tokens(event["open"] + event["tail"])
-        return committed
+                self._words, self._tail = event["open"], event["tail"]
+        words += self._settled()
+        tokens = self._tokens(words)
+        if tokens:
+            self._last_end = tokens[-1].end
+        return tokens
+
+    def _settled(self):
+        """Words of the open sentence that the audio now extends far enough past."""
+        ready = 0
+        while ready < len(self._words) and self._sent - self._words[ready]["end"] >= self.asr.commit_margin:
+            ready += 1
+        words = self._words[_covered(self._early, self._words):ready]
+        if words and ready == len(self._words):
+            # Whether the sentence stops here is not decided yet.
+            words = words[:-1] + [{**words[-1], "text": words[-1]["text"].rstrip(_END_MARKS)}]
+        self._early = self._early + words
+        return words
+
+    def _rest_of(self, sentence):
+        """What a finished sentence adds to its words committed early."""
+        end = sentence[-1]["end"] + 0.1
+        done = [word for word in self._early if (word["start"] + word["end"]) / 2 <= end]
+        self._early = self._early[len(done):]
+        covered = _covered(done, sentence)
+        rest = sentence[covered:]
+        if covered:
+            last = sentence[covered - 1]
+            mark = last["text"][len(last["text"].rstrip(_END_MARKS)):]
+            if mark and not done[-1]["text"].endswith(mark):
+                rest = [{**last, "start": last["end"], "text": mark, "join": True}] + rest
+        return rest
 
     def process_iter(self, is_last=False):
         committed = []
@@ -205,7 +269,7 @@ class TinyASROnlineProcessor:
         if is_last and self._session is not None:
             committed += self._apply(self.asr.lib.tinyasr_session_finish(self._session))
             self._free()
-            self._open = []
+            self._start(0.0)
         return committed, self.end
 
     def finish(self):
@@ -223,11 +287,13 @@ class TinyASROnlineProcessor:
     def end_silence(self, silence_duration, offset):
         self.end += silence_duration
         if self._session is None:
-            return
+            return []
         sent = max(self._PAUSE_START_SECONDS, min(silence_duration, self._PAUSE_MAX_SECONDS))
         self._pending.append(self._silence(sent - self._PAUSE_START_SECONDS))
         self._offsets.append((self._sent + sum(map(len, self._pending)) / self.SAMPLING_RATE,
                               self._offsets[-1][1] + silence_duration - sent))
+        # Returned here, the words that the pause settled are placed before it.
+        return self.process_iter()[0]
 
     def _silence(self, seconds):
         return np.zeros(int(seconds * self.SAMPLING_RATE), dtype=np.float32)
@@ -238,7 +304,8 @@ class TinyASROnlineProcessor:
         return min(session_time + offset, self.end)
 
     def get_buffer(self):
-        return Transcript.from_tokens(self._open, sep="")
+        open_words = self._words[_covered(self._early, self._words):]
+        return Transcript.from_tokens(self._tokens(open_words + self._tail), sep="")
 
     def _free(self):
         if self._session is not None:

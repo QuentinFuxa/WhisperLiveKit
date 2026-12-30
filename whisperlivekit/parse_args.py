@@ -585,6 +585,14 @@ def build_parser():
     qwen3_streaming_group = parser.add_argument_group(
         'Qwen3 streaming backend arguments (only used with --backend qwen3-streaming)'
     )
+    parser.add_argument(
+        "--tinyasr-commit-margin",
+        type=float,
+        default=1.5,
+        help="Seconds of audio a word needs after it before --backend tinyasr commits it. "
+        "Lower values commit sooner with more errors; a large value waits for the end of the sentence.",
+    )
+
     # MLX Qwen3-ASR backend arguments (pure-MLX, --backend mlx-qwen3-asr)
     mlx_qwen3_group = parser.add_argument_group(
         'MLX Qwen3-ASR backend arguments (only used with --backend mlx-qwen3-asr)'

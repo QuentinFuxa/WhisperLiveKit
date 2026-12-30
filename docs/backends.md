@@ -82,6 +82,11 @@ wlk --backend tinyasr --language en
 The pack for the language downloads on first use from a pinned revision. An explicit `--language` is
 required. `--model` has no effect.
 
+TinyASR decodes the open sentence again every 0.32 s and freezes it only when it ends. WhisperLiveKit
+commits earlier: a word becomes final once the audio extends 1.5 s past it, as AlignAtt does with
+attention frames. `--tinyasr-commit-margin` sets that distance. Lower values commit sooner with more
+errors, and a large value such as `1000` waits for the end of the sentence.
+
 ## Qwen3-ASR streaming (HF Transformers)
 
 `qwen3-streaming` runs Qwen3-ASR through plain HF Transformers with a

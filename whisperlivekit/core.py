@@ -190,7 +190,7 @@ class TranscriptionEngine:
             elif config.backend == "tinyasr":
                 from whisperlivekit.asr_tinyasr import TinyASR
                 self.tokenizer = None
-                self.asr = TinyASR(lan=config.lan)
+                self.asr = TinyASR(lan=config.lan, commit_margin=config.tinyasr_commit_margin)
                 logger.info("Using TinyASR backend (experimental)")
             elif config.backend == "mlx-qwen3-asr":
                 from whisperlivekit.asr_mlx_qwen3 import MlxQwen3ASR
