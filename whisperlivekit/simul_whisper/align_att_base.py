@@ -150,14 +150,14 @@ class AlignAttBase(ABC):
 
     # === Language detection ===
 
-    def _detect_language_if_needed(self, encoder_feature):
+    def _detect_language_if_needed(self, encoder_feature, force=False):
         if (
             self.cfg.language == "auto"
             and self.state.detected_language is None
-            and self.state.first_timestamp
+            and (force or self.state.first_timestamp)
         ):
-            seconds_since_start = self.segments_len() - self.state.first_timestamp
-            if seconds_since_start >= 2.0:
+            seconds_since_start = self.segments_len() - (self.state.first_timestamp or 0.0)
+            if force or seconds_since_start >= 2.0:
                 language_tokens, language_probs = self.lang_id(encoder_feature)
                 top_lan, p = max(language_probs[0].items(), key=lambda x: x[1])
                 logger.info(f"Detected language: {top_lan} with p={p:.4f}")
@@ -169,9 +169,14 @@ class AlignAttBase(ABC):
                 self.state.detected_language = top_lan
                 logger.info(f"Tokenizer language: {self.tokenizer.language}")
 
+    def forget_language(self):
+        """Detect the language again on the speech that follows."""
+        self.create_tokenizer(None)
+        self.state.detected_language = None
+
     # === Template infer() ===
 
-    def infer(self, is_last=False):
+    def infer(self, is_last=False, force_language=False):
         """Main inference — template method calling abstract hooks for tensor ops."""
         new_segment = True
 
@@ -186,7 +191,7 @@ class AlignAttBase(ABC):
         encoder_feature, content_mel_len = self._encode(input_segments)
         self._evaluate(encoder_feature)
 
-        self._detect_language_if_needed(encoder_feature)
+        self._detect_language_if_needed(encoder_feature, force=force_language)
         self.trim_context()
         current_tokens = self._current_tokens()
 

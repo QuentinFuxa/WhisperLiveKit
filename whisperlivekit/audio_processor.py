@@ -763,10 +763,10 @@ class AudioProcessor:
                         current_audio_processed_upto = cumulative_pcm_duration_stream_time
                         # The pause began at the current stream position. The last word
                         # usually ends before it.
-                        # A backend that drops its audio here returns the words it had
-                        # not committed yet.
-                        words_from_before_pause = self.transcription.end_silence(
-                            item.duration, stream_time_end_of_current_pcm
+                        # A backend that drops its audio here first decodes, and
+                        # returns, the words it had not committed yet.
+                        words_from_before_pause = await asyncio.to_thread(
+                            self.transcription.end_silence, item.duration, stream_time_end_of_current_pcm
                         ) or []
                         new_tokens = new_tokens + words_from_before_pause
                         if self._is_pause_segmentation_boundary(item):
