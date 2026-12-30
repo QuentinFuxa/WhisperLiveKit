@@ -111,6 +111,8 @@ def generate_scatter(data, output_path):
     destination.parent.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(10, 6))
     legacy = "comparison_version" not in data
+    lang = data.get("lang")
+    use_cer = lang == "zh" or (not legacy and lang in {"cmn", "ja", "yue"})
     for index, entry in enumerate(data["results"]):
         if legacy:
             rtf, score = entry["rtf"], entry["wer_pct"]
@@ -119,7 +121,7 @@ def generate_scatter(data, output_path):
             report = entry["report"]
             summary = report["summary"]
             rtf = summary["overall_rtf"]
-            quality = summary["weighted_cer"] if data.get("lang") == "zh" else summary["weighted_wer"]
+            quality = summary["weighted_cer"] if use_cer else summary["weighted_wer"]
             score = quality * 100 if quality is not None else None
             label = f"{entry['label']}: {summary['n_successful']}/{summary['n_samples']} completed"
             if summary["n_failed"] or summary["n_skipped"]:
@@ -129,7 +131,7 @@ def generate_scatter(data, output_path):
             continue
         ax.scatter(rtf, score, s=65, marker=entry.get("marker", "o"),
                    color=entry.get("color") or f"C{index % 10}", label=label)
-    ax.set(xlabel="ASR inference time / audio duration", ylabel="CER (%)" if data.get("lang") == "zh" else "WER (%)")
+    ax.set(xlabel="ASR inference time / audio duration", ylabel="CER (%)" if use_cer else "WER (%)")
     ax.set_xlim(left=0)
     ax.set_ylim(bottom=0)
     ax.grid(alpha=.2)

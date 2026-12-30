@@ -557,6 +557,11 @@ def _format_openai_response(front_data, response_format: str, language: Optional
         }
 
     if response_format in ("srt", "vtt"):
+        # After rounding, the buffered words may have no display time of their own.
+        if tail and len(segments) > 1 and segments[-1]["start"] == segments[-1]["end"]:
+            segments.pop()
+            segments[-1]["text"] = join_texts((segments[-1]["text"], tail))
+
         lines_out = []
         if response_format == "vtt":
             lines_out.append("WEBVTT\n")

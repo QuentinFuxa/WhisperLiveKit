@@ -104,7 +104,9 @@ where applicable. Text and SRT responses are empty, while VTT contains its
 Text can still be buffered when the file ends, such as words after the last
 audio the diarization covered. It is added at the end of `text`. In
 `verbose_json`, `srt` and `vtt` it is one last segment that runs to the end of
-the file. `diarized_json` has no segment for it, because its speaker is unknown.
+the file. If the last subtitle cue already reaches the end of the file after
+rounding, the buffered words appear in that cue instead. `diarized_json` has
+no segment for them, because their speaker is unknown.
 
 ### GET /v1/models
 
@@ -470,7 +472,7 @@ wlk bench --model large-v3             # Larger model
 wlk bench --json results.json          # Export results
 ```
 
-Downloads test audio from LibriSpeech on first run. Reports WER (Word Error Rate) and RTF (Real-Time Factor: processing time / audio duration).
+Install the test extra with `pip install 'whisperlivekit[test]'` to download test audio from LibriSpeech on first run. Reports WER (Word Error Rate) and RTF (Real-Time Factor: processing time / audio duration).
 
 ### `wlk diagnose`
 

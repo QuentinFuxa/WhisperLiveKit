@@ -241,6 +241,15 @@ class OnlineASRProcessor:
         incomp = self.concatenate_tokens(self.transcript_buffer.buffer)
         logger.debug(f"INCOMPLETE: {incomp.text}")
 
+        # The faster-whisper VAD filter leaves gaps without words. Trim them as they
+        # grow: the reset below would otherwise fire in the speech that follows.
+        if getattr(self.asr, "transcribe_kargs", {}).get("vad_filter") and not self.transcript_buffer.buffer:
+            buffer_end = self.get_audio_buffer_end_time()
+            last_word_end = max(self.buffer_time_offset, self.time_of_last_asr_output)
+            if buffer_end - last_word_end > 3.0:
+                self.chunk_at(buffer_end - 1.0)
+                self.time_of_last_asr_output = buffer_end
+
         buffer_duration = len(self.audio_buffer) / self.SAMPLING_RATE
         if not committed_tokens and buffer_duration > self.buffer_trimming_sec:
             time_since_last_output = self.get_audio_buffer_end_time() - self.time_of_last_asr_output

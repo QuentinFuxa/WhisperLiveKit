@@ -732,6 +732,7 @@ class AudioProcessor:
                 stream_time_end_of_current_pcm = cumulative_pcm_duration_stream_time
                 new_tokens = []
                 segmentation_silence = None
+                words_from_before_pause = []
                 current_audio_processed_upto = self.state.end_buffer
 
                 # Boundary handlers reset the processor, and on LocalAgreement a
@@ -762,7 +763,12 @@ class AudioProcessor:
                         current_audio_processed_upto = cumulative_pcm_duration_stream_time
                         # The pause began at the current stream position. The last word
                         # usually ends before it.
-                        self.transcription.end_silence(item.duration, stream_time_end_of_current_pcm)
+                        # A backend that drops its audio here first decodes, and
+                        # returns, the words it had not committed yet.
+                        words_from_before_pause = await asyncio.to_thread(
+                            self.transcription.end_silence, item.duration, stream_time_end_of_current_pcm
+                        ) or []
+                        new_tokens = new_tokens + words_from_before_pause
                         if self._is_pause_segmentation_boundary(item):
                             segmentation_silence = item
                     if self.state.tokens:
@@ -903,8 +909,11 @@ class AudioProcessor:
                     # The silence-start ASR call can commit the final words of
                     # the utterance. Forward those words before resetting the
                     # translation boundary, then preserve the completed event.
-                    if item.is_starting:
+                    if item.is_starting or words_from_before_pause:
                         await self._flush_pending_translation_tokens()
+                    if words_from_before_pause:
+                        # The boundary sent when the pause started came before these words.
+                        await self.translation_queue.put(Silence(start=item.start, is_starting=True))
                     await self.translation_queue.put(item)
             except (PipelineClosed, PipelineOverloaded):
                 return

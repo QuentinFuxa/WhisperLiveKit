@@ -278,7 +278,8 @@ def build_parser():
     parser.add_argument(
         "--no-vad",
         action="store_true",
-        help="Disable VAD (voice activity detection).",
+        help="With --no-vac, also disable the faster-whisper VAD filter (LocalAgreement only). "
+        "No effect while the VAC is enabled.",
     )
 
     parser.add_argument(

@@ -274,7 +274,7 @@ def _ensure_datasets():
     except ImportError:
         raise ImportError(
             "The 'datasets' package is required for benchmark data. "
-            "Install with: pip install whisperlivekit[test]"
+            "Install with: pip install 'whisperlivekit[test]'"
         )
 
 
@@ -546,6 +546,7 @@ def get_benchmark_samples(
 
     # Download missing entries
     all_meta = cached.get("samples", {})
+    import_error = None
     for name, spec in entries.items():
         if name in all_meta and not force:
             # Check file exists
@@ -559,6 +560,8 @@ def get_benchmark_samples(
             if downloaded:
                 all_meta[name] = downloaded
         except Exception as e:
+            if isinstance(e, ImportError):
+                import_error = e
             logger.warning("Failed to download %s: %s", name, e)
 
     # Save metadata
@@ -586,6 +589,9 @@ def get_benchmark_samples(
                 source=meta.get("source", ""),
                 tags=set(catalog_entry.get("tags", set())),
             ))
+
+    if not samples and import_error is not None:
+        raise import_error
 
     logger.info("Loaded %d benchmark samples", len(samples))
     return samples

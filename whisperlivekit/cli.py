@@ -1079,6 +1079,8 @@ def cmd_bench(args: list):
     Usage: wlk bench [options]
     """
     import argparse
+    import json
+    from pathlib import Path
 
     parser = argparse.ArgumentParser(
         prog="wlk bench",
@@ -1116,10 +1118,18 @@ def cmd_bench(args: list):
 
     parsed = parser.parse_args(args)
 
-    if parsed.translation_backend and not parsed.target_language:
-        parser.error("--translation-backend requires --target-language")
-    if parsed.mt_model and parsed.translation_backend != "mlx-llm-mt":
+    engine_kwargs = json.loads(Path(parsed.config).read_text()) if parsed.config else {}
+    # Explicit flags win over the same key in --config.
+    for value, key in ((parsed.target_language, "target_language"),
+                       (parsed.translation_backend, "translation_backend"),
+                       (parsed.mt_model, "mlx_llm_mt_model")):
+        if value:
+            engine_kwargs[key] = value
+
+    if parsed.mt_model and engine_kwargs.get("translation_backend") != "mlx-llm-mt":
         parser.error("--mt-model requires --translation-backend mlx-llm-mt")
+    if (parsed.translation_backend or parsed.mt_model) and not engine_kwargs.get("target_language"):
+        parser.error("--translation-backend requires --target-language")
 
     # Parse languages
     languages = None
@@ -1137,7 +1147,7 @@ def cmd_bench(args: list):
     if not parsed.verbose:
         _suppress_logging()
 
-    asyncio.run(_run_bench_new(parsed, languages, categories))
+    asyncio.run(_run_bench_new(parsed, languages, categories, engine_kwargs))
 
 
 def _suppress_logging():
@@ -1151,10 +1161,9 @@ def _suppress_logging():
         logging.getLogger(name).setLevel(logging.ERROR)
 
 
-async def _run_bench_new(parsed, languages, categories):
+async def _run_bench_new(parsed, languages, categories, engine_kwargs):
     """Run the benchmark using the new benchmark module."""
     import hashlib
-    import json
     from pathlib import Path
 
     from whisperlivekit.benchmark.datasets import load_manifest
@@ -1167,14 +1176,6 @@ async def _run_bench_new(parsed, languages, categories):
         else:
             print(f"\r  [{i + 1}/{total}] {name}...{' ' * 20}",
                   end="", file=sys.stderr, flush=True)
-
-    engine_kwargs = json.loads(Path(parsed.config).read_text()) if parsed.config else {}
-    # Explicit flags win over the same key in --config.
-    for value, key in ((parsed.target_language, "target_language"),
-                       (parsed.translation_backend, "translation_backend"),
-                       (parsed.mt_model, "mlx_llm_mt_model")):
-        if value:
-            engine_kwargs[key] = value
 
     runner = BenchmarkRunner(
         backend=parsed.backend,
