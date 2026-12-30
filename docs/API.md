@@ -382,7 +382,9 @@ Events follow Wyoming 1.12:
   `supports_transcript_streaming: true` and `requires_external_vad: true` (the
   client decides when the utterance ends).
 - `transcribe` (optional) selects the session language with `language`, like
-  `?language=` on `/asr`. A region tag such as `en-US` is reduced to `en`, and
+  `?language=` on `/asr`. Language tags are matched case-insensitively.
+  Backends such as Nemotron that resolve regions receive the full tag
+  (e.g. `ko-KR`). Other backends receive the primary language (e.g. `ko`).
   `auto` requests detection. A language the backend does not support is
   answered with an `error` event and the connection closes. `name` is ignored.
 - `audio-start`, `audio-chunk`, `audio-stop` carry raw PCM. 16 kHz 16-bit mono

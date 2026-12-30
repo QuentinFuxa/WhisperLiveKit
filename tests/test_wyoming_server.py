@@ -14,7 +14,7 @@ import pytest
 import whisperlivekit.audio_processor as audio_processor_module
 from whisperlivekit.timed_objects import ASRToken, FrontData, Segment, SpeakerSegment, State
 from whisperlivekit.tokens_alignment import TokensAlignment
-from whisperlivekit.wyoming_server import PcmConverter, WyomingServer
+from whisperlivekit.wyoming_server import PcmConverter, WyomingServer, session_language
 
 
 def _line(text):
@@ -256,6 +256,16 @@ def test_resampling_is_independent_of_chunk_boundaries_and_rejects_aliases():
         PcmConverter(4000, 2, 1)
     with pytest.raises(ValueError, match="width"):
         PcmConverter(16000, 5, 1)
+
+
+def test_nemotron_accepts_advertised_language_region():
+    config = _config(backend="mlx-audio-asr", lan="ko-KR", asr_model="mlx-community/nemotron-3.5-asr-streaming-0.6b")
+    server = WyomingServer(None, config)
+    languages = server.info["asr"][0]["models"][0]["languages"]
+    assert languages == ["ko-KR"]
+    assert session_language(languages[0], server.languages, keep_region=server.keep_region) == "ko-KR"
+    with pytest.raises(ValueError, match="not supported"):
+        session_language("ko-KP", server.languages, keep_region=server.keep_region)
 
 
 @pytest.mark.asyncio
