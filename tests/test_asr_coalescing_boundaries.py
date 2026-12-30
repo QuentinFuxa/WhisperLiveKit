@@ -289,6 +289,93 @@ def test_local_agreement_new_speaker_returns_tokens_and_position():
     assert processor.get_buffer().text == ""
 
 
+def _agreement_on_faster_whisper(temperatures=(0.0,)):
+    """LocalAgreement on the real Faster-Whisper adapter with a scripted model."""
+    from whisperlivekit.local_agreement.backends import FasterWhisperASR
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+
+    class Model:
+        n_decoded = 0
+
+        def transcribe(self, audio, **kwargs):
+            # One word per 0.2 s of audio, one segment per temperature.
+            self.n_decoded += 1
+            words = [
+                SimpleNamespace(
+                    start=i * 0.2, end=(i + 1) * 0.2, word=f" w{i}", probability=1.0
+                )
+                for i in range(len(audio) // 3_200)
+            ]
+            return iter(
+                SimpleNamespace(
+                    words=words if i == 0 else [],
+                    end=words[-1].end,
+                    no_speech_prob=0.0,
+                    temperature=temperature,
+                )
+                for i, temperature in enumerate(temperatures)
+            ), None
+
+    asr = object.__new__(FasterWhisperASR)
+    asr.model = Model()
+    asr.original_language = "en"
+    asr.transcribe_kargs = {}
+    asr.tokenizer = None
+    asr.confidence_validation = False
+    asr.buffer_trimming = "segment"
+    asr.buffer_trimming_sec = 15.0
+    return OnlineASRProcessor(asr), asr.model
+
+
+def test_local_agreement_pause_confirms_words_without_decoding_again():
+    processor, model = _agreement_on_faster_whisper()
+
+    # Two utterances, so that the second pause cannot use the first result.
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    assert processor.process_iter()[0] == []
+    first, processed_upto = processor.start_silence()
+    assert [token.text for token in first] == [" w0"]
+    assert processed_upto == pytest.approx(0.2)
+    assert model.n_decoded == 1
+
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    assert processor.process_iter()[0] == []
+    second, processed_upto = processor.start_silence()
+    assert [(token.text, token.start) for token in second] == [
+        (" w1", pytest.approx(0.2))
+    ]
+    assert processed_upto == pytest.approx(0.4)
+    assert model.n_decoded == 2
+
+
+@pytest.mark.parametrize("change", ["audio", "prompt"])
+def test_local_agreement_pause_decodes_a_changed_input(change):
+    processor, model = _agreement_on_faster_whisper()
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    processor.process_iter()
+
+    if change == "audio":
+        # As long as before, with the same prompt.
+        processor.audio_buffer = np.ones(3_200, dtype=np.float32)
+    else:
+        # Words that ended before the buffer are its prompt.
+        processor.committed = [ASRToken(-1.0, -0.5, " earlier")]
+    processor.start_silence()
+
+    assert model.n_decoded == 2
+
+
+@pytest.mark.parametrize("temperatures", [(0.4,), (0.0, 0.4), ()])
+def test_local_agreement_pause_decodes_an_unrepeatable_result_again(temperatures):
+    processor, model = _agreement_on_faster_whisper(temperatures)
+
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    processor.process_iter()
+    processor.start_silence()
+
+    assert model.n_decoded == 2
+
+
 def test_local_agreement_flush_commits_the_unagreed_tail_and_restarts():
     from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
 
