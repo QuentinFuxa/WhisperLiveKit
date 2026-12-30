@@ -27,6 +27,7 @@ _NON_PROMPT_BACKENDS = frozenset({
     "qwen3-streaming",
     "qwen3-vllm",
     "qwen3-vllm-metal",
+    "tinyasr",
     "voxtral",
     "voxtral-mlx",
 })

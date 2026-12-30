@@ -38,6 +38,15 @@ def print_report(report: BenchmarkReport, out: TextIO = sys.stderr) -> None:
     out.write(f"Successful samples: weighted WER {_number(report.weighted_wer * 100 if report.weighted_wer is not None else None)}%; ASR RTF {_number(report.overall_rtf, 3)}\n")
     if report.weighted_cer is not None:
         out.write(f"Chinese/Japanese character error rate: {report.weighted_cer * 100:.2f}%\n")
+    groups = report.by_category
+    if len({key.split("/")[1] for key in groups}) > 1:
+        out.write(f"\n{'Language/category':<22} {'Rows':>5} {'WER/CER%':>9} {'Subst.':>7} {'Added':>6} {'Lost':>6}\n")
+        for key, group in groups.items():
+            rate = group["error_rate"]
+            out.write(f"{key:<22} {group['n_rows']:>5} {_number(rate * 100 if rate is not None else None):>9} "
+                      f"{group['substitutions']:>7} {group['insertions']:>6} {group['deletions']:>6}\n")
+    if report.invented_words is not None:
+        out.write(f"Words invented on audio without speech: {report.invented_words}\n")
     translation = report.translation
     if translation.get("target_language"):
         producer = " ".join(part for part in (translation.get("backend"), translation.get("model")) if part)

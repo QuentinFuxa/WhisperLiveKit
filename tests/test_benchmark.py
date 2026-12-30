@@ -354,7 +354,7 @@ async def test_translated_rows_carry_chrf_and_derived_translation_latency(tmp_pa
     report = BenchmarkReport("whisper", "tiny", results=[result],
                              translation=describe_translation_config(config, ["en"]))
     data = report.to_dict()
-    assert data["benchmark_version"] == "3.3"
+    assert data["benchmark_version"] == "3.4"
     # Both halves of the run are named: the recognizer and the translator.
     assert data["config"]["asr"] == {"backend": "whisper", "model": "tiny"}
     assert data["config"]["translation"] == {"source_languages": ["en"], "target_language": "zh",

@@ -71,6 +71,7 @@ ASR_BACKENDS = (
     "qwen3-streaming",
     "mlx-qwen3-asr",
     "canary",
+    "tinyasr",
 )
 
 # The MT backends ``TranscriptionEngine`` routes to a path of their own: alignatt

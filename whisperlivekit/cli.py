@@ -111,6 +111,15 @@ BACKENDS = [
         "devices": ["cpu", "cuda"],
     },
     {
+        "id": "tinyasr",
+        "name": "TinyASR (experimental)",
+        "module": "whisperlivekit.asr_tinyasr",
+        "install": "build the TinyASR library and set WLK_TINYASR_LIB (see docs/backends.md)",
+        "description": "Telegram's int4 streaming models, 30-40 MB per language group",
+        "streaming": "native",
+        "devices": ["cpu"],
+    },
+    {
         "id": "voxtral-mlx",
         "name": "Voxtral MLX",
         "module": "mlx",
@@ -358,6 +367,8 @@ def _model_supported_on_platform(model: dict) -> bool:
 
 
 def _is_installed(backend: dict) -> bool:
+    if backend["id"] == "tinyasr":
+        return os.path.isfile(os.environ.get("WLK_TINYASR_LIB", ""))
     return _module_available(backend["module"])
 
 
@@ -1095,6 +1106,10 @@ def cmd_bench(args: list):
                         help="Comma-separated categories: clean,noisy,multilingual,meeting")
     parser.add_argument("--manifest", help="Fixed corpus manifest (audio must already be cached)")
     parser.add_argument("--continuous", action="store_true", help="Use the manifest's continuous streams")
+    parser.add_argument("--auto-language", action="store_true",
+                        help="Let the backend detect the language instead of giving it each sample's")
+    parser.add_argument("--compare", nargs="+", metavar="REPORT",
+                        help="Compare JSON reports with the first one, without running a benchmark")
     parser.add_argument("--repeats", type=int, default=1, help="Measured passes over each sample")
     parser.add_argument("--warmup", action="store_true", help="Record a separate startup/warmup sample per language")
     parser.add_argument("--config", help="Path to a JSON file of additional engine options, including pinned model paths")
@@ -1117,6 +1132,16 @@ def cmd_bench(args: list):
                         help="Show detailed logs")
 
     parsed = parser.parse_args(args)
+
+    if parsed.compare:
+        if len(parsed.compare) < 2:
+            parser.error("--compare needs at least two reports")
+        from whisperlivekit.benchmark.compare import print_comparison
+        try:
+            print_comparison(parsed.compare)
+        except ValueError as exc:
+            parser.error(str(exc))
+        return
 
     engine_kwargs = json.loads(Path(parsed.config).read_text()) if parsed.config else {}
     # Explicit flags win over the same key in --config.
@@ -1187,7 +1212,7 @@ async def _run_bench_new(parsed, languages, categories, engine_kwargs):
         on_progress=on_progress,
         samples=load_manifest(parsed.manifest, continuous=parsed.continuous) if parsed.manifest else None,
         repeats=parsed.repeats, warmup=parsed.warmup,
-        engine_kwargs=engine_kwargs or None,
+        engine_kwargs=engine_kwargs or None, auto_language=parsed.auto_language,
     )
 
     print("\n  Downloading benchmark samples (cached after first run)...",
