@@ -472,3 +472,41 @@ def test_voxtral_mlx_new_speaker_returns_boundary_result():
         [token],
         1.0,
     )
+
+
+def test_a_filtered_gap_is_trimmed_before_it_can_reset_the_speech_after_it():
+    """With --no-vac, the faster-whisper filter returns nothing for a pause. Without
+    trimming, the 15 s without output end as speech resumes and drop its first word."""
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+    from whisperlivekit.timed_objects import ASRToken
+
+    class FilteredASR:
+        """One word per second of speech, on the stream clock; nothing for silence."""
+
+        sep, tokenizer = "", None
+        buffer_trimming, buffer_trimming_sec, confidence_validation = "segment", 15, False
+
+        transcribe_kargs = {"vad_filter": True}
+
+        def transcribe(self, audio, init_prompt=""):
+            return audio
+
+        def ts_words(self, audio):
+            seconds = audio[: len(audio) // 16000 * 16000].reshape(-1, 16000)
+            # The value of a second of audio is its number in the stream.
+            words = [(i, int(second[0])) for i, second in enumerate(seconds) if second[0]]
+            return [ASRToken(i + .1, i + .9, f" w{number}") for i, number in words]
+
+        def segments_end_ts(self, audio):
+            return []
+
+    processor = OnlineASRProcessor(FilteredASR())
+    committed = []
+    for number in range(1, 24):
+        speech = number <= 3 or number >= 18
+        processor.insert_audio_chunk(np.full(16000, number if speech else 0, dtype=np.float32))
+        committed += processor.process_iter()[0]
+
+    # The last word still waits for a second pass.
+    assert [token.text.strip() for token in committed] == ["w1", "w2", "w3", "w18", "w19", "w20", "w21", "w22"]
+    assert [token.start for token in committed[3:]] == pytest.approx([17.1, 18.1, 19.1, 20.1, 21.1])
