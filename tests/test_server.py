@@ -369,6 +369,27 @@ def test_openai_rest_keeps_words_after_the_last_diarized_audio(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    ("fmt", "duration", "expected"),
+    [
+        ("srt", 2.0, "1\n00:00:00,500 --> 00:00:02,000\nHello there\n"),
+        ("vtt", 2.004, "WEBVTT\n\n00:00:00.500 --> 00:00:02.000\nHello there\n"),
+    ],
+)
+def test_openai_rest_keeps_buffered_words_in_the_last_cue_when_no_time_remains(
+    monkeypatch, fmt, duration, expected
+):
+    from whisperlivekit.timed_objects import FrontData, Segment
+
+    basic_server = _import_basic_server(monkeypatch)
+    front_data = FrontData(
+        lines=[Segment(start=0.5, end=2.0, text="Hello", speaker=1)],
+        buffer_transcription=" there",
+    )
+
+    assert basic_server._format_openai_response(front_data, fmt, "en", duration) == expected
+
+
+@pytest.mark.parametrize(
     ("before", "after", "transcript"),
     [
         ([" Good", " morning", "."], [" Let", " us", " start", "."], "Good morning. Let us start."),
