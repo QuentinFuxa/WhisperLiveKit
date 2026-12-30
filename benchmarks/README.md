@@ -169,7 +169,12 @@ For simultaneous translation, see the [MLX calibration notes](../docs/simul_mt_c
 `--target-language` engages the translation half of the same pipeline and turns
 a run into an audio-to-translation experiment. `--translation-backend` selects
 the translator and `--mt-model` its model; both require `--target-language`, and
-a flag wins over the same key in `--config`. The flag's accepted set — and
+a flag wins over the same key in `--config`. For example, with
+`{"target_language": "zh", "translation_backend": "mlx-llm-mt"}` in the JSON
+file, `wlk bench --config engine.json --mt-model hy-mt2-1.8b-8bit` uses
+the configured language and backend.
+
+The translation backend flag's accepted set — and
 `--config`'s, and a Python `WhisperLiveKitConfig`'s — is the four names the
 engine routes, so `wlk bench --translation-backend nllw` used to run the NLLB
 path and now exits 2, as `wlk serve` always did. The run records **both halves**:
