@@ -145,6 +145,7 @@ class OnlineASRProcessor:
     def init(self, offset: Optional[float] = None):
         """Initialize or reset the processing buffers."""
         self.audio_buffer = np.array([], dtype=np.float32)
+        self._last_decode = None
         self.transcript_buffer = HypothesisBuffer(logfile=self.logfile, confidence_validation=self.confidence_validation)
         self.buffer_time_offset = offset if offset is not None else 0.0
         self.transcript_buffer.last_committed_time = self.buffer_time_offset
@@ -216,6 +217,29 @@ class OnlineASRProcessor:
         return self.concatenate_tokens(self.transcript_buffer.buffer)
 
 
+    def _transcribe_buffer(self, prompt_text: str):
+        """Transcribe the audio buffer, or return the last result if it would repeat.
+
+        A pause asks for a second pass to confirm the last words, usually right
+        after a pass over the same audio. ``audio_buffer`` is replaced, never
+        modified in place: the same object means the same audio.
+        """
+        audio = self.audio_buffer
+        if self._last_decode is not None:
+            last_audio, last_prompt, res = self._last_decode
+            if audio is last_audio and prompt_text == last_prompt:
+                return res
+        logger.debug(
+            f"Transcribing {len(audio)/self.SAMPLING_RATE:.2f} seconds from {self.buffer_time_offset:.2f}"
+        )
+        res = self.asr.transcribe(audio, init_prompt=prompt_text)
+        is_repeatable = getattr(self.asr, "is_repeatable", None)
+        if is_repeatable is not None and is_repeatable(res):
+            self._last_decode = (audio, prompt_text, res)
+        else:
+            self._last_decode = None
+        return res
+
     def process_iter(self) -> Tuple[List[ASRToken], float]:
         """
         Processes the current audio buffer.
@@ -224,10 +248,7 @@ class OnlineASRProcessor:
         """
         current_audio_processed_upto = self.get_audio_buffer_end_time()
         prompt_text, _ = self.prompt()
-        logger.debug(
-            f"Transcribing {len(self.audio_buffer)/self.SAMPLING_RATE:.2f} seconds from {self.buffer_time_offset:.2f}"
-        )
-        res = self.asr.transcribe(self.audio_buffer, init_prompt=prompt_text)
+        res = self._transcribe_buffer(prompt_text)
         tokens = self.asr.ts_words(res)
         self.transcript_buffer.insert(tokens, self.buffer_time_offset)
         committed_tokens = self.transcript_buffer.flush()
