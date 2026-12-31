@@ -40,6 +40,7 @@ class SimulStreamingOnlineProcessor:
     """Online processor for SimulStreaming ASR."""
     SAMPLING_RATE = 16000
     _COMMITTED_EPSILON = 0.05
+    _MIN_WORD_SECONDS = 0.02
     _INTRA_BATCH_REWIND_SECONDS = 0.75
     _REWIND_RESET_SECONDS = 1.0
     _RECENT_WORD_HISTORY = 80
@@ -56,6 +57,7 @@ class SimulStreamingOnlineProcessor:
         self.buffer = []
         self.model = self._create_alignatt()
         self._last_committed_end = 0.0
+        self._last_word_end = 0.0
         self._recent_words = []
         self._audio_since_boundary = False
 
@@ -110,6 +112,7 @@ class SimulStreamingOnlineProcessor:
             token.end = min(token.end, self.end)
             token.start = min(token.start, token.end)
         self._last_committed_end = min(self._last_committed_end, self.end)
+        self._last_word_end = min(self._last_word_end, self.end)
         self._audio_since_boundary = False
         return tokens, processed_upto
 
@@ -273,6 +276,18 @@ class SimulStreamingOnlineProcessor:
 
         return stable
 
+    def _set_spoken_times(self, tokens: List[ASRToken]) -> None:
+        """Give the words the times they were spoken at, one after the other.
+
+        Until here they carry the attended times: only those go back when the
+        decoder repeats itself, which is what the checks above look for.
+        """
+        for token in tokens:
+            start, end = token.spoken or (token.start, token.end)
+            token.start = max(start, self._last_word_end)
+            token.end = max(end, token.start + self._MIN_WORD_SECONDS)
+            self._last_word_end = token.end
+
     def _remember_committed_words(self, tokens: List[ASRToken]) -> None:
         words = self._words_from_tokens(tokens)
         if not words:
@@ -319,6 +334,7 @@ class SimulStreamingOnlineProcessor:
                 max(float(token.end or 0.0) for token in stable_words),
             )
             self._remember_committed_words(stable_words)
+            self._set_spoken_times(stable_words)
             return stable_words, self.end
         except Exception as e:
             logger.exception(f"SimulStreaming processing error: {e}")

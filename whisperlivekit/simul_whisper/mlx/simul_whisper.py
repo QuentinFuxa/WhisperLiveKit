@@ -353,7 +353,7 @@ class MLXAlignAtt(AlignAttBase):
 
     def _process_cross_attention(
         self, cross_attns: List, content_mel_len: int, stats: AttentionStats,
-    ) -> mx.array:
+    ) -> Tuple[mx.array, mx.array]:
         attn_of_alignment_heads = [[] for _ in range(self.state.num_align_heads)]
 
         for layer_rank, attn_mat in enumerate(cross_attns):
@@ -379,16 +379,18 @@ class MLXAlignAtt(AlignAttBase):
             if mat:
                 tmp.append(mx.concatenate(mat, axis=1))
         if not tmp:
-            return mx.zeros((self.cfg.beam_size, 1, content_mel_len))
+            attn = mx.zeros((self.cfg.beam_size, 1, content_mel_len))
+            return attn, attn[0, -1]
 
         attn_of_alignment_heads = mx.stack(tmp, axis=1)
+        token_attn = mx.mean(attn_of_alignment_heads[0, :, -1, :content_mel_len], axis=0)
         mean, std = stats.update(attn_of_alignment_heads)
         attn_of_alignment_heads = (attn_of_alignment_heads[:, :, -1:] - mean) / (std + 1e-8)
         attn_of_alignment_heads = mlx_median_filter(attn_of_alignment_heads, 7)
         attn_of_alignment_heads = mx.mean(attn_of_alignment_heads, axis=1)
         attn_of_alignment_heads = attn_of_alignment_heads[:, :, :content_mel_len]
-        mx.eval(attn_of_alignment_heads)
-        return attn_of_alignment_heads
+        mx.eval(attn_of_alignment_heads, token_attn)
+        return attn_of_alignment_heads, token_attn
 
     def _get_attended_frames(self, attn):
         most_attended_frames = mx.argmax(attn[:, -1, :], axis=-1)

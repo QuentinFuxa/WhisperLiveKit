@@ -61,10 +61,13 @@ class TimedText(Timed):
 @dataclass()
 class ASRToken(TimedText):
     probability: Optional[float] = None
+    # When the word was spoken, as long as start and end are the times the decoder attended to.
+    spoken: Optional[tuple[float, float]] = None
 
     def with_offset(self, offset: float) -> "ASRToken":
         """Return a new token with the time offset added."""
-        return ASRToken(self.start + offset, self.end + offset, self.text, self.speaker, detected_language=self.detected_language, probability=self.probability)
+        spoken = self.spoken and (self.spoken[0] + offset, self.spoken[1] + offset)
+        return ASRToken(self.start + offset, self.end + offset, self.text, self.speaker, detected_language=self.detected_language, probability=self.probability, spoken=spoken)
 
     def is_silence(self) -> bool:
         return False
