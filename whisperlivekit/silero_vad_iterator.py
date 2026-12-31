@@ -7,34 +7,6 @@ import numpy as np
 Code is adapted from silero-vad v6: https://github.com/snakers4/silero-vad
 """
 
-def is_onnx_available() -> bool:
-    """Check if onnxruntime is installed."""
-    try:
-        import onnxruntime
-        return True
-    except ImportError:
-        return False
-
-
-class JitModel:
-    """The TorchScript model behind the same numpy interface as ``OnnxWrapper``.
-
-    Only used without onnxruntime. This is the one place here that needs torch.
-    """
-
-    def __init__(self, model_path: str):
-        import torch
-
-        self._torch = torch
-        self._model = torch.jit.load(model_path, map_location="cpu")
-        self._model.eval()
-        self.reset_states = self._model.reset_states
-
-    def __call__(self, x, sr: int):
-        with self._torch.no_grad():
-            return self._model(self._torch.from_numpy(x), sr).numpy()
-
-
 class OnnxSession():
     """
     Shared ONNX session for Silero VAD model (stateless).
@@ -169,28 +141,6 @@ def load_onnx_session(model_path: str = None, opset_version: int = 16, force_onn
     return OnnxSession(str(path), force_onnx_cpu=force_onnx_cpu)
 
 
-def load_jit_vad(model_path: str = None):
-    """
-    Load Silero VAD model in JIT format.
-    """
-    if model_path is None:
-        current_dir = Path(__file__).parent
-        data_dir = current_dir / 'silero_vad_models'
-        model_name = 'silero_vad.jit'
-
-        model_path = data_dir / model_name
-
-        if not model_path.exists():
-            raise FileNotFoundError(
-                f"Model file not found: {model_path}\n"
-                f"Please ensure the whisperlivekit/silero_vad_models/ directory contains the model files."
-            )
-    else:
-        model_path = Path(model_path)
-
-    return JitModel(str(model_path))
-
-
 class VADIterator:
     """
     Voice Activity Detection iterator for streaming audio.
@@ -211,7 +161,7 @@ class VADIterator:
 
         Parameters
         ----------
-        model: preloaded .jit/.onnx silero VAD model
+        model: preloaded .onnx silero VAD model
 
         threshold: float (default - 0.5)
             Speech threshold. Silero VAD outputs speech probabilities for each audio chunk, probabilities ABOVE this value are considered as SPEECH.
@@ -318,7 +268,6 @@ class FixedVADIterator(VADIterator):
 
 
 if __name__ == "__main__":
-    # vad = FixedVADIterator(load_jit_vad())
     vad = FixedVADIterator(OnnxWrapper(session=load_onnx_session()))
 
     audio_buffer = np.array([0] * 512, dtype=np.float32)

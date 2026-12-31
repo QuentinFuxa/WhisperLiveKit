@@ -25,7 +25,7 @@ from whisperlivekit.processing_queue import (
     ProcessingQueue,
     get_all_from_queue,
 )
-from whisperlivekit.silero_vad_iterator import FixedVADIterator, OnnxWrapper, load_jit_vad
+from whisperlivekit.silero_vad_iterator import FixedVADIterator, OnnxWrapper
 from whisperlivekit.timed_objects import (
     ASRToken,
     AudioStreamEvent,
@@ -175,11 +175,7 @@ class AudioProcessor:
         self.vac: Optional[FixedVADIterator] = None
 
         if self.args.vac:
-            if models.vac_session is not None:
-                vac_model = OnnxWrapper(session=models.vac_session)
-                self.vac = FixedVADIterator(vac_model)
-            else:
-                self.vac = FixedVADIterator(load_jit_vad())
+            self.vac = FixedVADIterator(OnnxWrapper(session=models.vac_session))
         self.audio_input = AudioInput(
             pcm_input=self.is_pcm_input, sample_rate=self.sample_rate, channels=self.channels,
             chunk_bytes=self.bytes_per_sec, max_chunk_bytes=self.max_bytes_per_sec,
