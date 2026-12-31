@@ -113,16 +113,8 @@ class TranscriptionEngine:
         self.vac_session = None
 
         if config.vac:
-            from whisperlivekit.silero_vad_iterator import is_onnx_available
-
-            if is_onnx_available():
-                from whisperlivekit.silero_vad_iterator import load_onnx_session
-                self.vac_session = load_onnx_session()
-            else:
-                logger.warning(
-                    "onnxruntime not installed. VAC will use JIT model which is loaded per-session. "
-                    "For multi-user scenarios, install onnxruntime: pip install onnxruntime"
-                )
+            from whisperlivekit.silero_vad_iterator import load_onnx_session
+            self.vac_session = load_onnx_session()
 
         transcription_common_params = {
             "warmup_file": config.warmup_file,
