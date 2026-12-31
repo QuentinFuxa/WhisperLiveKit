@@ -570,6 +570,28 @@ def test_alignatt_no_speech_reads_sot_after_context_prompt(backend):
     assert aligner._check_no_speech(to_logits(logits))
 
 
+@pytest.mark.parametrize("backend", ["torch", "mlx"])
+def test_attention_stats_equal_those_over_all_tokens_at_once(backend):
+    from whisperlivekit.simul_whisper.align_att_base import AttentionStats
+
+    if backend == "mlx":
+        to_array = pytest.importorskip("mlx.core").array
+    else:
+        import torch
+
+        to_array = torch.from_numpy
+
+    # (beam, heads, tokens, frames): 20 tokens of context, then 40 steps
+    attention = np.random.default_rng(0).dirichlet([0.1] * 50, (1, 2, 60)).astype(np.float32)
+    stats = AttentionStats()
+    stats.update(to_array(attention[:, :, :20]))
+    for step in range(20, 60):
+        mean, std = stats.update(to_array(attention[:, :, step:step + 1]))
+
+    np.testing.assert_allclose(np.array(mean), attention.mean(-2, keepdims=True), rtol=1e-4)
+    np.testing.assert_allclose(np.array(std), attention.std(-2, keepdims=True), rtol=1e-4)
+
+
 def test_decoder_state_clean_cache_does_not_empty_cuda_cache(monkeypatch):
     import torch
 
