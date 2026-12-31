@@ -5,24 +5,34 @@ chrF for translations, text normalization, and word-level timestamp accuracy
 metrics with greedy alignment.
 """
 
-import re
 import unicodedata
 from collections import Counter
 from typing import Dict, List
 
 
 def normalize_text(text: str) -> str:
-    """Normalize text for WER comparison: lowercase, strip punctuation, collapse whitespace."""
-    text = text.lower()
-    # Normalize unicode (e.g., accented chars to composed form)
-    text = unicodedata.normalize("NFC", text)
-    text = re.sub(r"(?<=\w)\u2019(?=\w)", "'", text)
-    # Keep apostrophes inside words, but treat surrounding single quotes as punctuation.
-    text = re.sub(r"(?<!\w)'|'(?!\w)", " ", text)
-    text = re.sub(r"[^\w\s\-']", " ", text)
-    # Collapse whitespace
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
+    """Normalize case, punctuation and spacing while keeping marks attached to words."""
+    chars = list(unicodedata.normalize("NFC", text.lower()))
+
+    def word_char(char: str) -> bool:
+        return char.isalnum() or char == "_"
+
+    in_word = False
+    for i, char in enumerate(chars):
+        if word_char(char):
+            in_word = True
+            continue
+        # NFC leaves many vowel signs separate from the preceding letter.
+        # Keep text/emoji selectors and enclosing keycaps out of the spelling.
+        if (in_word and not char.isascii() and char not in "\ufe0e\ufe0f\u20e3"
+                and unicodedata.category(char).startswith("M")):
+            continue
+        if char in "'’" and in_word and i + 1 < len(chars) and word_char(chars[i + 1]):
+            chars[i] = "'"
+        elif char != "-":
+            chars[i] = " "
+        in_word = False
+    return " ".join("".join(chars).split())
 
 
 def compute_wer(reference: str, hypothesis: str) -> Dict:

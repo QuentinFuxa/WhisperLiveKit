@@ -177,6 +177,11 @@ async def test_pcm_pacing_uses_chunk_end_deadlines_without_an_eof_delay(monkeypa
     ("a b c d e", "a c f e", (1, 0, 1)),
     ("你 好 世 界", "你 世 界", (0, 0, 1)),  # Character-spaced input used for CER.
     ("go now", "", (0, 0, 2)),
+    ("दिन", "दीन", (1, 0, 0)),  # The vowel signs are part of each word.
+    ("কাল", "কুল", (1, 0, 0)),
+    ("شَعْر", "شِعْر", (1, 0, 0)),
+    ("किताब ली", "किताब", (0, 0, 1)),
+    ("1\ufe0f\u20e3 2\u20e3", "1 2", (0, 0, 0)),  # Keycap styling does not change digits.
 ])
 def test_wer_preserves_edit_breakdown(reference, hypothesis, edits):
     from whisperlivekit.metrics import compute_wer
@@ -193,6 +198,8 @@ def test_wer_preserves_edit_breakdown(reference, hypothesis, edits):
     ("'Bonjour' Paul", "Bonjour Paul"),
     ("'I'm' here", "‘I’m’ here"),
     ("hello ' world", "hello world"),
+    ("‘कला’ यहाँ", "कला यहाँ"),
+    ("İ’yi yaz", "İ'yi yaz"),
 ])
 def test_wer_keeps_contractions_together_without_changing_quoted_words(reference, hypothesis):
     from whisperlivekit.metrics import compute_wer
@@ -200,6 +207,16 @@ def test_wer_keeps_contractions_together_without_changing_quoted_words(reference
     result = compute_wer(reference, hypothesis)
     assert result["wer"] == 0
     assert result["ref_words"] == result["hyp_words"] == 2
+
+
+def test_timestamp_alignment_distinguishes_words_by_their_vowel_signs():
+    from whisperlivekit.metrics import compute_timestamp_accuracy
+
+    reference = [{"word": "दिन", "start": 0.0}, {"word": "दीन", "start": 1.0}]
+    predicted = [{"word": "दीन", "start": 1.0}]
+    result = compute_timestamp_accuracy(predicted, reference)
+    assert result["n_matched"] == 1
+    assert result["mae_start"] == 0.0
 
 
 def test_chrf_matches_sacrebleu_on_pinned_inputs():
