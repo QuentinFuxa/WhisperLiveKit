@@ -19,6 +19,7 @@ import logging
 import os
 import platform
 import sys
+from itertools import zip_longest
 
 from whisperlivekit.config import ASR_BACKENDS, COHERE_FILES, COHERE_MODELS, TRANSLATION_BACKENDS
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _subtitle_timestamp
@@ -1022,30 +1023,26 @@ def _format_verbose_json_result(result, duration: float, language: str) -> dict:
 def _format_subtitle(result, fmt: str, duration: float = 0.0) -> str:
     """Format result as SRT or VTT subtitles."""
     from whisperlivekit.test_harness import _parse_time
+    from whisperlivekit.tokens_alignment import TokensAlignment
 
     lines_out = []
     if fmt == "vtt":
         lines_out.append("WEBVTT\n")
 
     idx = 0
-    for line in result.lines:
+    for line, tokens in zip_longest(result.lines, result.line_tokens):
         if line.get("speaker") == -2 or not line.get("text"):
             continue
-        idx += 1
-        start = line.get("start", "0:00:00")
-        end = line.get("end", "0:00:00")
+        start_s = _parse_time(line.get("start", "0:00:00"))
+        end_s = _parse_time(line.get("end", "0:00:00"))
 
-        start_s = _parse_time(start)
-        end_s = _parse_time(end)
-
-        start_ts = _subtitle_timestamp(start_s, fmt)
-        end_ts = _subtitle_timestamp(end_s, fmt)
-
-        if fmt == "srt":
-            lines_out.append(str(idx))
-        lines_out.append(f"{start_ts} --> {end_ts}")
-        lines_out.append(line["text"])
-        lines_out.append("")
+        for cue in TokensAlignment.subtitle_cues(start_s, end_s, line["text"], tokens):
+            idx += 1
+            if fmt == "srt":
+                lines_out.append(str(idx))
+            lines_out.append(f"{_subtitle_timestamp(cue.start, fmt)} --> {_subtitle_timestamp(cue.end, fmt)}")
+            lines_out.append(cue.text)
+            lines_out.append("")
 
     tail = _unattributed_segment(result, duration)
     # As in verbose_json, a short file may end with text but no finalized lines.

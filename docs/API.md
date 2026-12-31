@@ -94,7 +94,9 @@ made without diarization enabled return HTTP 400 before the audio is processed.
 
 `text`: Plain text response.
 
-`srt` / `vtt`: Subtitle format.
+`srt` / `vtt`: Subtitle format, with one cue per sentence. A cue also ends at a
+pause of more than 2 seconds, and a sentence of more than 84 characters or 7
+seconds is split over several cues.
 
 When no speech is detected, the endpoint still returns the schema selected by
 `response_format`. JSON formats contain empty text and segment or word arrays
@@ -446,7 +448,7 @@ wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 
 ### `wlk transcribe`
 
-Transcribe audio files offline (no server needed). If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. Otherwise the unstable buffered text is left out.
+Transcribe audio files offline (no server needed). SRT and VTT cues are the same as in the REST API. If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. Otherwise the unstable buffered text is left out.
 
 With `--diarization`, the last words of a file can come after the last audio the diarization covered. They are added at the end of the text. In SRT, VTT and `verbose_json` they are one last cue or segment that runs to the end of the file, with `"speaker": null` in `verbose_json` because the speaker is unknown. A subtitle whose last cue already reaches the end of the file gets them in that cue.
 

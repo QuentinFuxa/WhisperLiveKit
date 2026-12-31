@@ -45,7 +45,7 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from whisperlivekit.timed_objects import FrontData, join_texts
+from whisperlivekit.timed_objects import ASRToken, FrontData, join_texts
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +129,8 @@ class TestState:
     """
 
     lines: List[Dict[str, Any]] = field(default_factory=list)
+    # The timed tokens of each entry of ``lines``, for output that needs word times.
+    line_tokens: List[Optional[List[ASRToken]]] = field(default_factory=list)
     buffer_transcription: str = ""
     buffer_diarization: str = ""
     buffer_translation: str = ""
@@ -151,6 +153,7 @@ class TestState:
         d = front_data.to_dict()
         return cls(
             lines=d.get("lines", []),
+            line_tokens=[line.tokens for line in front_data.lines if line.text or line.speaker == -2],
             buffer_transcription=d.get("buffer_transcription", ""),
             buffer_diarization=d.get("buffer_diarization", ""),
             buffer_translation=d.get("buffer_translation", ""),
