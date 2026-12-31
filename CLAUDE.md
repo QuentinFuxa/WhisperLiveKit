@@ -17,7 +17,7 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) for setup, validation, and test scope.
 |---|---|
 | Server and protocol adapters | `basic_server.py`, `deepgram_compat.py`, `docs/API.md` |
 | Streaming pipeline | `audio_processor.py`, `audio_input.py`, `translation_processor.py`, `tokens_alignment.py` |
-| Backend construction | `core.py`, `simul_whisper/`, `local_agreement/` |
+| Backend construction | `online_processor.py` (the contract), `core.py`, `simul_whisper/`, `local_agreement/` |
 | CLI and configuration | `cli.py`, `parse_args.py`, `config.py` |
 | Real-audio testing | `test_harness.py`, `tests/test_pipeline.py`, `tests/test_asr_coalescing_pipeline.py` |
 | Backend setup and translation | `docs/backends.md`, `docs/translation-alignatt.md` |
