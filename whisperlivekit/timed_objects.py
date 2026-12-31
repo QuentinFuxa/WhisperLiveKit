@@ -39,6 +39,10 @@ class TimedText(Timed):
     def has_punctuation(self) -> bool:
         return any(char in PUNCTUATION_MARKS for char in self.text.strip())
 
+    def ends_sentence(self) -> bool:
+        """True when the text ends with a sentence mark, also one before a closing quote or bracket."""
+        return self.text.rstrip(" \"'’”»)]」』）】")[-1:] in PUNCTUATION_MARKS
+
     def is_within(self, other: 'TimedText') -> bool:
         return other.contains_timespan(self)
 

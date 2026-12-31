@@ -514,6 +514,14 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             if line.get("speaker") != -2 and line.get("text")
         ]
 
+    if response_format in ("srt", "vtt"):
+        # A line can hold minutes of speech, too much for one cue.
+        seg_iter = [
+            (cue.start, cue.end, cue.text, None)
+            for segment in seg_iter
+            for cue in TokensAlignment.subtitle_cues(*segment)
+        ]
+
     if tail:
         # The buffers carry no timestamps: span the rest of the file.
         start = seg_iter[-1][1] if seg_iter else 0.0
