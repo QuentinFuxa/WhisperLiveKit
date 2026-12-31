@@ -207,6 +207,18 @@ async def test_deferred_audio_survives_a_speaker_change(sample):
 
 
 @pytest.mark.asyncio
+async def test_simulstreaming_keeps_all_words_of_a_file(sample):
+    """A file is decoded in few calls that each write many tokens."""
+    from whisperlivekit.test_harness import TestHarness
+
+    async with TestHarness(**{**BASE, "backend_policy": "simulstreaming"}) as h:
+        await h.load_audio(sample).play(speed=0)
+        result = await h.finish(timeout=90)
+
+    assert "in return invited the english to a supper" in result.text.lower()
+
+
+@pytest.mark.asyncio
 async def test_silence_without_the_vac_adds_no_words(sample):
     """With --no-vac, silence reaches the model, which can answer with words
     nobody said. Speech after the silence must still be transcribed."""

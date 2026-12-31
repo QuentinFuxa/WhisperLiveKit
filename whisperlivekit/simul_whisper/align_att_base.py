@@ -11,6 +11,30 @@ DEC_PAD = 50257
 logger = logging.getLogger(__name__)
 
 
+class AttentionStats:
+    """Mean and standard deviation of the attention over all tokens of a call.
+
+    Keeps two rows instead of the attention itself. Works on torch and MLX arrays.
+    """
+
+    def __init__(self):
+        self.count = 0
+        self.mean = 0.0
+        self.squares = 0.0
+
+    def update(self, attn):
+        """Add the tokens of `attn` (..., tokens, frames), return (mean, std)."""
+        count = attn.shape[-2]
+        total = self.count + count
+        mean = attn.mean(axis=-2, keepdims=True)
+        squares = ((attn - mean) ** 2).sum(axis=-2, keepdims=True)
+        shift = mean - self.mean
+        self.squares = self.squares + squares + shift ** 2 * (self.count * count / total)
+        self.mean = self.mean + shift * (count / total)
+        self.count = total
+        return self.mean, (self.squares / total) ** 0.5
+
+
 class AlignAttBase(ABC):
     """
     Abstract base class for AlignAtt streaming decoders.
@@ -55,7 +79,6 @@ class AlignAttBase(ABC):
         )
         self.tokenizer_is_multilingual = cfg.tokenizer_is_multilingual
         self.max_text_len = model.dims.n_text_ctx
-        self.num_decoder_layers = len(model.decoder.blocks)
         if cfg.max_context_tokens is None:
             self.max_context_tokens = self.max_text_len
         else:
@@ -201,7 +224,7 @@ class AlignAttBase(ABC):
         completed = False
         token_len_before = current_tokens.shape[1]
         l_absolute_timestamps = []
-        accumulated_cross_attns = []
+        attention_stats = AttentionStats()
 
         audio_duration_s = self.segments_len()
         max_tokens = max(50, int(audio_duration_s * 15 * 1.5))
@@ -224,10 +247,6 @@ class AlignAttBase(ABC):
             )
             self._evaluate(logits)
 
-            accumulated_cross_attns.append(cross_attns)
-            if len(accumulated_cross_attns) > 16:
-                accumulated_cross_attns = accumulated_cross_attns[-16:]
-
             if new_segment and self._check_no_speech(logits):
                 break
 
@@ -247,7 +266,7 @@ class AlignAttBase(ABC):
             logger.debug(f"Decoding completed: {completed}")
             self.debug_print_tokens(current_tokens)
 
-            attn = self._process_cross_attention(accumulated_cross_attns, content_mel_len)
+            attn = self._process_cross_attention(cross_attns, content_mel_len, attention_stats)
             frames_list, most_attended_frame = self._get_attended_frames(attn)
 
             absolute_timestamps = [
@@ -619,8 +638,8 @@ class AlignAttBase(ABC):
         ...
 
     @abstractmethod
-    def _process_cross_attention(self, accumulated_cross_attns, content_mel_len):
-        """Process cross-attention for alignment. Returns attention tensor."""
+    def _process_cross_attention(self, cross_attns, content_mel_len, stats):
+        """Normalise the newest token's attention over all tokens in `stats`."""
         ...
 
     @abstractmethod

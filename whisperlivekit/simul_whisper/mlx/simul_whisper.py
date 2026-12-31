@@ -9,7 +9,7 @@ from mlx_whisper.transcribe import pad_or_trim as mlx_pad_or_trim
 
 from whisperlivekit.whisper.audio import N_FRAMES, N_SAMPLES, TOKENS_PER_SECOND
 
-from ..align_att_base import DEC_PAD, AlignAttBase
+from ..align_att_base import DEC_PAD, AlignAttBase, AttentionStats
 from ..config import AlignAttConfig
 from .decoder_state import MLXDecoderState
 from .decoders import MLXBeamSearchDecoder, MLXGreedyDecoder, MLXInference
@@ -352,24 +352,17 @@ class MLXAlignAtt(AlignAttBase):
         return self.state.token_decoder.update(current_tokens, logits, sum_logprobs)
 
     def _process_cross_attention(
-        self, cross_attns: List, content_mel_len: int,
+        self, cross_attns: List, content_mel_len: int, stats: AttentionStats,
     ) -> mx.array:
         attn_of_alignment_heads = [[] for _ in range(self.state.num_align_heads)]
-        num_decoder_layers = self.num_decoder_layers
 
-        if cross_attns and isinstance(cross_attns[0], list):
-            flattened_attns = [attn for layer_list in cross_attns for attn in layer_list]
-        else:
-            flattened_attns = cross_attns
-
-        for idx, attn_mat in enumerate(flattened_attns):
+        for layer_rank, attn_mat in enumerate(cross_attns):
             if attn_mat is None:
                 continue
-            layer_rank = idx % num_decoder_layers
             align_heads_in_layer = self.state.align_source.get(layer_rank, [])
             if not align_heads_in_layer:
                 continue
-            attn_mat = mx.softmax(attn_mat, axis=-1)
+            attn_mat = mx.softmax(attn_mat.astype(mx.float32), axis=-1)
             for align_head_rank, head_id in align_heads_in_layer:
                 if self.cfg.beam_size == 1:
                     if attn_mat.ndim == 4:
@@ -389,9 +382,8 @@ class MLXAlignAtt(AlignAttBase):
             return mx.zeros((self.cfg.beam_size, 1, content_mel_len))
 
         attn_of_alignment_heads = mx.stack(tmp, axis=1)
-        std = mx.std(attn_of_alignment_heads, axis=-2, keepdims=True)
-        mean = mx.mean(attn_of_alignment_heads, axis=-2, keepdims=True)
-        attn_of_alignment_heads = (attn_of_alignment_heads - mean) / (std + 1e-8)
+        mean, std = stats.update(attn_of_alignment_heads)
+        attn_of_alignment_heads = (attn_of_alignment_heads[:, :, -1:] - mean) / (std + 1e-8)
         attn_of_alignment_heads = mlx_median_filter(attn_of_alignment_heads, 7)
         attn_of_alignment_heads = mx.mean(attn_of_alignment_heads, axis=1)
         attn_of_alignment_heads = attn_of_alignment_heads[:, :, :content_mel_len]
