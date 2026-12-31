@@ -6,20 +6,21 @@ Provides ``VoxtralMLXASR`` (model holder) and ``VoxtralMLXOnlineProcessor``
 pipeline via ``insert_audio_chunk`` / ``process_iter`` / ``get_buffer`` etc.
 
 Unlike the HuggingFace backend, this runs the full inference loop in-process
-(no background thread / queue) — MLX operations on Apple Silicon are fast
-enough to run synchronously inside ``asyncio.to_thread(process_iter)``.
+(no background generation, no queue): MLX operations on Apple Silicon are fast
+enough to run synchronously inside ``process_iter``.
 """
 
 import logging
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Tuple
 
 import mlx.core as mx
 import numpy as np
 from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy
 
-from whisperlivekit.timed_objects import ASRToken, Transcript
+from whisperlivekit.timed_objects import ASRToken, Transcript, spaced_word
 from whisperlivekit.voxtral_mlx.loader import DEFAULT_MODEL_ID, load_voxtral_model
 from whisperlivekit.voxtral_mlx.model import SlidingKVCache
 from whisperlivekit.voxtral_mlx.spectrogram import (
@@ -38,6 +39,15 @@ _DECODER_WINDOW = 8192
 # Beyond ~20s of continuous audio the autoregressive context drifts and
 # produces hallucination.  20s / 80ms per token = 250 tokens.
 _MAX_CONTINUOUS_POSITIONS = 250
+
+
+# An MLX array belongs to the stream of the thread that made it. Sessions are served
+# by a pool of threads, so the model and every state it returns stay on this one.
+_MLX_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wlk-voxtral-mlx")
+
+
+def _on_mlx_thread(call, *args):
+    return _MLX_EXECUTOR.submit(call, *args).result()
 
 
 def _prompt_tokens(tokenizer, n_left_pad=LEFT_PAD_TOKENS, n_delay=6):
@@ -76,7 +86,7 @@ class VoxtralMLXASR:
 
         t0 = time.time()
         logger.info("Loading Voxtral MLX model '%s' ...", model_path)
-        self.model, self.tokenizer, self.config = load_voxtral_model(model_path)
+        self.model, self.tokenizer, self.config = _on_mlx_thread(load_voxtral_model, model_path)
         logger.info("Voxtral MLX model loaded in %.2fs", time.time() - t0)
 
         self.backend_choice = "voxtral-mlx"
@@ -118,15 +128,7 @@ class VoxtralMLXOnlineProcessor:
         self._prompt_ids, self._n_delay = _prompt_tokens(self._tokenizer)
         self._prefix_len = len(self._prompt_ids)
 
-        self._delay_cond = self._model.delay_embedding(
-            mx.array([self._n_delay], dtype=mx.float32)
-        )
-        mx.eval(self._delay_cond)
-
-        self._prompt_embeds = self._model.decoder.embed(
-            mx.array([self._prompt_ids])
-        )[0]  # [prefix_len, dim]
-        mx.eval(self._prompt_embeds)
+        self._delay_cond, self._prompt_embeds = _on_mlx_thread(self._embed_prompt)
 
         self._eos_id = self._tokenizer.eos_id
         self._secs_per_token = SAMPLES_PER_TOKEN / self.SAMPLING_RATE
@@ -135,6 +137,12 @@ class VoxtralMLXOnlineProcessor:
         self._delay_secs = self._n_delay * self._secs_per_token
 
         self._reset_state()
+
+    def _embed_prompt(self):
+        delay = self._model.delay_embedding(mx.array([self._n_delay], dtype=mx.float32))
+        prompt = self._model.decoder.embed(mx.array([self._prompt_ids]))[0]  # [prefix_len, dim]
+        mx.eval(delay, prompt)
+        return delay, prompt
 
     # -- state management --
 
@@ -203,11 +211,7 @@ class VoxtralMLXOnlineProcessor:
     # -- core processing --
 
     def process_iter(self, is_last=False) -> Tuple[List[ASRToken], float]:
-        try:
-            return self._step(is_last)
-        except Exception as e:
-            logger.warning("[voxtral-mlx] process_iter error: %s", e, exc_info=True)
-            return [], self.end
+        return _on_mlx_thread(self._step, is_last)
 
     def _step(self, is_last: bool) -> Tuple[List[ASRToken], float]:
         # 0. Safety cap: if continuous decoding exceeds the limit, force a
@@ -448,8 +452,7 @@ class VoxtralMLXOnlineProcessor:
             w = words[self._n_committed_words]
             idx = self._n_committed_words
             t0, t1 = self._word_time_range(idx, n_total)
-            label = w if idx == 0 else " " + w
-            tokens.append(ASRToken(start=t0, end=t1, text=label))
+            tokens.append(ASRToken(start=t0, end=t1, text=spaced_word(w)))
             self._n_committed_words += 1
 
         return tokens
@@ -466,8 +469,7 @@ class VoxtralMLXOnlineProcessor:
             w = words[self._n_committed_words]
             idx = self._n_committed_words
             t0, t1 = self._word_time_range(idx, n_total)
-            label = w if idx == 0 else " " + w
-            tokens.append(ASRToken(start=t0, end=t1, text=label))
+            tokens.append(ASRToken(start=t0, end=t1, text=spaced_word(w)))
             self._n_committed_words += 1
 
         return tokens
@@ -590,7 +592,7 @@ class VoxtralMLXOnlineProcessor:
         resets both encoder and decoder state to prevent hallucination from
         accumulated autoregressive context drift on long audio.
         """
-        words = self._flush_and_reset()
+        words = _on_mlx_thread(self._flush_and_reset)
         logger.info("[voxtral-mlx] start_silence: flushed %d words", len(words))
         return words, self.end
 
@@ -606,6 +608,9 @@ class VoxtralMLXOnlineProcessor:
         pass
 
     def finish(self) -> Tuple[List[ASRToken], float]:
+        return _on_mlx_thread(self._finish)
+
+    def _finish(self) -> Tuple[List[ASRToken], float]:
         logger.debug(
             "[voxtral-mlx] finish: pending=%d samples, audio_embeds=%s, "
             "samples_encoded=%d, positions_decoded=%d, prefilled=%s, text so far='%s'",
