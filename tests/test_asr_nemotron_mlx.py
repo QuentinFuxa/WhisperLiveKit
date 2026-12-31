@@ -17,6 +17,7 @@ pytest.importorskip('mlx_audio')
 from whisperlivekit.asr_mlx_audio import (  # noqa: E402
     NEMOTRON_PROFILE,
     MlxAudioRnnOnlineProcessor,
+    _model_pieces,
     _rnnt_context,
 )
 from whisperlivekit.core import online_factory  # noqa: E402
@@ -384,3 +385,84 @@ def test_interleaved_sessions_have_separate_decoder_state_and_language(shared):
         online_factory(args, shared, language='not-a-language')
     with pytest.raises(ValueError, match='context'):
         online_factory(args, shared, context='unsupported terminology prompt')
+
+
+@pytest.fixture
+def listening(shared):
+    """A transducer whose joint network reads a table: heard sound, last symbol."""
+    pieces = ['<unk>', '▁Tu', '▁Tsu', 'na', 'kawa', '▁Bank', '.', '▁Ban']
+    model, blank = shared.model, len(pieces)
+    model.vocabulary, model.blank_id = pieces, blank
+    # Sound 1 is "Tu", or less likely "Tsu"; the others are clear. A sound just
+    # written leaves nothing more to write.
+    table = np.full((6, blank + 1, blank + 1), -10.0, dtype=np.float32)
+    table[..., blank] = 0.0
+    for sound, heard in {1: {1: 5.0, 2: 3.0}, 2: {3: 5.0}, 3: {4: 5.0}, 4: {5: 5.0}, 5: {6: 5.0}}.items():
+        for symbol, logit in heard.items():
+            table[sound, :, symbol] = logit
+        table[sound, list(heard), :blank] = -10.0
+    table = mx.array(table)
+
+    def joint(feature, decoded):
+        sounds, last = feature[0, :, 0].astype(mx.int32), decoded[0, :, 0].astype(mx.int32)
+        return table[sounds][:, last][None]
+
+    model.joint = joint
+    shared.pieces = lambda: _model_pieces(model)
+    spelled = {'Tsunakawa': [2, 3, 4], 'Tunakawa': [1, 3, 4], 'Tsunakawa Bank': [2, 3, 4, 5],
+               'Tanagawa': [7, 3, 4]}
+    shared.encode_text = lambda text: spelled[text.rstrip('.')] + [6] * text.endswith('.')
+
+    def hear(online, *sounds):
+        online.insert_audio_chunk(
+            np.concatenate([np.full(1280, sound) for sound in sounds]),
+            online._audio_end + 0.08 * len(sounds))
+        return online.process_iter()[0]
+
+    return SimpleNamespace(asr=shared, hear=hear)
+
+
+def _written(tokens):
+    return ''.join(token.text for token in tokens)
+
+
+def test_a_listed_name_replaces_what_sounds_like_it(listening):
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    assert _written(listening.hear(online, 1, 2, 3, 0, 0, 0, 0)) == ' Tunakawa'
+    online.finish()
+
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    online.set_vocabulary(['Tsunakawa'])
+    assert listening.hear(online, 1, 2, 3) == []  # The word may go on.
+    assert online.get_buffer().text == ' Tunakawa'  # Shown meanwhile.
+    tokens = listening.hear(online, 0, 0, 0, 0)
+    assert _written(tokens) == ' Tsunakawa'
+    assert (tokens[0].start, tokens[0].end) == (pytest.approx(0.0), pytest.approx(0.24))
+    assert online.get_buffer().text == ''
+    listening.hear(online, 1, 2, 3)
+    assert _written(online.start_silence()[0]) == ' Tsunakawa'  # A pause settles it.
+
+
+def test_a_listed_name_that_the_audio_contradicts_is_not_written(listening):
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    online.set_vocabulary(['Tanagawa'])
+    assert _written(listening.hear(online, 1, 2, 3, 5, 0, 0, 0, 0)) == ' Tunakawa.'
+
+
+def test_the_start_of_a_longer_phrase_waits_for_the_next_word(listening):
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    online.set_vocabulary(['Tsunakawa Bank'])
+    assert listening.hear(online, 1, 2, 3, 0, 0, 0, 0) == []
+    assert _written(listening.hear(online, 4, 5, 0, 0, 0, 0)) == ' Tsunakawa Bank.'
+
+
+def test_a_new_list_applies_at_once_and_loses_no_word(listening):
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    online.set_vocabulary(['Export'])
+    assert listening.hear(online, 1, 2) == []
+    online.set_vocabulary(['Tsunakawa'])  # In the middle of the word.
+    assert _written(listening.hear(online, 3, 0, 0, 0, 0)) == ' Tsunakawa'
+    listening.hear(online, 1, 2, 3)
+    online.set_vocabulary([])
+    assert _written(listening.hear(online, 0, 0, 0, 0)) == ' Tunakawa'
+    assert _written(listening.hear(online, 1)) == ' Tu'  # Nothing waits any more.

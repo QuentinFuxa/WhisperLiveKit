@@ -303,6 +303,8 @@ class WhisperLiveKitConfig:
     # backend, ``mlx-audio-asr``, serves every family mlx-audio loads; the
     # model's profile says how it streams (see ``asr_mlx_audio``).
     asr_model: str = ""
+    # File of phrases every session expects, one per line.
+    vocabulary: Optional[str] = None
 
     def __post_init__(self):
         self.backend = self.backend or "auto"
@@ -402,6 +404,10 @@ class WhisperLiveKitConfig:
                     "canary_lid_min_conf must be between 0 and 1."
                 )
 
+        if self.vocabulary and not declared_capabilities(self.backend, self.asr_model).takes_vocabulary:
+            raise ValueError(
+                f"backend {self.backend!r} takes no vocabulary; use mlx-audio-asr with a Nemotron model."
+            )
         if declared_capabilities(self.backend, self.asr_model).requires_local_agreement:
             # The declaration settles the policy, so this is not a correction the
             # operator needs warning about: a window commit is committed by

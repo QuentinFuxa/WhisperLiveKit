@@ -235,6 +235,14 @@ def build_parser():
         help="Source language code, e.g. en,de,cs, or 'auto' for language detection.",
     )
     parser.add_argument(
+        "--vocabulary",
+        type=str,
+        default=None,
+        metavar="FILE",
+        help="Phrases that every session should expect (names, product words), one per "
+             "line. Clients can add their own while they stream. Nemotron models only.",
+    )
+    parser.add_argument(
         "--direct-english-translation",
         action="store_true",
         default=False,
