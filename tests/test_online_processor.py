@@ -28,7 +28,8 @@ def test_the_contract_lists_what_the_pipeline_calls():
     import whisperlivekit.audio_processor as pipeline
 
     called = set(re.findall(r"self\.transcription\.(\w+)", Path(pipeline.__file__).read_text()))
-    assert called - {"asr", "SAMPLING_RATE"} == set(CONTRACT)
+    optional = {"set_vocabulary"}
+    assert called - {"asr", "SAMPLING_RATE"} - optional == set(CONTRACT)
 
 
 @pytest.mark.parametrize("module, name", PROCESSORS, ids=[name for _, name in PROCESSORS])

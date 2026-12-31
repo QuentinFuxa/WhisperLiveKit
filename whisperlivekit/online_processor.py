@@ -61,3 +61,7 @@ class OnlineProcessor(Protocol):
     # flush_utterance() -> Committed
     #     The client asks for what was said so far, without a pause.
     #     ``start_silence`` is called when it is missing.
+    #
+    # set_vocabulary(phrases) -> None
+    #     The phrases to expect from now on. Declare ``takes_vocabulary`` in
+    #     ``asr_capabilities`` with it.

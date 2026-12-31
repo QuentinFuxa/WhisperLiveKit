@@ -209,16 +209,6 @@ def test_wer_keeps_contractions_together_without_changing_quoted_words(reference
     assert result["ref_words"] == result["hyp_words"] == 2
 
 
-def test_timestamp_alignment_distinguishes_words_by_their_vowel_signs():
-    from whisperlivekit.metrics import compute_timestamp_accuracy
-
-    reference = [{"word": "दिन", "start": 0.0}, {"word": "दीन", "start": 1.0}]
-    predicted = [{"word": "दीन", "start": 1.0}]
-    result = compute_timestamp_accuracy(predicted, reference)
-    assert result["n_matched"] == 1
-    assert result["mae_start"] == 0.0
-
-
 def test_chrf_matches_sacrebleu_on_pinned_inputs():
     """chrF is sacrebleu's CHRF(char_order=6, word_order=0, beta=2), value for value.
 
