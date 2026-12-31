@@ -2,7 +2,7 @@
 import logging
 import math
 import warnings
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, fields
 from typing import Optional
 
 from whisperlivekit.asr_capabilities import (
@@ -287,7 +287,8 @@ class WhisperLiveKitConfig:
     session_idle_timeout: float = 60.0
     # Nemotron MLX ASR backend (FastConformer-RNNT transducer via mlx-audio)
     nemotron_mlx_asr_model: str = "mlx-community/nemotron-3.5-asr-streaming-0.6b"
-    nemotron_mlx_asr_att_context: list = field(default_factory=lambda: [56, 6])
+    # In 80 ms frames; None takes the default of the loaded model.
+    nemotron_mlx_asr_att_context: Optional[list] = None
     # Cohere Transcribe 2 backend (encoder-decoder via mlx-audio; word timestamps)
     cohere_mlx_model: str = "mlx-community/cohere-transcribe-2.0-nano-8bit"
     # tcp://HOST:PORT for the Wyoming speech-to-text listener; None disables it.

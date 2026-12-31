@@ -215,17 +215,51 @@ The NVIDIA repository's Transformers checkpoint has a different configuration
 and weight layout; passing that repository directly to the MLX loader fails.
 
 WLK feeds mlx-audio's incremental mel frontend and cached Conformer encoder.
-A small RNNT loop retains decoder state between pushes. Pauses, speaker changes
-and EOF flush the final mel/encoder frames; there is no separate VAD or full
-utterance re-decode. Sessions have separate caches and language prompts. Model
-loading and decoding stay on one dedicated thread because cached MLX streams
-cannot migrate between caller threads. Session terminology context is
-unsupported and rejected explicitly.
+A small RNNT loop retains decoder state between pushes. The voice activity
+controller drops the audio of a pause, so the model hears a fixed, short silence
+instead: enough to commit the last words, without losing the sentence and its
+language. Speaker changes and EOF close the state. Sessions have separate caches
+and language prompts. Model loading and decoding stay on one dedicated thread
+because cached MLX streams cannot migrate between caller threads. Session
+terminology context is unsupported and rejected explicitly.
 
 `--nemotron-mlx-asr-att-context 56 6` is the default left/right encoder context
-for that profile. Emitted token timestamps follow encoder frames and are clipped
-to received audio bounds; they are not forced word alignments, which is why the
-profile declares no word timestamps.
+of Nemotron 3.5, in 80 ms frames. Emitted token timestamps follow encoder frames
+and are clipped to received audio bounds; they are not forced word alignments,
+which is why the profile declares no word timestamps.
+
+### Nemotron Unified
+
+```bash
+wlk --backend mlx-audio-asr --asr-model mlx-community/nemotron-labs-unified-asr-0.6b-bf16 --language fr
+```
+
+[`nvidia/nemotron-labs-unified-asr-0.6b`](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b)
+covers 25 European languages with one model for offline and streaming use. It
+has no Chinese, Japanese or Korean: keep Nemotron 3.5 for those. It sees some
+audio after each chunk before committing it, and encodes 5.6 s of past audio
+again at every step instead of caching it. Its context therefore has three
+values, `LEFT CHUNK RIGHT`:
+
+| Model and context | English WER | French WER | Commit delay | ASR RTF |
+|---|---|---|---|---|
+| Unified `70 7 7` (default, 1.12 s) | 10.0% | 10.5% | 1.3 s | 0.05 |
+| Unified `70 2 5` (0.56 s) | 9.6% | 10.4% | 1.0 s | 0.12 |
+| Nemotron 3.5 `56 6` | 15.9% | 13.3% | 0.9 s | 0.11 |
+
+These come from the 30 clips per language of the fixed
+[corpus](../benchmarks/README.md) on an M5 MacBook. The commit delay is the median
+time from the end of a word, timed by a separate aligner, to its commit. It was
+measured on twelve sentences per language sent in real time.
+
+Pass `--language` when it is known. With `auto`, the model follows a speaker who
+changes language after a pause of 0.8 s, but it does not report which language it
+heard, and it can miss words when the language changes without a pause.
+
+### Nemotron 3.5
+
+The figures below predate the handling of pauses described above, which lowered
+English WER from 18.9% to 15.9% and Chinese CER from 22.6% to 21.4%.
 
 This is a low-latency option, not a general replacement for the other backends.
 On the fixed [benchmark corpus](../benchmarks/README.md)
