@@ -46,7 +46,7 @@ def qwen3_streaming_backend_available():
     return (
         module_available("torch")
         and module_available("transformers")
-        and module_available("qwen_asr")
+        and module_available("qwen3_asr_causal")
     )
 
 
@@ -54,9 +54,7 @@ def mlx_qwen3_asr_backend_available():
     """Return True if the pure-MLX mlx-qwen3-asr backend is available.
 
     This backend uses the `mlx-qwen3-asr` package (moona3k): a ground-up MLX
-    reimplementation of Qwen3-ASR with no torch/transformers dependency, so it
-    coexists cleanly with recent mlx-lm on transformers 5.x (unlike the
-    qwen3-streaming backend, which pins transformers==4.57.6).
+    reimplementation of Qwen3-ASR with no torch/transformers dependency.
     """
     return module_available("mlx_qwen3_asr")
 

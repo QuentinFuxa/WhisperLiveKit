@@ -188,7 +188,7 @@ BACKENDS = [
     {
         "id": "qwen3-streaming",
         "name": "Qwen3 Streaming",
-        "module": "qwen_asr",
+        "module": "qwen3_asr_causal",
         "install": "pip install 'whisperlivekit[qwen3-streaming]'",
         "description": "Qwen3-ASR through HF Transformers with a bounded-recompute audio cache",
         "streaming": "native",
