@@ -1,4 +1,5 @@
 import logging
+import sys
 import threading
 from argparse import Namespace
 from dataclasses import asdict
@@ -6,8 +7,6 @@ from dataclasses import asdict
 from whisperlivekit.asr_capabilities import canonical_backend
 from whisperlivekit.config import WhisperLiveKitConfig
 from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
-from whisperlivekit.local_agreement.whisper_online import backend_factory
-from whisperlivekit.simul_whisper import SimulStreamingASR
 from whisperlivekit.timed_objects import ASRToken, TimedText, spaced_word
 
 logger = logging.getLogger(__name__)
@@ -304,6 +303,8 @@ class TranscriptionEngine:
                 }
 
                 self.tokenizer = None
+                from whisperlivekit.simul_whisper import SimulStreamingASR
+
                 self.asr = SimulStreamingASR(
                     **transcription_common_params,
                     **simulstreaming_params,
@@ -321,6 +322,8 @@ class TranscriptionEngine:
                     # With the VAC on, only pauses under 5 s reach the model, as zeros.
                     "vad": config.vad and not config.vac,
                 }
+
+                from whisperlivekit.local_agreement.whisper_online import backend_factory
 
                 self.asr = backend_factory(
                     backend=config.backend,
@@ -464,6 +467,12 @@ class _ASRTokenNormalizer:
             return wrapped
         return attr
 
+def _is_simulstreaming(asr):
+    # Its module imports torch. An instance cannot exist unless that is done.
+    module = sys.modules.get("whisperlivekit.simul_whisper.backend")
+    return module is not None and isinstance(asr, module.SimulStreamingASR)
+
+
 def online_factory(args, asr, language=None, context=None):
     """Create an online ASR processor for a session.
 
@@ -520,7 +529,7 @@ def online_factory(args, asr, language=None, context=None):
             asr,
             language,
             context=context,
-            simulstreaming=isinstance(asr, SimulStreamingASR),
+            simulstreaming=_is_simulstreaming(asr),
         )
         if backend == "cohere" and asr.buffer_trimming == "sentence" and language != args.lan:
             from whisperlivekit.local_agreement.whisper_online import create_tokenizer

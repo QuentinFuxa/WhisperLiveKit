@@ -2,7 +2,6 @@ import warnings
 from pathlib import Path
 
 import numpy as np
-import torch
 
 """
 Code is adapted from silero-vad v6: https://github.com/snakers4/silero-vad
@@ -17,11 +16,23 @@ def is_onnx_available() -> bool:
         return False
 
 
-def init_jit_model(model_path: str, device=torch.device('cpu')):
-    """Load a JIT model from file."""
-    model = torch.jit.load(model_path, map_location=device)
-    model.eval()
-    return model
+class JitModel:
+    """The TorchScript model behind the same numpy interface as ``OnnxWrapper``.
+
+    Only used without onnxruntime. This is the one place here that needs torch.
+    """
+
+    def __init__(self, model_path: str):
+        import torch
+
+        self._torch = torch
+        self._model = torch.jit.load(model_path, map_location="cpu")
+        self._model.eval()
+        self.reset_states = self._model.reset_states
+
+    def __call__(self, x, sr: int):
+        with self._torch.no_grad():
+            return self._model(self._torch.from_numpy(x), sr).numpy()
 
 
 class OnnxSession():
@@ -64,10 +75,10 @@ class OnnxWrapper():
         return self._shared_session.session
 
     def _validate_input(self, x, sr: int):
-        if x.dim() == 1:
-            x = x.unsqueeze(0)
-        if x.dim() > 2:
-            raise ValueError(f"Too many dimensions for input audio chunk {x.dim()}")
+        if x.ndim == 1:
+            x = x[None]
+        if x.ndim > 2:
+            raise ValueError(f"Too many dimensions for input audio chunk {x.ndim}")
 
         if sr != 16000 and (sr % 16000 == 0):
             step = sr // 16000
@@ -82,8 +93,8 @@ class OnnxWrapper():
         return x, sr
 
     def reset_states(self, batch_size=1):
-        self._state = torch.zeros((2, batch_size, 128)).float()
-        self._context = torch.zeros(0)
+        self._state = np.zeros((2, batch_size, 128), dtype=np.float32)
+        self._context = np.zeros(0, dtype=np.float32)
         self._last_sr = 0
         self._last_batch_size = 0
 
@@ -106,14 +117,12 @@ class OnnxWrapper():
             self.reset_states(batch_size)
 
         if not len(self._context):
-            self._context = torch.zeros(batch_size, context_size)
+            self._context = np.zeros((batch_size, context_size), dtype=np.float32)
 
-        x = torch.cat([self._context, x], dim=1)
+        x = np.concatenate([self._context, x], axis=1)
         if sr in [8000, 16000]:
-            ort_inputs = {'input': x.numpy(), 'state': self._state.numpy(), 'sr': np.array(sr, dtype='int64')}
-            ort_outs = self.session.run(None, ort_inputs)
-            out, state = ort_outs
-            self._state = torch.from_numpy(state)
+            ort_inputs = {'input': x, 'state': self._state, 'sr': np.array(sr, dtype='int64')}
+            out, self._state = self.session.run(None, ort_inputs)
         else:
             raise ValueError(f"Unsupported sampling rate {sr}. Supported: {self.sample_rates} (with sample sizes 256 for 8000, 512 for 16000)")
 
@@ -121,7 +130,6 @@ class OnnxWrapper():
         self._last_sr = sr
         self._last_batch_size = batch_size
 
-        out = torch.from_numpy(out)
         return out
 
 
@@ -180,9 +188,7 @@ def load_jit_vad(model_path: str = None):
     else:
         model_path = Path(model_path)
 
-    model = init_jit_model(str(model_path))
-
-    return model
+    return JitModel(str(model_path))
 
 
 class VADIterator:
@@ -239,10 +245,9 @@ class VADIterator:
         self.temp_end = 0
         self.current_sample = 0
 
-    @torch.no_grad()
     def __call__(self, x, return_seconds=False, time_resolution: int = 1):
         """
-        x: torch.Tensor
+        x: np.ndarray
             audio chunk (see examples in repo)
 
         return_seconds: bool (default - False)
@@ -252,13 +257,8 @@ class VADIterator:
             time resolution of speech coordinates when requested as seconds
         """
 
-        if not torch.is_tensor(x):
-            try:
-                x = torch.Tensor(x)
-            except (ValueError, TypeError, RuntimeError) as exc:
-                raise TypeError("Audio cannot be cast to tensor. Cast it manually") from exc
-
-        window_size_samples = len(x[0]) if x.dim() == 2 else len(x)
+        x = np.asarray(x, dtype=np.float32)
+        window_size_samples = x.shape[-1]
         self.current_sample += window_size_samples
 
         speech_prob = self.model(x, self.sampling_rate).item()
