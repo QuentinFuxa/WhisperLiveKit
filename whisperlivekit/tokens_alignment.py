@@ -2,7 +2,7 @@ import math
 import unicodedata
 from dataclasses import replace
 from time import time
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from whisperlivekit.timed_objects import (
     ASRToken,
@@ -399,6 +399,14 @@ class TokensAlignment:
                 span = cls._word_span([token for token in unit if (token.text or "").strip()])
                 words.append(TimedText(start=span.start, end=span.end, text=text))
         return words
+
+    @classmethod
+    def word_dicts(cls, tokens: Optional[List[ASRToken]], sep: str) -> List[Dict[str, Any]]:
+        """``words()`` as the APIs send them, with times in seconds."""
+        return [
+            {"word": word.text, "start": round(word.start, 2), "end": round(word.end, 2)}
+            for word in cls.words(tokens or [], sep)
+        ]
 
     # Common limits for a subtitle: two rows of 42 characters, 1 to 7 seconds.
     _CUE_MAX_CHARS = 84

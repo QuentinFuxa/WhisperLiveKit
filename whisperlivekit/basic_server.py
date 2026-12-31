@@ -149,12 +149,16 @@ async def websocket_endpoint(websocket: WebSocket):
     session_context = websocket.query_params.get("context", None)
 
     try:
+        from whisperlivekit.deepgram_compat import _parse_bool
+
+        include_words = _parse_bool(websocket.query_params, "words", False)
         audio_processor = AudioProcessor(
             transcription_engine=transcription_engine,
             language=session_language,
             mode=mode,
             target_language=session_target_language,
             context=session_context,
+            words=include_words,
         )
     except ValueError as e:
         # Bad per-session parameters (e.g. a language the backend does not
@@ -191,6 +195,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 transcription_engine.args,
                 transcription_engine.asr,
             ),
+            **({"words": True} if include_words else {}),
         })
         results_generator = await audio_processor.create_tasks()
         websocket_task = asyncio.create_task(
@@ -535,12 +540,7 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             "text": text,
         })
         if real_tokens:
-            for word in TokensAlignment.words(real_tokens, sep):
-                words.append({
-                    "word": word.text,
-                    "start": round(word.start, 2),
-                    "end": round(word.end, 2),
-                })
+            words.extend(TokensAlignment.word_dicts(real_tokens, sep))
         else:
             # Fallback: interpolate word timestamps from segment boundaries
             seg_words = text.split()

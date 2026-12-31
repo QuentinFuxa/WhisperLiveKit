@@ -250,8 +250,12 @@ class Segment(TimedText):
         """True when this segment represents a silence gap."""
         return self.speaker == -2
 
-    def to_dict(self) -> Dict[str, Any]:
-        """Serialize the segment for frontend consumption."""
+    def to_dict(self, word_sep: Optional[str] = None) -> Dict[str, Any]:
+        """Serialize the segment for frontend consumption.
+
+        ``word_sep`` is the separator of the backend's tokens
+        (``AudioProcessor.sep``). When given, speech lines carry their words.
+        """
         _dict: Dict[str, Any] = {
             'speaker': int(self.speaker) if self.speaker != -1 else 1,
             'text': self.text,
@@ -262,6 +266,10 @@ class Segment(TimedText):
             _dict['translation'] = self.translation
         if self.detected_language:
             _dict['detected_language'] = self.detected_language
+        if word_sep is not None and not self.is_silence():
+            from whisperlivekit.tokens_alignment import TokensAlignment
+
+            _dict['words'] = TokensAlignment.word_dicts(self.tokens, word_sep)
         return _dict
 
 
@@ -289,12 +297,14 @@ class FrontData():
     remaining_time_transcription_policy: float = 0.
     remaining_time_diarization: float = 0.
     translation_error: str = ''
+    # Separator of the backend's tokens, set when the session asked for words.
+    word_sep: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the front-end data payload."""
         _dict: Dict[str, Any] = {
             'status': self.status,
-            'lines': [line.to_dict() for line in self.lines if (line.text or line.speaker == -2)],
+            'lines': [line.to_dict(self.word_sep) for line in self.lines if (line.text or line.speaker == -2)],
             'buffer_transcription': self.buffer_transcription,
             'buffer_diarization': self.buffer_diarization,
             'buffer_translation': self.buffer_translation,
