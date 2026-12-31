@@ -1,6 +1,7 @@
 """Regression tests for coalescing drains at stream boundaries."""
 
 import asyncio
+import re
 from time import time
 from types import SimpleNamespace
 
@@ -510,3 +511,93 @@ def test_a_filtered_gap_is_trimmed_before_it_can_reset_the_speech_after_it():
     # The last word still waits for a second pass.
     assert [token.text.strip() for token in committed] == ["w1", "w2", "w3", "w18", "w19", "w20", "w21", "w22"]
     assert [token.start for token in committed[3:]] == pytest.approx([17.1, 18.1, 19.1, 20.1, 21.1])
+
+
+class _ScriptedASR:
+    """One scripted word per second, for audio whose samples hold their stream time."""
+
+    confidence_validation = False
+    buffer_trimming_sec = 15
+
+    def __init__(self, script, *, sep="", buffer_trimming="sentence", tokenizer=None):
+        self.script, self.sep = script, sep
+        self.buffer_trimming, self.tokenizer = buffer_trimming, tokenizer
+        self.passes = 0
+
+    def transcribe(self, audio, init_prompt=""):
+        self.passes += 1
+        return audio
+
+    def ts_words(self, audio):
+        first, last = audio[0], audio[-1]
+        lead = " " if self.sep == "" else ""
+        return [
+            ASRToken(number + .1 - first, number + .9 - first, lead + word.replace("?", str(self.passes)))
+            for number, word in enumerate(self.script)
+            if word and first <= number + .1 and number + .9 <= last
+        ]
+
+    def segments_end_ts(self, audio):
+        return []
+
+
+def _split_like_moses(text):
+    """Moses collapses repeated spaces and splits after a final period."""
+    if not isinstance(text, list):
+        raise AssertionError("expects a list")
+    return re.findall(r"[^.]+\.|[^.]+$", " ".join(text[0].split()))
+
+
+def _stream_script(asr):
+    """Feed the script a second at a time and return the words, checking the clock."""
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+
+    processor = OnlineASRProcessor(asr)
+    words = []
+    for number in range(len(asr.script)):
+        processor.insert_audio_chunk(number + np.arange(16000, dtype=np.float32) / 16000)
+        words += processor.process_iter()[0]
+        assert processor.get_audio_buffer_end_time() == pytest.approx(number + 1, abs=.01)
+        assert len(processor.audio_buffer) <= 17 * 16000
+    return words + processor.finish()[0]
+
+
+@pytest.mark.parametrize("sep", ["", " "], ids=["spaces in tokens", "bare tokens"])
+@pytest.mark.parametrize("sentence_lengths", [[12] * 10, [5, 60, 5, 5]], ids=["short", "one long"])
+def test_sentence_trimming_keeps_every_word(sep, sentence_lengths):
+    script = []
+    for length in sentence_lengths:
+        script += [f"w{len(script) + i}" for i in range(length)]
+        script[-1] += "."
+
+    words = _stream_script(_ScriptedASR(script, sep=sep, tokenizer=_split_like_moses))
+
+    assert [word.text.strip() for word in words] == script
+    assert [word.start for word in words] == pytest.approx([i + .1 for i in range(len(script))], abs=.01)
+
+
+@pytest.mark.parametrize("lead", [" ", ""], ids=["spaces in tokens", "bare tokens"])
+def test_sentences_end_at_their_own_last_token(lead):
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+
+    processor = OnlineASRProcessor(_ScriptedASR([], tokenizer=_split_like_moses))
+    words = "We waited by the old crane and counted the lights. Three of them were missing.".split()
+    tokens = [ASRToken(i, i + 1, lead + word) for i, word in enumerate(words)]
+
+    sentences = processor.words_to_sentences(tokens)
+
+    assert [(sentence.start, sentence.end) for sentence in sentences] == [(0, 10), (10, 15)]
+
+
+def test_segment_trimming_after_a_filtered_gap_does_not_go_back():
+    """No hypothesis is confirmed for 15 s after a gap that was already trimmed.
+
+    The reset that follows drops the unconfirmed text; the stream clock must hold.
+    """
+    script = ["one", "two", "three"] + [""] * 7 + ["noise?"] * 15 + ["four", "five", "six"]
+    asr = _ScriptedASR(script, buffer_trimming="segment")
+    asr.transcribe_kargs = {"vad_filter": True}
+
+    words = [word.text.strip() for word in _stream_script(asr)]
+
+    assert words[:3] == ["one", "two", "three"]

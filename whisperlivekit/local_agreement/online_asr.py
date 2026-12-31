@@ -298,9 +298,11 @@ class OnlineASRProcessor:
             while len(sentences) > 2:
                 sentences.pop(0)
             chunk_time = sentences[-2].end
-            logger.debug(f"--- Sentence chunked at {chunk_time:.2f}")
-            self.chunk_at(chunk_time)
-            chunk_done = True
+            # The last complete sentence can already be out of the buffer.
+            if chunk_time > self.buffer_time_offset:
+                logger.debug(f"--- Sentence chunked at {chunk_time:.2f}")
+                self.chunk_at(chunk_time)
+                chunk_done = True
 
         if not chunk_done and buffer_duration > self.buffer_trimming_sec:
             last_committed_time = self.committed[-1].end
@@ -349,6 +351,8 @@ class OnlineASRProcessor:
         """
         Trim both the hypothesis and audio buffer at the given time.
         """
+        if time <= self.buffer_time_offset:
+            return  # a negative cut would keep only the newest audio and turn the clock back
         logger.debug(f"Chunking at {time:.2f}s")
         logger.debug(
             f"Audio buffer length before chunking: {len(self.audio_buffer)/self.SAMPLING_RATE:.2f}s"
@@ -390,11 +394,13 @@ class OnlineASRProcessor:
             if not sent_text:
                 continue
             sent_tokens = []
-            accumulated = ""
-            # Accumulate tokens until roughly matching the length of the sentence text.
-            while token_index < len(tokens) and len(accumulated) < len(sent_text):
+            # Accumulate tokens until matching the length of the sentence text. Spaces
+            # don't count: tokens may carry their own, and tokenizers collapse them.
+            sent_len = len("".join(sent_text.split()))
+            accumulated = 0
+            while token_index < len(tokens) and accumulated < sent_len:
                 token = tokens[token_index]
-                accumulated = (accumulated + " " + token.text).strip() if accumulated else token.text
+                accumulated += len("".join(token.text.split()))
                 sent_tokens.append(token)
                 token_index += 1
             if sent_tokens:
