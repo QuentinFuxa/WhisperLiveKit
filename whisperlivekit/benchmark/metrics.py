@@ -46,6 +46,8 @@ class SampleResult:
     timing_monotonic: bool = True
     hypothesis: str = ""
     reference: str = ""
+    # Words (characters for Chinese and Japanese) transcribed from audio without speech.
+    invented_words: Optional[int] = None
     # Translation half of an audio-to-translation run; empty without a target language.
     target_language: str = ""
     translation: str = ""
@@ -121,6 +123,31 @@ class BenchmarkReport:
         return errors / chars if chars else None
 
     @property
+    def invented_words(self) -> Optional[int]:
+        values = [r.invented_words for r in self.successful_results if r.invented_words is not None]
+        return sum(values) if values else None
+
+    @property
+    def by_category(self) -> Dict[str, Dict[str, Any]]:
+        """Edit counts per language and category, so one weak scenario stays visible."""
+        groups: Dict[str, Dict[str, Any]] = {}
+        for r in self.successful_results:
+            group = groups.setdefault(f"{r.language}/{r.category}", {
+                "n_rows": 0, "reference_units": 0, "substitutions": 0, "insertions": 0,
+                "deletions": 0, "invented_words": None})
+            group["n_rows"] += 1
+            if r.invented_words is not None:
+                group["invented_words"] = (group["invented_words"] or 0) + r.invented_words
+            details = r.wer_details or r.cer_details
+            group["reference_units"] += details.get("ref_words", details.get("ref_chars", 0))
+            for key in ("substitutions", "insertions", "deletions"):
+                group[key] += details.get(key, 0)
+        for group in groups.values():
+            errors = group["substitutions"] + group["insertions"] + group["deletions"]
+            group["error_rate"] = errors / group["reference_units"] if group["reference_units"] else None
+        return groups
+
+    @property
     def overall_rtf(self) -> Optional[float]:
         return self.total_processing_s / self.total_audio_s if self.total_audio_s else None
 
@@ -185,7 +212,7 @@ class BenchmarkReport:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            "benchmark_version": "3.3",
+            "benchmark_version": "3.4",
             "timestamp": self.timestamp,
             "system_info": self.system_info,
             "config": {"asr": describe_asr_config(self.backend, self.model_size),
@@ -203,6 +230,8 @@ class BenchmarkReport:
                 "rss_peak_bytes": "largest process RSS sampled every 50 ms, including startup; not an exact high-water mark",
                 "mlx_peak_bytes": "MLX allocator peak since per-sample reset; separate from RSS, do not add them",
                 "quality": "NFC, lowercase, punctuation-normalized WER preserving attached combining marks, with ASCII apostrophes and U+2019 kept as ASCII apostrophes only inside words; Chinese uses CER with whitespace removed",
+                "invented_words": "words, or characters for Chinese and Japanese, transcribed from nonspeech samples",
+                "by_category": "edit counts per language/category; reference_units are words, or characters where CER applies",
                 "chrf": "per-row chrF: sacrebleu's CHRF(char_order=6, word_order=0, beta=2) for the translation against the same sentence_id's reference in the target language, whitespace removed and case and punctuation kept; a reference with an empty translation is a 0% measurement, and null means the row was not scored at all (no reference for the target language, or the row already speaks it)",
                 "corpus_chrf_by_pair": "the report's chrF, keyed by source->target language: character n-gram counts summed over that pair's scored rows, scored once as sacrebleu scores a corpus; n_rows counts the rows that entered, n_unscored the rows with that target language that contributed nothing",
                 "avg_chrf": "unweighted mean of the per-row chrf values, kept for inspection only; it overweights short rows and mixes source languages, and is not corpus chrF",
@@ -225,6 +254,8 @@ class BenchmarkReport:
                 "avg_wer": self.avg_wer,
                 "weighted_wer": self.weighted_wer,
                 "weighted_cer": self.weighted_cer,
+                "invented_words": self.invented_words,
+                "by_category": self.by_category,
                 "corpus_chrf_by_pair": self.corpus_chrf_by_pair,
                 "avg_chrf": self.avg_chrf,
                 "first_translation_p95_s": self.percentile("first_translation_time_s"),
@@ -312,6 +343,11 @@ def get_system_info() -> Dict[str, Any]:
         except PackageNotFoundError:
             pass
     info["backend_versions"] = versions
+    import os
+    library = Path(os.environ.get("WLK_TINYASR_LIB", ""))
+    if library.is_file():
+        import hashlib
+        info["tinyasr_library_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
     return info
 
 

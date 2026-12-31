@@ -70,6 +70,27 @@ control rather than enabling FunASR's internal VAD. This compatibility contract
 does not cover arbitrary FunASR models. SenseVoiceSmall is distributed under
 its [model license](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE).
 
+## TinyASR (experimental)
+
+[TinyASR](https://github.com/dkaraush/tinyasr) is Telegram's int4 streaming recognizer: one pack of
+30 to 40 MB per language group, on CPU. It has no Python package, so build its shared library first
+(Rust, no dependencies):
+
+```bash
+git clone --depth 1 https://github.com/dkaraush/tinyasr
+cd tinyasr && cargo rustc --release --features c-api --crate-type cdylib
+export WLK_TINYASR_LIB=$PWD/target/release/libtinyasr.dylib   # .so on Linux
+wlk --backend tinyasr --language en
+```
+
+The pack for the language downloads on first use from a pinned revision. An explicit `--language` is
+required. `--model` has no effect.
+
+TinyASR decodes the open sentence again every 0.32 s and freezes it only when it ends. WhisperLiveKit
+commits earlier: a word becomes final once the audio extends 1.5 s past it, as AlignAtt does with
+attention frames. `--tinyasr-commit-margin` sets that distance. Lower values commit sooner with more
+errors, and a large value such as `1000` waits for the end of the sentence.
+
 ## Qwen3-ASR streaming (HF Transformers)
 
 `qwen3-streaming` runs Qwen3-ASR through plain HF Transformers with a

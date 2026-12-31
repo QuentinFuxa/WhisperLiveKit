@@ -71,6 +71,7 @@ ASR_BACKENDS = (
     "qwen3-streaming",
     "mlx-qwen3-asr",
     "canary",
+    "tinyasr",
 )
 
 # The MT backends ``TranscriptionEngine`` routes to a path of their own: alignatt
@@ -145,6 +146,9 @@ class WhisperLiveKitConfig:
     mlx_llm_mt_simul_mass_threshold: float = 0.5
     mlx_llm_mt_simul_soft_max_s: float = 4.0
     mlx_llm_mt_simul_hard_max_s: float = 20.0
+
+    # Audio a word needs after it before the tinyasr backend commits it (seconds).
+    tinyasr_commit_margin: float = 1.5
 
     # mlx-qwen3-asr backend (pure-MLX qwen3-asr; coexists with mlx-lm on transformers 5.x)
     mlx_qwen3_asr_model: str = "Qwen/Qwen3-ASR-0.6B"

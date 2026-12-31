@@ -80,7 +80,7 @@ class BenchmarkRunner:
         self, backend: str = "auto", model_size: str = "base",
         languages: Optional[List[str]] = None, categories: Optional[List[str]] = None,
         quick: bool = False, speed: float = 0, on_progress: Optional[Callable] = None,
-        samples=None, repeats=1, warmup=False, engine_kwargs=None,
+        samples=None, repeats=1, warmup=False, engine_kwargs=None, auto_language=False,
     ):
         if not math.isfinite(speed) or speed < 0:
             raise ValueError("Benchmark speed must be finite and non-negative")
@@ -91,6 +91,7 @@ class BenchmarkRunner:
         self.quick, self.speed, self.on_progress = quick, speed, on_progress
         self.samples, self.repeats, self.warmup = samples, repeats, warmup
         self.engine_kwargs = engine_kwargs or {}
+        self.auto_language = auto_language
         from whisperlivekit.config import WhisperLiveKitConfig
         unknown = self.engine_kwargs.keys() - {field.name for field in fields(WhisperLiveKitConfig)}
         if unknown:
@@ -161,7 +162,7 @@ class BenchmarkRunner:
             result.status = "skipped"
             result.error = f"Language {sample.language} unsupported by benchmark backend {self.backend}"
             return result
-        kwargs = {**harness_kwargs, "lan": sample.language}
+        kwargs = {**harness_kwargs, "lan": "auto" if self.auto_language else sample.language}
         feed_started = None
         # The text each line currently shows, and the moment it took that text:
         # a line whose translation is revised later has to time the text the row
@@ -267,8 +268,12 @@ class BenchmarkRunner:
                     # the pair's corpus score. A row with no reference for the
                     # target language is not scored at all.
                     result.chrf = compute_chrf(result.translation_reference, result.translation)
+            by_character = sample.language in {"zh", "cmn", "ja", "yue"}
+            if sample.category == "nonspeech":
+                invented = normalize_text(result.hypothesis).split()
+                result.invented_words = len("".join(invented)) if by_character else len(invented)
             if sample.reference.strip():
-                if sample.language in {"zh", "cmn", "ja", "yue"}:
+                if by_character:
                     ref = " ".join("".join(normalize_text(sample.reference).split()))
                     hyp = " ".join("".join(normalize_text(result.hypothesis).split()))
                     scores = compute_wer(ref, hyp)
