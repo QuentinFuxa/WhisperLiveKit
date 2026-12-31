@@ -476,7 +476,7 @@ Install the test extra with `pip install 'whisperlivekit[test]'` to download tes
 
 ### `wlk diagnose`
 
-Run pipeline diagnostics on an audio file. Feeds audio through the full pipeline while probing internal backend state at regular intervals. Produces a timeline, flags anomalies, and prints health checks.
+Run pipeline diagnostics on an audio file. Feeds audio through the full pipeline while probing internal backend state at regular intervals. Produces a timeline, flags anomalies, and prints health checks. The real-time factor (RTF) divides elapsed time from the start of playback through the final flush by the audio duration. It includes playback delays and excludes model loading.
 
 ```bash
 wlk diagnose audio.wav                        # Diagnose with default backend

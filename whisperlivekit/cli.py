@@ -1887,14 +1887,14 @@ async def _diagnose_main(parsed):
         out.write("  Audio feeding complete. Draining pipeline...\n")
         out.flush()
 
-        await h.drain(3.0)
+        result = await h.finish(timeout=60)
+        t_total = time_module.perf_counter() - t_start
 
         # One more probe after drain
         backend_state = _probe_backend_state(processor)
         pipeline_state = _probe_pipeline_state(processor)
         probe_idx += 1
-        elapsed = time_module.perf_counter() - t_start
-        out.write(f"  [{probe_idx:3d}] wall={elapsed:5.1f}s  audio={h._audio_position:5.1f}s  (post-drain)\n")
+        out.write(f"  [{probe_idx:3d}] wall={t_total:5.1f}s  audio={h._audio_position:5.1f}s  (post-drain)\n")
 
         bt = backend_state.get("backend_type", "?")
         if bt == "voxtral-hf-streaming":
@@ -1903,9 +1903,6 @@ async def _diagnose_main(parsed):
                 f" words={backend_state.get('n_committed_words', 0)}"
                 f" accumulated_text_len={len(backend_state.get('accumulated_text', ''))}\n"
             )
-
-        result = await h.finish(timeout=60)
-        t_total = time_module.perf_counter() - t_start
 
     # === Summary ===
     out.write(f"\n  {'━' * 70}\n")
