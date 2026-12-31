@@ -269,7 +269,8 @@ def session_language(raw: Any, languages: list[str], *, keep_region: bool) -> Op
     if value.lower() == "auto":
         return "auto"
     primary = value.split("-", 1)[0].lower()
-    if primary not in languages and value.lower() not in languages:
+    supported = {language.replace("_", "-").lower() for language in languages}
+    if primary not in supported and value.lower() not in supported:
         raise ValueError(f"Language {raw!r} is not supported by this server.")
     return value if keep_region and "-" in value else primary
 

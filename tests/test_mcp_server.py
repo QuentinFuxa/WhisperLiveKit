@@ -239,11 +239,11 @@ async def test_transcribe_file_formats(tmp_path, fmt):
             {"word": "line", "start": 2.5, "end": 3.0},
         ]
     elif fmt == "srt":
-        assert out.splitlines()[:3] == ["1", "00:00:00,000 --> 00:00:01,000", " Hello world."]
-        assert "2\n00:00:02,000 --> 00:00:03,000\n Second line" in out
+        assert out.splitlines()[:3] == ["1", "00:00:00,000 --> 00:00:01,000", "Hello world."]
+        assert "2\n00:00:02,000 --> 00:00:03,000\nSecond line" in out
     else:
         assert out.startswith("WEBVTT\n")
-        assert "00:00:02.000 --> 00:00:03.000\n Second line" in out
+        assert "00:00:02.000 --> 00:00:03.000\nSecond line" in out
 
 
 @pytest.mark.parametrize(

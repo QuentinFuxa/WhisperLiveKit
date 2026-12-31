@@ -19,6 +19,7 @@ import logging
 import os
 import platform
 import sys
+from itertools import zip_longest
 
 from whisperlivekit.config import ASR_BACKENDS, COHERE_FILES, COHERE_MODELS, TRANSLATION_BACKENDS
 from whisperlivekit.timed_objects import format_subtitle_timestamp as _subtitle_timestamp
@@ -109,6 +110,15 @@ BACKENDS = [
         "policy": "localagreement",
         "streaming": "chunk",
         "devices": ["cpu", "cuda"],
+    },
+    {
+        "id": "tinyasr",
+        "name": "TinyASR (experimental)",
+        "module": "whisperlivekit.asr_tinyasr",
+        "install": "build the TinyASR library and set WLK_TINYASR_LIB (see docs/backends.md)",
+        "description": "Telegram's int4 streaming models, 30-40 MB per language group",
+        "streaming": "native",
+        "devices": ["cpu"],
     },
     {
         "id": "voxtral-mlx",
@@ -358,6 +368,8 @@ def _model_supported_on_platform(model: dict) -> bool:
 
 
 def _is_installed(backend: dict) -> bool:
+    if backend["id"] == "tinyasr":
+        return os.path.isfile(os.environ.get("WLK_TINYASR_LIB", ""))
     return _module_available(backend["module"])
 
 
@@ -1022,30 +1034,26 @@ def _format_verbose_json_result(result, duration: float, language: str) -> dict:
 def _format_subtitle(result, fmt: str, duration: float = 0.0) -> str:
     """Format result as SRT or VTT subtitles."""
     from whisperlivekit.test_harness import _parse_time
+    from whisperlivekit.tokens_alignment import TokensAlignment
 
     lines_out = []
     if fmt == "vtt":
         lines_out.append("WEBVTT\n")
 
     idx = 0
-    for line in result.lines:
+    for line, tokens in zip_longest(result.lines, result.line_tokens):
         if line.get("speaker") == -2 or not line.get("text"):
             continue
-        idx += 1
-        start = line.get("start", "0:00:00")
-        end = line.get("end", "0:00:00")
+        start_s = _parse_time(line.get("start", "0:00:00"))
+        end_s = _parse_time(line.get("end", "0:00:00"))
 
-        start_s = _parse_time(start)
-        end_s = _parse_time(end)
-
-        start_ts = _subtitle_timestamp(start_s, fmt)
-        end_ts = _subtitle_timestamp(end_s, fmt)
-
-        if fmt == "srt":
-            lines_out.append(str(idx))
-        lines_out.append(f"{start_ts} --> {end_ts}")
-        lines_out.append(line["text"])
-        lines_out.append("")
+        for cue in TokensAlignment.subtitle_cues(start_s, end_s, line["text"], tokens):
+            idx += 1
+            if fmt == "srt":
+                lines_out.append(str(idx))
+            lines_out.append(f"{_subtitle_timestamp(cue.start, fmt)} --> {_subtitle_timestamp(cue.end, fmt)}")
+            lines_out.append(cue.text)
+            lines_out.append("")
 
     tail = _unattributed_segment(result, duration)
     # As in verbose_json, a short file may end with text but no finalized lines.
@@ -1095,6 +1103,10 @@ def cmd_bench(args: list):
                         help="Comma-separated categories: clean,noisy,multilingual,meeting")
     parser.add_argument("--manifest", help="Fixed corpus manifest (audio must already be cached)")
     parser.add_argument("--continuous", action="store_true", help="Use the manifest's continuous streams")
+    parser.add_argument("--auto-language", action="store_true",
+                        help="Let the backend detect the language instead of giving it each sample's")
+    parser.add_argument("--compare", nargs="+", metavar="REPORT",
+                        help="Compare JSON reports with the first one, without running a benchmark")
     parser.add_argument("--repeats", type=int, default=1, help="Measured passes over each sample")
     parser.add_argument("--warmup", action="store_true", help="Record a separate startup/warmup sample per language")
     parser.add_argument("--config", help="Path to a JSON file of additional engine options, including pinned model paths")
@@ -1117,6 +1129,16 @@ def cmd_bench(args: list):
                         help="Show detailed logs")
 
     parsed = parser.parse_args(args)
+
+    if parsed.compare:
+        if len(parsed.compare) < 2:
+            parser.error("--compare needs at least two reports")
+        from whisperlivekit.benchmark.compare import print_comparison
+        try:
+            print_comparison(parsed.compare)
+        except ValueError as exc:
+            parser.error(str(exc))
+        return
 
     engine_kwargs = json.loads(Path(parsed.config).read_text()) if parsed.config else {}
     # Explicit flags win over the same key in --config.
@@ -1187,7 +1209,7 @@ async def _run_bench_new(parsed, languages, categories, engine_kwargs):
         on_progress=on_progress,
         samples=load_manifest(parsed.manifest, continuous=parsed.continuous) if parsed.manifest else None,
         repeats=parsed.repeats, warmup=parsed.warmup,
-        engine_kwargs=engine_kwargs or None,
+        engine_kwargs=engine_kwargs or None, auto_language=parsed.auto_language,
     )
 
     print("\n  Downloading benchmark samples (cached after first run)...",
@@ -1887,14 +1909,14 @@ async def _diagnose_main(parsed):
         out.write("  Audio feeding complete. Draining pipeline...\n")
         out.flush()
 
-        await h.drain(3.0)
+        result = await h.finish(timeout=60)
+        t_total = time_module.perf_counter() - t_start
 
         # One more probe after drain
         backend_state = _probe_backend_state(processor)
         pipeline_state = _probe_pipeline_state(processor)
         probe_idx += 1
-        elapsed = time_module.perf_counter() - t_start
-        out.write(f"  [{probe_idx:3d}] wall={elapsed:5.1f}s  audio={h._audio_position:5.1f}s  (post-drain)\n")
+        out.write(f"  [{probe_idx:3d}] wall={t_total:5.1f}s  audio={h._audio_position:5.1f}s  (post-drain)\n")
 
         bt = backend_state.get("backend_type", "?")
         if bt == "voxtral-hf-streaming":
@@ -1903,9 +1925,6 @@ async def _diagnose_main(parsed):
                 f" words={backend_state.get('n_committed_words', 0)}"
                 f" accumulated_text_len={len(backend_state.get('accumulated_text', ''))}\n"
             )
-
-        result = await h.finish(timeout=60)
-        t_total = time_module.perf_counter() - t_start
 
     # === Summary ===
     out.write(f"\n  {'━' * 70}\n")

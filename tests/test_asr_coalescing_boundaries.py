@@ -1,6 +1,7 @@
 """Regression tests for coalescing drains at stream boundaries."""
 
 import asyncio
+import re
 from time import time
 from types import SimpleNamespace
 
@@ -289,6 +290,93 @@ def test_local_agreement_new_speaker_returns_tokens_and_position():
     assert processor.get_buffer().text == ""
 
 
+def _agreement_on_faster_whisper(temperatures=(0.0,)):
+    """LocalAgreement on the real Faster-Whisper adapter with a scripted model."""
+    from whisperlivekit.local_agreement.backends import FasterWhisperASR
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+
+    class Model:
+        n_decoded = 0
+
+        def transcribe(self, audio, **kwargs):
+            # One word per 0.2 s of audio, one segment per temperature.
+            self.n_decoded += 1
+            words = [
+                SimpleNamespace(
+                    start=i * 0.2, end=(i + 1) * 0.2, word=f" w{i}", probability=1.0
+                )
+                for i in range(len(audio) // 3_200)
+            ]
+            return iter(
+                SimpleNamespace(
+                    words=words if i == 0 else [],
+                    end=words[-1].end,
+                    no_speech_prob=0.0,
+                    temperature=temperature,
+                )
+                for i, temperature in enumerate(temperatures)
+            ), None
+
+    asr = object.__new__(FasterWhisperASR)
+    asr.model = Model()
+    asr.original_language = "en"
+    asr.transcribe_kargs = {}
+    asr.tokenizer = None
+    asr.confidence_validation = False
+    asr.buffer_trimming = "segment"
+    asr.buffer_trimming_sec = 15.0
+    return OnlineASRProcessor(asr), asr.model
+
+
+def test_local_agreement_pause_confirms_words_without_decoding_again():
+    processor, model = _agreement_on_faster_whisper()
+
+    # Two utterances, so that the second pause cannot use the first result.
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    assert processor.process_iter()[0] == []
+    first, processed_upto = processor.start_silence()
+    assert [token.text for token in first] == [" w0"]
+    assert processed_upto == pytest.approx(0.2)
+    assert model.n_decoded == 1
+
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    assert processor.process_iter()[0] == []
+    second, processed_upto = processor.start_silence()
+    assert [(token.text, token.start) for token in second] == [
+        (" w1", pytest.approx(0.2))
+    ]
+    assert processed_upto == pytest.approx(0.4)
+    assert model.n_decoded == 2
+
+
+@pytest.mark.parametrize("change", ["audio", "prompt"])
+def test_local_agreement_pause_decodes_a_changed_input(change):
+    processor, model = _agreement_on_faster_whisper()
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    processor.process_iter()
+
+    if change == "audio":
+        # As long as before, with the same prompt.
+        processor.audio_buffer = np.ones(3_200, dtype=np.float32)
+    else:
+        # Words that ended before the buffer are its prompt.
+        processor.committed = [ASRToken(-1.0, -0.5, " earlier")]
+    processor.start_silence()
+
+    assert model.n_decoded == 2
+
+
+@pytest.mark.parametrize("temperatures", [(0.4,), (0.0, 0.4), ()])
+def test_local_agreement_pause_decodes_an_unrepeatable_result_again(temperatures):
+    processor, model = _agreement_on_faster_whisper(temperatures)
+
+    processor.insert_audio_chunk(np.zeros(3_200, dtype=np.float32))
+    processor.process_iter()
+    processor.start_silence()
+
+    assert model.n_decoded == 2
+
+
 def test_local_agreement_flush_commits_the_unagreed_tail_and_restarts():
     from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
 
@@ -370,7 +458,7 @@ def test_simulstreaming_new_speaker_returns_tokens_and_position():
 
     token = ASRToken(0.0, 2.5, "tail")
     processor = object.__new__(SimulStreamingOnlineProcessor)
-    processor.asr = SimpleNamespace(use_full_mlx=True)
+    processor.asr = SimpleNamespace()
     processor.process_iter = lambda is_last=False: ([token], 2.5)
     processor.model = FakeModel()
     processor._last_committed_end = 0.0
@@ -474,6 +562,62 @@ def test_voxtral_mlx_new_speaker_returns_boundary_result():
     )
 
 
+@pytest.mark.parametrize("language", ["uk", "ja", "ko", "lb"])
+def test_sentence_trimming_with_the_wtp_splitter(monkeypatch, language):
+    """These languages have no Moses splitter. Each pass splits only what is still buffered."""
+    import sys
+
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+    from whisperlivekit.local_agreement.whisper_online import create_tokenizer
+
+    texts = []
+
+    class WtP:
+        def __init__(self, model):
+            pass
+
+        def split(self, text, lang_code=None):
+            assert isinstance(text, str)
+            assert lang_code == (None if language == "lb" else language)
+            texts.append(text)
+            return text.replace(". ", ".\n").splitlines()
+
+    monkeypatch.setitem(sys.modules, "wtpsplit", SimpleNamespace(WtP=WtP))
+
+    class ASR:
+        """One word per second, five to a sentence; samples hold their stream time."""
+
+        sep = " "
+        confidence_validation = False
+        buffer_trimming = "sentence"
+        buffer_trimming_sec = 15
+        tokenizer = staticmethod(create_tokenizer(language))
+
+        def transcribe(self, audio, init_prompt=""):
+            return audio
+
+        def ts_words(self, audio):
+            return [
+                ASRToken(n + .1 - audio[0], n + .9 - audio[0], f"w{n}" + "." * (n % 5 == 4))
+                for n in range(60)
+                if audio[0] <= n + .1 and n + .9 <= audio[-1]
+            ]
+
+        def segments_end_ts(self, audio):
+            return []
+
+    processor = OnlineASRProcessor(ASR())
+    words = []
+    for n in range(60):
+        processor.insert_audio_chunk(n + np.arange(16000, dtype=np.float32) / 16000)
+        words += processor.process_iter()[0]
+        assert processor.get_audio_buffer_end_time() == pytest.approx(n + 1, abs=.01)
+    words += processor.finish()[0]
+
+    assert [word.text.rstrip(".") for word in words] == [f"w{n}" for n in range(60)]
+    assert texts and max(len(text.split()) for text in texts) <= 16
+
+
 def test_a_filtered_gap_is_trimmed_before_it_can_reset_the_speech_after_it():
     """With --no-vac, the faster-whisper filter returns nothing for a pause. Without
     trimming, the 15 s without output end as speech resumes and drop its first word."""
@@ -510,3 +654,93 @@ def test_a_filtered_gap_is_trimmed_before_it_can_reset_the_speech_after_it():
     # The last word still waits for a second pass.
     assert [token.text.strip() for token in committed] == ["w1", "w2", "w3", "w18", "w19", "w20", "w21", "w22"]
     assert [token.start for token in committed[3:]] == pytest.approx([17.1, 18.1, 19.1, 20.1, 21.1])
+
+
+class _ScriptedASR:
+    """One scripted word per second, for audio whose samples hold their stream time."""
+
+    confidence_validation = False
+    buffer_trimming_sec = 15
+
+    def __init__(self, script, *, sep="", buffer_trimming="sentence", tokenizer=None):
+        self.script, self.sep = script, sep
+        self.buffer_trimming, self.tokenizer = buffer_trimming, tokenizer
+        self.passes = 0
+
+    def transcribe(self, audio, init_prompt=""):
+        self.passes += 1
+        return audio
+
+    def ts_words(self, audio):
+        first, last = audio[0], audio[-1]
+        lead = " " if self.sep == "" else ""
+        return [
+            ASRToken(number + .1 - first, number + .9 - first, lead + word.replace("?", str(self.passes)))
+            for number, word in enumerate(self.script)
+            if word and first <= number + .1 and number + .9 <= last
+        ]
+
+    def segments_end_ts(self, audio):
+        return []
+
+
+def _split_like_moses(text):
+    """Moses collapses repeated spaces and splits after a final period."""
+    if not isinstance(text, list):
+        raise AssertionError("expects a list")
+    return re.findall(r"[^.]+\.|[^.]+$", " ".join(text[0].split()))
+
+
+def _stream_script(asr):
+    """Feed the script a second at a time and return the words, checking the clock."""
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+
+    processor = OnlineASRProcessor(asr)
+    words = []
+    for number in range(len(asr.script)):
+        processor.insert_audio_chunk(number + np.arange(16000, dtype=np.float32) / 16000)
+        words += processor.process_iter()[0]
+        assert processor.get_audio_buffer_end_time() == pytest.approx(number + 1, abs=.01)
+        assert len(processor.audio_buffer) <= 17 * 16000
+    return words + processor.finish()[0]
+
+
+@pytest.mark.parametrize("sep", ["", " "], ids=["spaces in tokens", "bare tokens"])
+@pytest.mark.parametrize("sentence_lengths", [[12] * 10, [5, 60, 5, 5]], ids=["short", "one long"])
+def test_sentence_trimming_keeps_every_word(sep, sentence_lengths):
+    script = []
+    for length in sentence_lengths:
+        script += [f"w{len(script) + i}" for i in range(length)]
+        script[-1] += "."
+
+    words = _stream_script(_ScriptedASR(script, sep=sep, tokenizer=_split_like_moses))
+
+    assert [word.text.strip() for word in words] == script
+    assert [word.start for word in words] == pytest.approx([i + .1 for i in range(len(script))], abs=.01)
+
+
+@pytest.mark.parametrize("lead", [" ", ""], ids=["spaces in tokens", "bare tokens"])
+def test_sentences_end_at_their_own_last_token(lead):
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+
+    processor = OnlineASRProcessor(_ScriptedASR([], tokenizer=_split_like_moses))
+    words = "We waited by the old crane and counted the lights. Three of them were missing.".split()
+    tokens = [ASRToken(i, i + 1, lead + word) for i, word in enumerate(words)]
+
+    sentences = processor.words_to_sentences(tokens)
+
+    assert [(sentence.start, sentence.end) for sentence in sentences] == [(0, 10), (10, 15)]
+
+
+def test_segment_trimming_after_a_filtered_gap_does_not_go_back():
+    """No hypothesis is confirmed for 15 s after a gap that was already trimmed.
+
+    The reset that follows drops the unconfirmed text; the stream clock must hold.
+    """
+    script = ["one", "two", "three"] + [""] * 7 + ["noise?"] * 15 + ["four", "five", "six"]
+    asr = _ScriptedASR(script, buffer_trimming="segment")
+    asr.transcribe_kargs = {"vad_filter": True}
+
+    words = [word.text.strip() for word in _stream_script(asr)]
+
+    assert words[:3] == ["one", "two", "three"]

@@ -113,7 +113,8 @@ def test_context_only_proxy_keeps_server_language():
 
 def test_simulstreaming_context_uses_an_isolated_static_config(monkeypatch):
     import whisperlivekit.simul_whisper as simul_module
-    from whisperlivekit.core import SimulStreamingASR, online_factory
+    from whisperlivekit.core import online_factory
+    from whisperlivekit.simul_whisper import SimulStreamingASR
 
     class RecordingSimulASR(_RecordingASR, SimulStreamingASR):
         pass
@@ -128,7 +129,6 @@ def test_simulstreaming_context_uses_an_isolated_static_config(monkeypatch):
         language="en",
         static_init_prompt="global terminology",
     )
-    shared.use_full_mlx = False
     args = SimpleNamespace(
         backend="faster-whisper",
         backend_policy="simulstreaming",

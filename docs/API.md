@@ -94,7 +94,9 @@ made without diarization enabled return HTTP 400 before the audio is processed.
 
 `text`: Plain text response.
 
-`srt` / `vtt`: Subtitle format.
+`srt` / `vtt`: Subtitle format, with one cue per sentence. A cue also ends at a
+pause of more than 2 seconds, and a sentence of more than 84 characters or 7
+seconds is split over several cues.
 
 When no speech is detected, the endpoint still returns the schema selected by
 `response_format`. JSON formats contain empty text and segment or word arrays
@@ -382,7 +384,9 @@ Events follow Wyoming 1.12:
   `supports_transcript_streaming: true` and `requires_external_vad: true` (the
   client decides when the utterance ends).
 - `transcribe` (optional) selects the session language with `language`, like
-  `?language=` on `/asr`. A region tag such as `en-US` is reduced to `en`, and
+  `?language=` on `/asr`. Language tags are matched case-insensitively.
+  Backends such as Nemotron that resolve regions receive the full tag
+  (e.g. `ko-KR`). Other backends receive the primary language (e.g. `ko`).
   `auto` requests detection. A language the backend does not support is
   answered with an `error` event and the connection closes. `name` is ignored.
 - `audio-start`, `audio-chunk`, `audio-stop` carry raw PCM. 16 kHz 16-bit mono
@@ -446,7 +450,7 @@ wlk run voxtral --lan fr --port 9000   # Extra server options passed through
 
 ### `wlk transcribe`
 
-Transcribe audio files offline (no server needed). If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. Otherwise the unstable buffered text is left out.
+Transcribe audio files offline (no server needed). SRT and VTT cues are the same as in the REST API. If a file ends with buffered text but no finalized speech lines, SRT and VTT output use a single cue spanning the file. Otherwise the unstable buffered text is left out.
 
 With `--diarization`, the last words of a file can come after the last audio the diarization covered. They are added at the end of the text. In SRT, VTT and `verbose_json` they are one last cue or segment that runs to the end of the file, with `"speaker": null` in `verbose_json` because the speaker is unknown. A subtitle whose last cue already reaches the end of the file gets them in that cue.
 
@@ -476,7 +480,7 @@ Install the test extra with `pip install 'whisperlivekit[test]'` to download tes
 
 ### `wlk diagnose`
 
-Run pipeline diagnostics on an audio file. Feeds audio through the full pipeline while probing internal backend state at regular intervals. Produces a timeline, flags anomalies, and prints health checks.
+Run pipeline diagnostics on an audio file. Feeds audio through the full pipeline while probing internal backend state at regular intervals. Produces a timeline, flags anomalies, and prints health checks. The real-time factor (RTF) divides elapsed time from the start of playback through the final flush by the audio duration. It includes playback delays and excludes model loading.
 
 ```bash
 wlk diagnose audio.wav                        # Diagnose with default backend
@@ -603,6 +607,7 @@ ws://<host>:<port>/asr
 | `language` | string | _(none)_ | Per-session language override. ISO 639-1 code (e.g. `fr`, `en`) or `"auto"` for automatic detection. When omitted, uses the server-wide language setting. Multiple sessions with different languages work concurrently. |
 | `context` | string | _(none)_ | Terminology, names, or phrase-list text used as decoder context for this session. Maximum 1000 characters. |
 | `mode`     | string | `"full"` | Output mode. `"full"` sends complete state on every update. `"diff"` sends incremental diffs after an initial snapshot. |
+| `words`    | bool   | `false`  | `true` adds the [words and their times](#word-times) to every speech line. A value other than `true` or `false` is refused with close code 4400. |
 
 Example:
 ```
@@ -637,6 +642,10 @@ Sent once, immediately after the connection is accepted.
     "supported": true,
     "maxCharacters": 1000,
     "backend": "faster-whisper"
+  },
+  "vocabulary": {
+    "supported": false,
+    "maxPhrases": 2000
   }
 }
 ```
@@ -647,6 +656,8 @@ Sent once, immediately after the connection is accepted.
 | `useAudioWorklet` | bool   | `true` when the server expects PCM s16le 16kHz mono input (started with `--pcm-input`). `false` when the server expects encoded audio (decoded server-side via FFmpeg). |
 | `mode`            | string | `"full"` or `"diff"`, echoing the requested mode. |
 | `context`         | object | Decoder-context capability for the configured backend. |
+| `words`           | bool   | `true` when the session asked for `words=true`; absent otherwise. |
+| `vocabulary`      | object | Whether the backend takes a [live vocabulary](#live-vocabulary), and how many phrases. |
 
 ### Transcription Update (full mode)
 
@@ -711,6 +722,49 @@ Each element in `lines` has the following shape:
 | `end`               | string | Always      | End timestamp formatted as `H:MM:SS`. |
 | `translation`       | string | Conditional | Present only when translation is enabled and available for this line. |
 | `detected_language` | string | Conditional | Present only when language detection produced a result for this line (e.g. `"en"`). |
+| `words`             | array  | Conditional | Present on speech lines when the session asked for `words=true`. See [Word times](#word-times). |
+
+#### Word times
+
+With `words=true`, every speech line also lists its words, in the shape of the
+REST `verbose_json` format:
+
+```json
+{
+  "speaker": 1,
+  "text": " Hello, plantable seed.",
+  "start": "0:00:00.20",
+  "end": "0:00:02.00",
+  "words": [
+    {"word": "Hello,", "start": 0.2, "end": 0.62},
+    {"word": "plantable", "start": 0.9, "end": 1.52},
+    {"word": "seed.", "start": 1.6, "end": 1.9}
+  ]
+}
+```
+
+- `start` and `end` are seconds from the start of the stream, on the same clock
+  as the line.
+- Punctuation is attached to its word. When the backend times it as a token of
+  its own, it does not count for the times of the word.
+- Entries follow the tokens of the backend. Text written without spaces, such as
+  Chinese or Japanese, gets one entry per token. A backend that commits whole
+  phrases gives one entry per phrase.
+- While a line is still growing, its last word can too: `plant` can become
+  `plantable` in the next update. Replace the words of a line together with the
+  line.
+- Only confirmed text has words. `buffer_transcription` and
+  `buffer_diarization` do not, and silence lines have no `words` field.
+- The times are only as precise as the backend. Whisper and forced aligners
+  place each word. Some backends spread the words evenly over the audio they
+  decoded, and so does the server for a hypothesis that is still unconfirmed when
+  the stream ends. These estimates are not marked. The words are in text order,
+  but neighbours can overlap, and a word can start slightly before the previous
+  one.
+
+Words make a line several times larger, and in full mode every update carries
+all lines again. For long sessions prefer `mode=diff`, which keeps the last 300
+seconds on the server unless `--retention-seconds` says otherwise.
 
 ### Snapshot (diff mode)
 
@@ -804,6 +858,25 @@ Send binary WebSocket frames containing audio data.
 **When `useAudioWorklet` is `false`:**
 - Raw encoded audio bytes (any format FFmpeg can decode: WAV, MP3, FLAC, OGG, etc.).
 - The server pipes these bytes through FFmpeg for decoding.
+
+### Vocabulary
+
+Send a text frame, at any time, with the phrases the user is likely to say next:
+
+```json
+{"type": "vocabulary", "phrases": ["Export as CSV", "Quentin Fuxa", "README.md"]}
+```
+
+The server answers with the number of phrases it kept, and the number it ignored
+because they are longer than 100 characters or have no letter or digit:
+
+```json
+{"type": "vocabulary", "phrases": 3, "ignored": 0}
+```
+
+Each message replaces the previous one; an empty list clears it. See
+[Live Vocabulary](#live-vocabulary). A message the server cannot apply is answered
+with `{"type": "error", "error": "..."}` and the session goes on.
 
 ### End-of-Audio Signal
 
@@ -901,6 +974,44 @@ The `language` query parameter creates an isolated language context for the sess
 - Each WebSocket session can transcribe in a different language.
 - Sessions are thread-safe and do not interfere with each other.
 - Pass `"auto"` to use automatic language detection for the session regardless of the server-wide setting.
+
+## Live Vocabulary
+
+With a Nemotron model (`--backend mlx-audio-asr`), a session can be told which
+phrases to expect: names, product words, or the labels of the page on screen. The
+list can change at every page. Nothing is encoded again: the decoder favors the
+phrases, and words that look like one are compared with it on the audio that is
+already encoded.
+
+Phrases given to every session come from a file, one per line:
+
+```bash
+wlk --backend mlx-audio-asr --asr-model mlx-community/nemotron-labs-unified-asr-0.6b-bf16 \
+  --language en --pcm-input --vocabulary names.txt
+```
+
+A client adds its own with the [`vocabulary` message](#vocabulary), on top of them.
+
+- The new list applies to the audio not transcribed yet. Committed text does not
+  change.
+- Words that a phrase may still correct are sent as `buffer_transcription` first.
+  They are committed about 0.25 s later than without a vocabulary.
+- A phrase is written as listed when speech does not tell its spelling, such as
+  `README.md` or `WhisperLiveKit`. `Settings` keeps the case that the sentence needs.
+- List what is specific to the page. Common words such as "Open" or "Edit" are
+  recognized without help, and hundreds of them make other words a little worse.
+- In Python, call `AudioProcessor.set_vocabulary(phrases)`.
+
+Measured with Nemotron Unified on public recordings, each with its own list:
+
+| Recordings | Listed phrases recognized | WER |
+|---|---|---|
+| [Contextual Earnings-22](https://huggingface.co/datasets/argmaxinc/contextual-earnings22) test split, 772 clips of earnings calls | 47% to 72% | 22.5% to 20.9% |
+| [Talk2AgentBench](https://huggingface.co/datasets/tterumiimurett1/Talk2AgentBench), 351 spoken desktop tasks, phrases from each screen | 65% to 81% | 14.5% to 14.2% |
+| The same tasks with 200 ordinary macOS labels added to each list | 65% to 80% | 14.5% to 14.5% |
+| FLEURS, 137 French sentences, with the proper names of all of them | 69% to 88% | 9.7% to 9.7% |
+
+Replacing a list takes 0.1 ms for 20 phrases and 3 ms for 200, on an M5 MacBook.
 
 ## Per-Session Decoder Context
 

@@ -31,8 +31,10 @@ from __future__ import annotations
 import logging
 import sys
 import unicodedata
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Mapping
 
 import numpy as np
@@ -47,6 +49,14 @@ from whisperlivekit.asr_capabilities import (
     AsrCapabilities,
 )
 from whisperlivekit.timed_objects import ASRToken, Transcript
+from whisperlivekit.vocabulary import (
+    MAX_WORDS,
+    PhraseIndex,
+    PhraseTrie,
+    bare,
+    keeps_its_spelling,
+    piece_trie,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +252,7 @@ class MlxAudioProfile:
             commit_shape=(COMMIT_TOKEN if self.streaming_shape == RNNT
                           else COMMIT_WINDOW),
             resolves_language_region=self.resolves_language_region,
+            takes_vocabulary=self.streaming_shape == RNNT,
         )
 
 
@@ -346,21 +357,15 @@ class MlxAudioASR:
     backend_choice = MLX_AUDIO_BACKEND
 
     def __init__(self, lan="auto", model_id=DEFAULT_MLX_AUDIO_MODEL,
-                 att_context=(56, 6), logfile=sys.stderr):
+                 att_context=None, logfile=sys.stderr):
         self.logfile = logfile
         self.model_id = model_id
         self.profile = profile_for(model_id)
         self.capabilities = self.profile.capabilities()
-        # The transducer's attention context: [left, right] in subsampled frames.
-        # Only the RNNT shape reads it, so only the RNNT shape validates it.
-        self.att_context = list(att_context)
-        if self.profile.streaming_shape == RNNT and (
-            len(self.att_context) != 2 or any(value < 0 for value in self.att_context)
-        ):
-            raise ValueError(
-                'The RNNT profile needs an attention context of two non-negative '
-                'integers'
-            )
+        # The transducer's attention context, in 80 ms encoder frames. None takes the
+        # model's own; the loaded model decides what it means (``_rnnt_context``).
+        self.att_context = att_context
+        self._pieces = self._sentencepiece = None
         _MLX_EXECUTOR.submit(self._load_model, lan).result()
 
     # ---- loading ----
@@ -382,12 +387,34 @@ class MlxAudioASR:
         self.model = load(self.model_id, strict=True)
         self.original_language = profile.language_prompt(language, self.model)
         if profile.streaming_shape == RNNT:
-            # Warm the encoder caches the RNNT loop will keep between pushes.
+            self.att_context = _rnnt_context(self.model, self.att_context)
+            # Compile the encoder before the first session needs it.
             self.model.generate(
                 mx.zeros((8000,), dtype=mx.float32),
                 att_context_size=self.att_context,
                 **profile.generate_kwargs(self.original_language),
             )
+
+    # ---- what a session vocabulary needs of a transducer ----
+    def pieces(self):
+        if self._pieces is None:
+            self._pieces = _model_pieces(self.model)
+        return self._pieces
+
+    def encode_text(self, text):
+        """The pieces the model was trained to write a text with."""
+        if self._sentencepiece is None:
+            import sentencepiece
+
+            self._sentencepiece = sentencepiece.SentencePieceProcessor(
+                model_file=str(self._tokenizer_path()))
+        return self._sentencepiece.encode(text)
+
+    def _tokenizer_path(self):
+        from huggingface_hub import hf_hub_download
+
+        local = Path(self.model_id) / "tokenizer.model"
+        return local if local.exists() else hf_hub_download(self.model_id, "tokenizer.model")
 
     # ---- the windowed shape (LocalAgreement's contract) ----
     def transcribe(self, audio, init_prompt=""):
@@ -452,15 +479,262 @@ class MlxAudioASR:
 # The RNNT shape
 # ---------------------------------------------------------------------------
 
-class MlxAudioRnnOnlineProcessor:
-    """Mid-stream RNNT commits: the decoder state survives between pushes.
+def _rnnt_context(model, context):
+    """The attention context to stream with, checked against what the model takes.
 
-    WLK owns endpointing. The small RNNT loop keeps decoder state between pushes;
-    mlx-audio's batch generator does not expose that state across calls. Token
-    times are encoder emission times, not forced word alignments.
+    Nemotron 3.5 caches its left context: ``[left, right]``. Unified re-encodes it
+    at every step and names its chunk: ``[left, chunk, right]``.
+    """
+    names = ("left", "chunk", "right") if model.buffered else ("left", "right")
+    context = list(context or ((70, 7, 7) if model.buffered else (56, 6)))
+    if (len(context) != len(names) or any(value < 0 for value in context)
+            or model.buffered and context[1] < 1):
+        raise ValueError(
+            f"This model needs an attention context of {len(names)} encoder frame "
+            f"counts ({', '.join(names)}), got {context}"
+        )
+    return context
+
+
+class _CachedEncoder:
+    """The cache-aware encoder, with the interface of mlx-audio's buffered one."""
+
+    def __init__(self, model, context, language):
+        from mlx_audio.stt.models.nemotron_asr.audio import StreamingLogMelSpectrogram
+        from mlx_audio.stt.models.nemotron_asr.streaming import ConformerStreamingState
+
+        self._model = model
+        self._language = language
+        self._mel = StreamingLogMelSpectrogram(model.preprocessor_config)
+        self._state = ConformerStreamingState(model.encoder, att_context_size=context)
+
+    def push(self, audio, *, final=False):
+        mel = self._mel.push(audio, final=final)
+        chunks = [self._model.apply_prompt(encoded, self._language)
+                  for encoded in self._state.push(mel, final=final)]
+        self._state.materialize(*chunks)
+        return chunks
+
+
+def _model_pieces(model):
+    """The model's pieces as a character trie, special tokens aside."""
+    from mlx_audio.stt.models.nemotron_asr import tokenizer
+
+    return piece_trie({
+        token: piece.replace("▁", " ") for token, piece in enumerate(model.vocabulary)
+        if not tokenizer.is_special_piece(piece)
+    })
+
+
+@dataclass
+class _Symbol:
+    """An emitted token, and the decoder's state just before it."""
+
+    token: int
+    frame: int
+    last_token: int
+    hidden: tuple | None
+    out: ASRToken
+
+
+class _VocabularyStage:
+    """Applies a session's phrases to the symbols of a greedy transducer.
+
+    First, a symbol that continues a phrase gets a bonus. That only settles what the
+    model hesitates about, one symbol at a time: "Tunakawa" still comes out for
+    "Tsunakawa". So when finished words look like a phrase, the transducer scores
+    both on the frames it already has, and the better one is kept. Words wait here
+    until they are settled, which takes the next word or ``_PAD`` frames, and the
+    client sees them meanwhile as the provisional text.
+    """
+
+    # In nats per symbol, from the development split of Contextual Earnings-22.
+    _FAVOR = 2.0
+    # Emission times are loose: frames to look at on each side of a span.
+    _PAD = 3
+
+    def __init__(self, model, pieces, encode, phrases):
+        self._model, self._encode = model, encode
+        self._trie, self._index = PhraseTrie(phrases, pieces), PhraseIndex(phrases)
+        self.restart()
+
+    def restart(self):
+        """Forget the utterance, keep the phrases."""
+        self._active, self._bonuses = (), None
+        self._held = []
+        self._frames, self._first_frame = None, 0
+
+    def take_over(self, previous):
+        """Inherit what an earlier list left undecided."""
+        self._held = previous._held
+        self._frames, self._first_frame = previous._frames, previous._first_frame
+
+    def hear(self, frames, first_frame):
+        """Keep the frames that the held words may need."""
+        import mlx.core as mx
+
+        if self._frames is None or not self._held:
+            keep = 0 if self._frames is None else min(self._PAD, self._frames.shape[1])
+        else:
+            keep = self._first_frame + self._frames.shape[1] - max(
+                self._first_frame, self._held[0].frame - self._PAD)
+        if keep:
+            frames = mx.concatenate([self._frames[:, -keep:], frames], axis=1)
+        self._frames, self._first_frame = frames, first_frame - keep
+
+    def choose(self, logits, token):
+        """The symbol to emit in place of a non-blank ``token``."""
+        import mlx.core as mx
+
+        if self._bonuses is None:
+            bonuses = self._trie.bonuses(self._active)
+            self._bonuses = (mx.array(list(bonuses), dtype=mx.int32),
+                             mx.array(list(bonuses.values()), dtype=mx.float32))
+        tokens, bonuses = self._bonuses
+        if tokens.size:
+            logits = logits.reshape(-1).astype(mx.float32)
+            favored = logits[tokens] + bonuses
+            best = mx.argmax(favored)
+            best, wins = mx.stack([best, favored[best] > logits[token]]).tolist()
+            if wins:
+                token = int(tokens[best])
+        self._active, self._bonuses = self._trie.advance(self._active, token), None
+        return token
+
+    def hold(self, symbol):
+        self._held.append(symbol)
+
+    def pending(self):
+        return [symbol.out for symbol in self._held]
+
+    def release(self, *, final):
+        """The words that no later symbol can change, listed phrases put right."""
+        words = []
+        for i, symbol in enumerate(self._held):
+            if i and not symbol.out.text.startswith(" "):
+                words[-1].append(symbol)
+            else:
+                words.append([symbol])
+        heard = 0 if self._frames is None else self._first_frame + self._frames.shape[1]
+        settled = len(words)
+        if not final and words and words[-1][-1].frame + self._PAD >= heard:
+            settled -= 1
+        done, first = [], 0
+        while first < settled:
+            spans = [words[first:last] for last in range(first + 1, min(first + MAX_WORDS, settled) + 1)]
+            if not final and any(
+                first + len(span) == settled and self._index.may_continue(self._text(span), len(span))
+                for span in spans
+            ):
+                break  # The next words decide.
+            gain, span, phrase = max((match for span in spans for match in self._matches(span, words, first)),
+                                     key=lambda match: match[0], default=(0.0, None, None))
+            if gain <= 0:
+                span, phrase = spans[0], None
+            done.extend(self._write(span, phrase) if phrase
+                        else [symbol.out for word in span for symbol in word])
+            first += len(span)
+        self._held = [symbol for word in words[first:] for symbol in word]
+        return done
+
+    @staticmethod
+    def _text(words):
+        return "".join(symbol.out.text for word in words for symbol in word)
+
+    def _matches(self, span, words, first):
+        """``(gain, span, phrase to write or None to leave the text as it is)``."""
+        text = self._text(span)
+        phrase = self._index.exact.get(bare(text))
+        if phrase is not None:
+            respaced = len(phrase.split()) != len(span)
+            yield (self._FAVOR * len(self._encode(phrase)), span,
+                   phrase if respaced or keeps_its_spelling(phrase) else None)
+        for phrase in self._index.similar([self._text([word]) for word in span]):
+            yield self._gain(span, words, first, phrase), span, phrase
+
+    def _gain(self, span, words, first, phrase):
+        """How much better than the written words the phrase explains the audio."""
+        import mlx.core as mx
+
+        opening = span[0][0]
+        start = max(opening.frame - self._PAD, self._first_frame,
+                    words[first - 1][-1].frame if first else 0)
+        end = span[-1][-1].frame + self._PAD
+        if first + len(span) < len(words):
+            end = min(end, words[first + len(span)][0].frame)
+        start, end = start - self._first_frame, end + 1 - self._first_frame
+        frames = self._frames[:, start:end]
+        written = [symbol.token for word in span for symbol in word]
+        listed = self._encode(phrase + _closing_mark(self._text(span)))
+        scores = [self._log_likelihood(frames, tokens, opening) for tokens in (listed, written)]
+        mx.clear_cache()
+        return scores[0] - scores[1] + self._FAVOR * len(listed)
+
+    def _log_likelihood(self, frames, tokens, opening):
+        """log P(tokens | frames), summed over every alignment."""
+        import mlx.core as mx
+
+        model, blank = self._model, self._model.blank_id
+        last, hidden, predictions = opening.last_token, opening.hidden, []
+        for token in [*tokens, None]:
+            current = mx.array([[last]], dtype=mx.int32) if last != blank else None
+            predicted, (h, c) = model.decoder(current, hidden)
+            predictions.append(predicted.astype(frames.dtype))
+            last, hidden = token, (h.astype(frames.dtype), c.astype(frames.dtype))
+        logits = model.joint(frames, mx.concatenate(predictions, axis=1))[0].astype(mx.float32)
+        scores = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+        emitted = np.array(scores[:, mx.arange(len(tokens)), mx.array(tokens)])
+        blanks = np.array(scores[:, :, blank])
+        total = np.full(len(tokens) + 1, -np.inf)
+        total[0] = 0.0
+        for frame in range(len(blanks)):
+            for i in range(len(tokens)):
+                total[i + 1] = np.logaddexp(total[i + 1], total[i] + emitted[frame, i])
+            total += blanks[frame]
+        return total[-1]
+
+    def _write(self, span, phrase):
+        """A phrase over the time of the words it replaces, one token per word."""
+        words = (phrase + _closing_mark(self._text(span))).split()
+        start, end = span[0][0].out.start, span[-1][-1].out.end
+        step = (end - start) / len(words)
+        return [ASRToken(start=start + i * step, end=start + (i + 1) * step, text=" " + word,
+                         detected_language=span[0][0].out.detected_language)
+                for i, word in enumerate(words)]
+
+
+def _closing_mark(text):
+    return text[-1] if text[-1:] in tuple(".,!?;:") else ""
+
+
+def _open_encoder(model, context, language):
+    if not model.buffered:
+        return _CachedEncoder(model, context, language)
+    from mlx_audio.stt.models.nemotron_asr.buffered import (
+        BufferedContext,
+        BufferedEncoderState,
+    )
+    return BufferedEncoderState(model, BufferedContext(*context), language)
+
+
+class MlxAudioRnnOnlineProcessor:
+    """Mid-stream RNNT commits: the encoder and decoder states survive between pushes.
+
+    WLK's voice activity controller cuts the audio at every 100 ms pause. Starting
+    the model over there costs it the context of the sentence, and with it the
+    language: French resumes in English. So a pause reaches the model as silence,
+    just enough for the words before it to come out. After a longer pause the model
+    does start over: with the language detected automatically, it would miss the
+    first sentence of a speaker who answers in another one.
+
+    An utterance opens with the same silence. The controller cuts right at the first
+    word, which the models otherwise miss or take for English.
+
+    Token times are encoder emission times, not forced word alignments.
     """
 
     SAMPLING_RATE = _SAMPLING_RATE
+    _NEW_UTTERANCE_SECONDS = 0.8
 
     def __init__(self, asr, logfile=None):
         self.asr = asr
@@ -470,56 +744,91 @@ class MlxAudioRnnOnlineProcessor:
         language = (asr._session_language if getattr(asr, '_override_language', False)
                     else asr.original_language)
         self.language = self.profile.language_prompt(language, self.model)
-        self._frame_sec = (self.model.encoder_config.subsampling_factor
-                           * self.model.preprocessor_config.hop_length / self.SAMPLING_RATE)
+        frame_samples = (self.model.encoder_config.subsampling_factor
+                         * self.model.preprocessor_config.hop_length)
+        self._frame_sec = frame_samples / self.SAMPLING_RATE
+        # A chunk is encoded once its right context is there. The two extra frames
+        # cover the cached encoder's chunk (right + 1) and the last mel window.
+        pause_samples = (sum(asr.att_context[1:]) + 2) * frame_samples
+        self._pause = np.zeros(pause_samples, dtype=np.float32)
         self._pending = []
-        self._encoder = None
-        self._mel = None
         self._audio_end = 0.0
-        self._utterance_start = 0.0
-        self._frame_offset = 0
+        self._last_text_ends_with_space = False
+        self._phrases = self._applied_phrases = ()
+        self._vocabulary = None
+        self._reset()
+
+    def set_vocabulary(self, phrases):
+        """Replace the phrases to expect, from the next symbol on."""
+        self._phrases = tuple(phrases)
+
+    def _apply_vocabulary(self):
+        if self._applied_phrases is self._phrases:
+            return
+        previous, self._applied_phrases = self._vocabulary, self._phrases
+        self._vocabulary = None
+        if self._applied_phrases or (previous and previous.pending()):
+            self._vocabulary = _VocabularyStage(
+                self.model, self.asr.pieces(), self.asr.encode_text, self._applied_phrases)
+            if previous:
+                self._vocabulary.take_over(previous)
+
+    def _reset(self):
+        self._encoder = None
         self._last_token = self.model.blank_id
         self._decoder_hidden = None
         self._detected_language = self.language
-        self._last_text_ends_with_space = False
+        self._frame_offset = 0
+        self._sent_samples = 0
+        # (stream time, session time) where the two part: the model hears a pause as
+        # a fixed length of silence, whatever its duration in the session.
+        self._anchors = deque()
 
     def insert_audio_chunk(self, audio, audio_stream_end_time):
         audio = np.asarray(audio, dtype=np.float32)
         if not len(audio):
             return
-        if self._encoder is None and not self._pending:
-            self._utterance_start = max(0.0, audio_stream_end_time - len(audio) / self.SAMPLING_RATE)
-        self._pending.append(audio.copy())
+        start = max(0.0, audio_stream_end_time - len(audio) / self.SAMPLING_RATE)
+        if not self._anchors:
+            self._append(self._pause)
+            self._anchors.append((0.0, start))
+        sent = self._sent_samples / self.SAMPLING_RATE
+        heard, heard_start = self._anchors[-1]
+        if abs(heard_start + sent - heard - start) > 1e-3:
+            self._anchors.append((sent, start))
+        self._append(audio.copy())
         self._audio_end = audio_stream_end_time
 
-    def _process(self, *, final=False):
-        return _MLX_EXECUTOR.submit(self._process_on_model_thread, final=final).result()
+    def _append(self, audio):
+        self._pending.append(audio)
+        self._sent_samples += len(audio)
 
-    def _process_on_model_thread(self, *, final=False):
+    def _process(self, **boundary):
+        return _MLX_EXECUTOR.submit(self._process_on_model_thread, **boundary).result()
+
+    def _process_on_model_thread(self, *, pause=False, final=False):
         import mlx.core as mx
-        from mlx_audio.stt.models.nemotron_asr.audio import StreamingLogMelSpectrogram
-        from mlx_audio.stt.models.nemotron_asr.streaming import ConformerStreamingState
 
         if not self._pending and self._encoder is None:
             return [], self._audio_end
         if self._encoder is None:
-            self._encoder = ConformerStreamingState(self.model.encoder,
-                                                   att_context_size=self.asr.att_context)
-            self._mel = StreamingLogMelSpectrogram(self.model.preprocessor_config)
+            self._encoder = _open_encoder(self.model, self.asr.att_context, self.language)
         audio = np.concatenate(self._pending) if self._pending else np.empty(0, dtype=np.float32)
         self._pending.clear()
-        mel = self._mel.push(mx.array(audio), final=final)
+        self._apply_vocabulary()
         tokens = []
-        for encoded in self._encoder.push(mel, final=final):
-            prompted = self.model.apply_prompt(encoded, self.language)
-            tokens.extend(self._decode_chunk(prompted))
-        hidden = self._decoder_hidden or ()
-        self._encoder.materialize(*hidden)
+        for encoded in self._encoder.push(mx.array(audio), final=final):
+            tokens.extend(self._decode_chunk(encoded))
+        if self._vocabulary:
+            tokens.extend(self._vocabulary.release(final=pause or final))
+            if not self._applied_phrases and not self._vocabulary.pending():
+                self._vocabulary = None  # The list was cleared: commit at once again.
+        mx.eval(*(self._decoder_hidden or ()))
         # The flag describes the last text handed to the caller, so a call that
         # returns nothing keeps the value the previous call left.
         carried_ends_with_space = self._last_text_ends_with_space
         tokens = self._collapse_space_runs(tokens)
-        if final:
+        if pause or final:
             # The model closes an utterance with a standalone '▁' token and opens the
             # next one with a space-prefixed first word. Both encode the same
             # separator, so joining the committed pieces reads 'test.  We'. Keep the
@@ -535,12 +844,22 @@ class MlxAudioRnnOnlineProcessor:
                 # Trailing silence, or only the closing space token that was just
                 # popped: nothing is returned, so the caller's last line is unchanged.
                 self._last_text_ends_with_space = carried_ends_with_space
-            self._encoder = self._mel = None
-            self._frame_offset = 0
-            self._last_token = self.model.blank_id
-            self._decoder_hidden = None
-            self._detected_language = self.language
+        if final:
+            self._reset()
+            if self._vocabulary:
+                self._vocabulary.restart()
         return tokens, self._audio_end
+
+    def _session_span(self, frame):
+        """When a frame was heard. Frames come in order, so passed anchors go."""
+        stream_time = frame * self._frame_sec
+        while len(self._anchors) > 1 and self._anchors[1][0] <= stream_time:
+            self._anchors.popleft()
+        heard, start = self._anchors[0]
+        # A frame of the silence sent for a pause belongs before the next speech.
+        limit = self._anchors[1][1] if len(self._anchors) > 1 else self._audio_end
+        start = min(start + stream_time - heard, limit)
+        return start, min(start + self._frame_sec, limit)
 
     def _collapse_space_runs(self, tokens):
         # The decoder emits a standalone space token and then a space-prefixed word
@@ -569,13 +888,19 @@ class MlxAudioRnnOnlineProcessor:
         model = self.model
         frame, symbols = 0, 0
         tokens = []
+        if self._vocabulary:
+            self._vocabulary.hear(prompted, self._frame_offset)
         while frame < prompted.shape[1]:
             feature = prompted[:, frame:frame+1]
             current = (mx.array([[self._last_token]], dtype=mx.int32)
                        if self._last_token != model.blank_id else None)
             decoded, (h, c) = model.decoder(current, self._decoder_hidden)
-            predicted = int(mx.argmax(model.joint(feature, decoded.astype(feature.dtype))))
+            logits = model.joint(feature, decoded.astype(feature.dtype))
+            predicted = int(mx.argmax(logits))
             if predicted != model.blank_id:
+                if self._vocabulary:
+                    predicted = self._vocabulary.choose(logits, predicted)
+                before = self._last_token, self._decoder_hidden
                 self._last_token = predicted
                 self._decoder_hidden = (h.astype(feature.dtype), c.astype(feature.dtype))
                 detected = tokenizer.detected_language([predicted], model.vocabulary)
@@ -583,14 +908,18 @@ class MlxAudioRnnOnlineProcessor:
                     self._detected_language = detected
                 if not tokenizer.is_special_token(predicted, model.vocabulary):
                     text = tokenizer.decode([predicted], model.vocabulary)
-                    start = min(self._audio_end, self._utterance_start + (self._frame_offset + frame) * self._frame_sec)
                     if text:
+                        start, end = self._session_span(self._frame_offset + frame)
                         # What the profile's separator rule adds to the symbol;
                         # the transducer carries its own space, so this is "".
                         text = self.profile.word_separator(self._detected_language, text) + text
-                        tokens.append(ASRToken(start=start, end=min(start+self._frame_sec, self._audio_end),
-                                               text=text,
-                                               detected_language=self._detected_language))
+                        token = ASRToken(start=start, end=end, text=text,
+                                         detected_language=self._detected_language)
+                        if self._vocabulary:
+                            self._vocabulary.hold(_Symbol(
+                                predicted, self._frame_offset + frame, *before, token))
+                        else:
+                            tokens.append(token)
                 symbols += 1
                 if model.max_symbols is not None and symbols >= model.max_symbols:
                     frame += 1
@@ -608,14 +937,23 @@ class MlxAudioRnnOnlineProcessor:
         return self._process(final=True)
 
     def start_silence(self):
-        return self.finish()
+        if self._encoder is None and not self._pending:
+            return [], self._audio_end
+        self._append(self._pause)
+        return self._process(pause=True)
 
     def new_speaker(self, *args, **kwargs):
         return self.finish()
 
     def end_silence(self, silence_duration, offset):
+        late = self.finish()[0] if silence_duration > self._NEW_UTTERANCE_SECONDS else []
         self._audio_end += silence_duration
+        return late  # Symbols that came out in the silence belong before the pause.
 
     def get_buffer(self):
-        # RNNT symbols are committed as they are emitted; there is no mutable tail.
+        # RNNT symbols are committed as they are emitted; there is no mutable tail,
+        # except the words that a vocabulary may still correct.
+        held = self._vocabulary.pending() if self._vocabulary else []
+        if held:
+            return Transcript.from_tokens(held, sep="")
         return Transcript(start=self._audio_end, end=self._audio_end, text='')

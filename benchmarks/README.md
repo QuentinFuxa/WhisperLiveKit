@@ -1,8 +1,38 @@
 # Benchmarks
 
-The README's published scatter plots remain unchanged. Their coordinates match
-the archived JSON, but the retained data cannot establish a ranking of current
-backends. New runs use the same report as `wlk bench` and write to a separate
+Current figures: [RESULTS.md](RESULTS.md).
+
+## What is measured
+
+Every run sends audio files through the pipeline that serves real clients: voice
+activity detection, the streaming backend, the commit rules. It is never the model
+alone on a whole file. Two questions need two kinds of run:
+
+| Question | Run | Reads |
+|---|---|---|
+| Are the words right? | `--speed 0`: audio sent as fast as it is consumed | WER, or CER for Chinese |
+| How soon does the user see them? | `--speed 1`: audio sent in real time, one packet when its last sample would have been recorded | the delays below, and WER again |
+
+For each word that is recognized, a real-time run measures the time from the end of
+the spoken word to:
+
+- **shown for good**: the moment it is on screen and no longer changes, provisional
+  text included. This is what a reader feels.
+- **committed**: the moment the backend declares it final. Translation, subtitles
+  and commands start from there.
+
+**Rewritten words** are those shown first and changed later, per word of the final
+text. A backend can be fast by showing guesses; this says how often they were wrong.
+
+The times of the spoken words come from a forced aligner
+([script](../scripts/align_benchmark.py)), the same for all backends. Some backends
+stamp words early or late, so their own timestamps would flatter them.
+
+A real-time run needs a machine that does nothing else, and one backend at a time.
+
+The README's older scatter plots remain as published. Their coordinates match the
+archived JSON, but the retained data cannot establish a ranking of current backends.
+New runs use the same report as `wlk bench` and write to a separate
 `benchmarks/runs/` directory.
 
 ## Reproducible corpus
@@ -34,6 +64,35 @@ concatenated from its clips, with exact component boundaries. Use
 may be truncated, so these streams have no aggregate quality score. Their
 component references remain available for inspection.
 
+## Stress corpus
+
+Clean clips hide what live audio does to a pipeline. The
+[stress manifest](corpora/stress.json) composes 47 samples (16 minutes) from the
+clips above, without another download:
+
+```bash
+python scripts/prepare_stress_benchmark.py
+wlk bench --backend faster-whisper --model base --languages all \
+  --manifest benchmarks/corpora/stress.json --auto-language --json stress.json
+```
+
+| Category | Audio | What it catches |
+|---|---|---|
+| `opening` | a phrase under 2 s, a 7 s pause, a sentence | words dropped or decoded without a language |
+| `pause` | two sentences around a 10 s pause | speech lost by buffer resets |
+| `noise` | two sentences around 6 s of noise | the same, when the gap is not digital silence |
+| `quiet` | one sentence at -46 dBFS | speech removed by voice activity detection |
+| `nonspeech` | 10 s of silence, noise or hum | invented words |
+
+The summary reports substituted, added and lost words per language and category,
+and the number of words invented on `nonspeech` samples, which have no WER.
+Categories hold three or four samples per language: use them to find a defect,
+not to rank backends.
+
+`--auto-language` withholds each sample's language, as `--language auto` does on a
+server. Without it every sample runs with its language known, and defects of
+language detection stay invisible.
+
 `--config options.json` supplies additional engine settings, including pinned
 `model_path`/decoder/encoder paths. Unknown fields are rejected. Explicit local
 model files are hashed after timing and snapshot revisions are recorded. An
@@ -46,7 +105,7 @@ set `asr_model` to a Cohere repository in `--config` to benchmark Cohere.
 
 ## Measurements
 
-JSON schema 3.3 includes hypotheses, references, WER/CER edit counts, errors,
+JSON schema 3.5 includes hypotheses, references, WER/CER edit counts, errors,
 audio hashes, effective configuration, dependency versions, hardware, source
 commit and dirty state. It adds the translation half of an
 audio-to-translation run: `target_language`, `translation`,
@@ -59,7 +118,9 @@ language, backend and model that translated it. Analyzer scripts under
 Separate startup/warmup records do not contribute to measured quality or
 latency. All measured repetitions retain their sample IDs.
 
-Schema 3.3 replaces 3.2's single `summary.corpus_chrf` with
+Schema 3.5 adds the delay of each word at speed 1, `word_shown_delays_s` and
+`word_commit_delays_s`, and `rewritten_words`. Schema 3.4 adds `invented_words` per row and in the summary, and
+`summary.by_category`. Schema 3.3 replaces 3.2's single `summary.corpus_chrf` with
 `summary.corpus_chrf_by_pair`, keyed `source->target` and carrying `corpus_chrf`,
 `n_rows` and `n_unscored` for each pair; a 3.2 report's one figure is the score
 of the one pair it ran, and a mixed-language run's must be recomputed. It also
@@ -97,11 +158,17 @@ Summary p95 values pool the retained per-excerpt measurements using linear
 interpolation. ASR-call p95 remains a different measure: the last 4096 inference
 calls per excerpt, never an average presented as a global percentile. English
 and French use normalized word error rate; Chinese uses character error rate
-with whitespace removed. In WER, `I'm` and `I’m` count as the same single
+with whitespace removed. It does not convert between Traditional and Simplified
+characters: the FLEURS references are Simplified, so a model that answers in
+Traditional scores worse than it reads. In WER, `I'm` and `I’m` count as the same single
 word: a right single quotation mark between word characters is normalized
 to a straight apostrophe. Outside words, straight and curly single quotes
 are punctuation, so `'Bonjour' Paul` and `Bonjour Paul` score identically.
-Text normalization is recorded in the report.
+WER preserves combining marks attached to words after NFC normalization.
+For example, the vowel signs in `दिन` and `दीन` distinguish the two words, so
+substituting one for the other counts as one error. Text and emoji presentation
+selectors and enclosing keycaps remain separators. Text normalization is recorded
+in the report.
 
 Failures and timeouts remain visible, keep their partial hypothesis, and have
 null quality scores. Translation errors also invalidate a measured sample.
@@ -110,6 +177,15 @@ intentionally partial `cut()` operation. Compare successful sample identities,
 failures, timestamp validity and repeat-level results before comparing scores.
 
 ## Compare configurations
+
+```bash
+wlk bench --compare baseline.json candidate.json
+```
+
+compares each report with the first one on the samples both scored. The 95%
+interval of the WER or CER difference comes from a paired bootstrap over samples.
+When it contains zero, the runs do not show which one is better. Reports of
+different corpora or feed speeds are refused.
 
 ```bash
 python scripts/run_scatter_benchmark.py --aware --lang en \

@@ -235,6 +235,14 @@ def build_parser():
         help="Source language code, e.g. en,de,cs, or 'auto' for language detection.",
     )
     parser.add_argument(
+        "--vocabulary",
+        type=str,
+        default=None,
+        metavar="FILE",
+        help="Phrases that every session should expect (names, product words), one per "
+             "line. Clients can add their own while they stream. Nemotron models only.",
+    )
+    parser.add_argument(
         "--direct-english-translation",
         action="store_true",
         default=False,
@@ -585,6 +593,14 @@ def build_parser():
     qwen3_streaming_group = parser.add_argument_group(
         'Qwen3 streaming backend arguments (only used with --backend qwen3-streaming)'
     )
+    parser.add_argument(
+        "--tinyasr-commit-margin",
+        type=float,
+        default=1.5,
+        help="Seconds of audio a word needs after it before --backend tinyasr commits it. "
+        "Lower values commit sooner with more errors; a large value waits for the end of the sentence.",
+    )
+
     # MLX Qwen3-ASR backend arguments (pure-MLX, --backend mlx-qwen3-asr)
     mlx_qwen3_group = parser.add_argument_group(
         'MLX Qwen3-ASR backend arguments (only used with --backend mlx-qwen3-asr)'
@@ -964,12 +980,13 @@ def build_parser():
     mlx_audio_group.add_argument(
         "--nemotron-mlx-asr-att-context",
         type=int,
-        nargs=2,
-        default=[56, 6],
+        nargs="+",
+        default=None,
         dest="nemotron_mlx_asr_att_context",
-        help="Encoder attention context [left, right] in subsampled frames, for "
-             "the RNNT transducer profile. Default 56 6 (left cache, right+1 "
-             "feed chunk).",
+        help="Encoder attention context of a Nemotron model, in 80 ms frames: "
+             "LEFT RIGHT for Nemotron 3.5 (default 56 6), LEFT CHUNK RIGHT for "
+             "Nemotron Unified (default 70 7 7, a latency of 1.12 s; 70 2 5 "
+             "lowers it to 0.56 s for more computation).",
     )
     mlx_audio_group.add_argument(
         "--cohere-mlx-model",

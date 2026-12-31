@@ -9,7 +9,6 @@ import soundfile as sf
 
 from whisperlivekit.model_paths import detect_model_format, resolve_model_path
 from whisperlivekit.timed_objects import ASRToken, is_spaceless_char
-from whisperlivekit.whisper.transcribe import transcribe as whisper_transcribe
 
 logger = logging.getLogger(__name__)
 class ASRBase:
@@ -64,6 +63,8 @@ class WhisperASR(ASRBase):
         options.pop("vad", None)
         options.pop("vad_filter", None)
         language = self.original_language if self.original_language else None
+
+        from whisperlivekit.whisper.transcribe import transcribe as whisper_transcribe
 
         result = whisper_transcribe(
             self.model,
@@ -150,6 +151,15 @@ class FasterWhisperASR(ASRBase):
 
     def segments_end_ts(self, segments) -> List[float]:
         return [segment.end for segment in segments]
+
+    def is_repeatable(self, segments) -> bool:
+        """Whether decoding the same input again would give the same words.
+
+        The temperature fallback samples, so a second pass can disagree and
+        keep an unstable hypothesis from being confirmed. Windows skipped as
+        silence return no segment, so an empty result is not trusted.
+        """
+        return bool(segments) and all(segment.temperature == 0 for segment in segments)
 
     def use_vad(self):
         self.transcribe_kargs["vad_filter"] = True

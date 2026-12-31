@@ -5,24 +5,34 @@ chrF for translations, text normalization, and word-level timestamp accuracy
 metrics with greedy alignment.
 """
 
-import re
 import unicodedata
 from collections import Counter
 from typing import Dict, List
 
 
 def normalize_text(text: str) -> str:
-    """Normalize text for WER comparison: lowercase, strip punctuation, collapse whitespace."""
-    text = text.lower()
-    # Normalize unicode (e.g., accented chars to composed form)
-    text = unicodedata.normalize("NFC", text)
-    text = re.sub(r"(?<=\w)\u2019(?=\w)", "'", text)
-    # Keep apostrophes inside words, but treat surrounding single quotes as punctuation.
-    text = re.sub(r"(?<!\w)'|'(?!\w)", " ", text)
-    text = re.sub(r"[^\w\s\-']", " ", text)
-    # Collapse whitespace
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
+    """Normalize case, punctuation and spacing while keeping marks attached to words."""
+    chars = list(unicodedata.normalize("NFC", text.lower()))
+
+    def word_char(char: str) -> bool:
+        return char.isalnum() or char == "_"
+
+    in_word = False
+    for i, char in enumerate(chars):
+        if word_char(char):
+            in_word = True
+            continue
+        # NFC leaves many vowel signs separate from the preceding letter.
+        # Keep text/emoji selectors and enclosing keycaps out of the spelling.
+        if (in_word and not char.isascii() and char not in "\ufe0e\ufe0f\u20e3"
+                and unicodedata.category(char).startswith("M")):
+            continue
+        if char in "'’" and in_word and i + 1 < len(chars) and word_char(chars[i + 1]):
+            chars[i] = "'"
+        elif char != "-":
+            chars[i] = " "
+        in_word = False
+    return " ".join("".join(chars).split())
 
 
 def compute_wer(reference: str, hypothesis: str) -> Dict:
@@ -152,77 +162,3 @@ def compute_chrf(reference: str, hypothesis: str) -> float:
         chrF in 0..100. Either side empty scores 0 rather than raising.
     """
     return chrf_score(chrf_statistics(reference, hypothesis))
-
-
-def compute_timestamp_accuracy(
-    predicted: List[Dict],
-    reference: List[Dict],
-) -> Dict:
-    """Compute timestamp accuracy by aligning predicted words to reference words.
-
-    Uses greedy left-to-right alignment on normalized text. For each matched pair,
-    computes the start-time delta (predicted - reference).
-
-    Args:
-        predicted: List of dicts with keys: word, start, end.
-        reference: List of dicts with keys: word, start, end.
-
-    Returns:
-        Dict with keys: mae_start, max_delta_start, median_delta_start,
-        n_matched, n_ref, n_pred. Returns None values if no matches found.
-    """
-    if not predicted or not reference:
-        return {
-            "mae_start": None,
-            "max_delta_start": None,
-            "median_delta_start": None,
-            "n_matched": 0,
-            "n_ref": len(reference),
-            "n_pred": len(predicted),
-        }
-
-    # Normalize words for matching
-    pred_norm = [normalize_text(p["word"]) for p in predicted]
-    ref_norm = [normalize_text(r["word"]) for r in reference]
-
-    # Greedy left-to-right alignment
-    deltas_start = []
-    ref_idx = 0
-    for p_idx, p_word in enumerate(pred_norm):
-        if not p_word:
-            continue
-        # Scan forward in reference to find a match (allow small skips)
-        search_limit = min(ref_idx + 3, len(ref_norm))
-        for r_idx in range(ref_idx, search_limit):
-            if ref_norm[r_idx] == p_word:
-                delta = predicted[p_idx]["start"] - reference[r_idx]["start"]
-                deltas_start.append(delta)
-                ref_idx = r_idx + 1
-                break
-
-    if not deltas_start:
-        return {
-            "mae_start": None,
-            "max_delta_start": None,
-            "median_delta_start": None,
-            "n_matched": 0,
-            "n_ref": len(reference),
-            "n_pred": len(predicted),
-        }
-
-    abs_deltas = [abs(d) for d in deltas_start]
-    sorted_abs = sorted(abs_deltas)
-    n = len(sorted_abs)
-    if n % 2 == 1:
-        median = sorted_abs[n // 2]
-    else:
-        median = (sorted_abs[n // 2 - 1] + sorted_abs[n // 2]) / 2
-
-    return {
-        "mae_start": sum(abs_deltas) / len(abs_deltas),
-        "max_delta_start": max(abs_deltas),
-        "median_delta_start": median,
-        "n_matched": len(deltas_start),
-        "n_ref": len(reference),
-        "n_pred": len(predicted),
-    }

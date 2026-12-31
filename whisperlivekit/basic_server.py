@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import json
 import logging
 import os
 import tempfile
@@ -133,6 +134,27 @@ async def handle_websocket_results(websocket, results_generator, diff_tracker=No
         logger.exception(f"Error in WebSocket results handler: {e}")
 
 
+async def _receive(websocket):
+    """The next message of a client: audio bytes, or the text of a control message."""
+    message = await websocket.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", 1000), message.get("reason"))
+    return message["text"] if message.get("bytes") is None else message["bytes"]
+
+
+def _apply_control(audio_processor, text):
+    """Apply a control message, and return the answer to send."""
+    try:
+        message = json.loads(text)
+        if not isinstance(message, dict) or message.get("type") != "vocabulary":
+            raise ValueError('The only control message is {"type": "vocabulary", "phrases": [...]}.')
+        kept, ignored = audio_processor.set_vocabulary(message.get("phrases"))
+    except ValueError as exc:
+        # A wrong list is no reason to lose the audio of the session.
+        return {"type": "error", "error": str(exc)}
+    return {"type": "vocabulary", "phrases": kept, "ignored": ignored}
+
+
 @router.websocket("/asr")
 async def websocket_endpoint(websocket: WebSocket):
     config, transcription_engine = _session_settings(websocket)
@@ -149,12 +171,16 @@ async def websocket_endpoint(websocket: WebSocket):
     session_context = websocket.query_params.get("context", None)
 
     try:
+        from whisperlivekit.deepgram_compat import _parse_bool
+
+        include_words = _parse_bool(websocket.query_params, "words", False)
         audio_processor = AudioProcessor(
             transcription_engine=transcription_engine,
             language=session_language,
             mode=mode,
             target_language=session_target_language,
             context=session_context,
+            words=include_words,
         )
     except ValueError as e:
         # Bad per-session parameters (e.g. a language the backend does not
@@ -181,7 +207,9 @@ async def websocket_endpoint(websocket: WebSocket):
             diff_tracker = DiffTracker()
             logger.info("Client requested diff mode")
 
+        from whisperlivekit.asr_capabilities import declared_capabilities
         from whisperlivekit.session_asr_proxy import session_context_capability
+        from whisperlivekit.vocabulary import MAX_PHRASES
 
         await websocket.send_json({
             "type": "config",
@@ -191,6 +219,14 @@ async def websocket_endpoint(websocket: WebSocket):
                 transcription_engine.args,
                 transcription_engine.asr,
             ),
+            **({"words": True} if include_words else {}),
+            "vocabulary": {
+                "supported": declared_capabilities(
+                    transcription_engine.args.backend,
+                    getattr(transcription_engine.args, "asr_model", ""),
+                ).takes_vocabulary,
+                "maxPhrases": MAX_PHRASES,
+            },
         })
         results_generator = await audio_processor.create_tasks()
         websocket_task = asyncio.create_task(
@@ -198,7 +234,7 @@ async def websocket_endpoint(websocket: WebSocket):
         )
         audio_ended = False
         while True:
-            receive_task = asyncio.create_task(websocket.receive_bytes())
+            receive_task = asyncio.create_task(_receive(websocket))
             try:
                 done, _ = await asyncio.wait(
                     (receive_task, websocket_task),
@@ -222,15 +258,13 @@ async def websocket_endpoint(websocket: WebSocket):
                 if not receive_task.done():
                     receive_task.cancel()
                 await asyncio.gather(receive_task, return_exceptions=True)
+            if isinstance(message, str):
+                await websocket.send_json(_apply_control(audio_processor, message))
+                continue
             await audio_processor.process_audio(message)
             # EOF drains without an idle deadline, while still watching for
             # client disconnects so an abandoned final decode is cleaned up.
             audio_ended = audio_ended or not message
-    except KeyError as e:
-        if 'bytes' in str(e):
-            logger.warning("Client has closed the connection.")
-        else:
-            logger.error(f"Unexpected KeyError in websocket_endpoint: {e}", exc_info=True)
     except WebSocketDisconnect:
         logger.info("WebSocket disconnected by client during message receiving loop.")
     except Exception as e:
@@ -514,6 +548,14 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             if line.get("speaker") != -2 and line.get("text")
         ]
 
+    if response_format in ("srt", "vtt"):
+        # A line can hold minutes of speech, too much for one cue.
+        seg_iter = [
+            (cue.start, cue.end, cue.text, None)
+            for segment in seg_iter
+            for cue in TokensAlignment.subtitle_cues(*segment)
+        ]
+
     if tail:
         # The buffers carry no timestamps: span the rest of the file.
         start = seg_iter[-1][1] if seg_iter else 0.0
@@ -527,12 +569,7 @@ def _format_openai_response(front_data, response_format: str, language: Optional
             "text": text,
         })
         if real_tokens:
-            for word in TokensAlignment.words(real_tokens, sep):
-                words.append({
-                    "word": word.text,
-                    "start": round(word.start, 2),
-                    "end": round(word.end, 2),
-                })
+            words.extend(TokensAlignment.word_dicts(real_tokens, sep))
         else:
             # Fallback: interpolate word timestamps from segment boundaries
             seg_words = text.split()

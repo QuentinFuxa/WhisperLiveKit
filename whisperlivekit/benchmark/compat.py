@@ -4,6 +4,7 @@ import logging
 from typing import Dict, List, Optional, Set
 
 from whisperlivekit.asr_capabilities import MLX_AUDIO_BACKEND, canonical_backend
+from whisperlivekit.asr_tinyasr import TINYASR_PACKS
 from whisperlivekit.backend_support import QWEN_LANGUAGES
 from whisperlivekit.config import COHERE_LANGUAGES, WhisperLiveKitConfig
 
@@ -27,6 +28,7 @@ BACKEND_LANGUAGES: Dict[str, Optional[Set[str]]] = {
     # tower is English-only, the windowed tower is multilingual).
     "funasr": {"zh", "yue", "en", "ja", "ko"},
     "cohere": set(COHERE_LANGUAGES),
+    "tinyasr": set(TINYASR_PACKS),
 }
 
 

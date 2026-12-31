@@ -11,10 +11,13 @@ point matters too; it has to leave a sub-threshold remainder outstanding.
 """
 
 import logging
+from difflib import SequenceMatcher
+from statistics import median
 
 import pytest
 
-from whisperlivekit.timed_objects import ChangeSpeaker
+from whisperlivekit.timed_objects import ASRToken, ChangeSpeaker
+from whisperlivekit.tokens_alignment import TokensAlignment
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +26,17 @@ COALESCE_S = 0.75
 CUT_S = 9.7
 
 BASE = {"model_size": "tiny", "lan": "en", "backend_policy": "localagreement"}
+
+# Where each word of the clip starts, in seconds, from the forced alignments
+# published for LibriSpeech (https://zenodo.org/records/2619474, CC BY 4.0).
+WORD_STARTS = """
+the 0.20 english 0.38 forwarded 0.84 to 1.36 the 1.55 french 1.67 baskets 2.08
+of 2.64 flowers 2.71 of 3.24 which 3.46 they 3.72 had 3.90 made 4.09 a 4.31
+plentiful 4.38 provision 4.88 to 5.47 greet 5.62 the 5.94 arrival 6.09 of 6.63
+the 6.84 young 6.98 princess 7.31 the 8.35 french 8.52 in 9.04 return 9.22
+invited 9.73 the 10.26 english 10.43 to 10.74 a 10.97 supper 11.03 which 11.60
+was 12.13 to 12.28 be 12.38 given 12.52 the 13.15 next 13.26 day 13.64
+""".split()
 
 
 @pytest.fixture(scope="session")
@@ -207,6 +221,18 @@ async def test_deferred_audio_survives_a_speaker_change(sample):
 
 
 @pytest.mark.asyncio
+async def test_simulstreaming_keeps_all_words_of_a_file(sample):
+    """A file is decoded in few calls that each write many tokens."""
+    from whisperlivekit.test_harness import TestHarness
+
+    async with TestHarness(**{**BASE, "backend_policy": "simulstreaming"}) as h:
+        await h.load_audio(sample).play(speed=0)
+        result = await h.finish(timeout=90)
+
+    assert "in return invited the english to a supper" in result.text.lower()
+
+
+@pytest.mark.asyncio
 async def test_silence_without_the_vac_adds_no_words(sample):
     """With --no-vac, silence reaches the model, which can answer with words
     nobody said. Speech after the silence must still be transcribed."""
@@ -226,3 +252,29 @@ async def test_silence_without_the_vac_adds_no_words(sample):
 
     assert not silence_only.text.strip(), f"silence became '{silence_only.text}'"
     assert speech.text.lower().split()[:3] == ["the", "english", "forwarded"]
+
+
+@pytest.mark.asyncio
+async def test_simulstreaming_words_start_where_they_are_spoken(sample):
+    """Word times must be those of the audio, not of the decoder's attention,
+    which peaks later and can go back."""
+    from whisperlivekit.test_harness import TestHarness
+
+    async with TestHarness(**{**BASE, "backend_policy": "simulstreaming"}) as h:
+        await h.load_audio(sample).play(speed=1.0, chunk_duration=0.5)
+        await h.finish(timeout=90)
+        tokens = [t for t in h._processor.state.tokens if isinstance(t, ASRToken)]
+
+    words = TokensAlignment.words(tokens, "")
+    spoken = [word.text.lower().strip(".,") for word in words]
+    matches = SequenceMatcher(None, spoken, WORD_STARTS[::2], autojunk=False).get_matching_blocks()
+    late = [
+        words[match.a + i].start - float(WORD_STARTS[2 * (match.b + i) + 1])
+        for match in matches
+        for i in range(match.size)
+    ]
+    logger.info("start errors=%s", " ".join(f"{error:+.2f}" for error in late))
+
+    assert len(late) > 30, f"too few words recognised: {spoken}"
+    assert median(abs(error) for error in late) < 0.2
+    assert all(a.end <= b.start for a, b in zip(words, words[1:]))

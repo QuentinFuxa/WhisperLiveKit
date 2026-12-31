@@ -59,6 +59,8 @@ class AsrCapabilities:
     # The language prompt takes a region-tagged code (``en-GB``) and resolves it
     # itself, so a protocol adapter must not strip the region first.
     resolves_language_region: bool = False
+    # The session can be given phrases to expect, and new ones while it runs.
+    takes_vocabulary: bool = False
 
     @property
     def requires_local_agreement(self) -> bool:
@@ -83,6 +85,8 @@ class AsrCapabilities:
             parts.append("word timestamps")
         if self.resolves_language_region:
             parts.append("region-aware language")
+        if self.takes_vocabulary:
+            parts.append("live vocabulary")
         return " · ".join(parts)
 
 

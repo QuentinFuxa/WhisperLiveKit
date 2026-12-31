@@ -2,7 +2,7 @@
 import logging
 import math
 import warnings
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, fields
 from typing import Optional
 
 from whisperlivekit.asr_capabilities import (
@@ -71,6 +71,7 @@ ASR_BACKENDS = (
     "qwen3-streaming",
     "mlx-qwen3-asr",
     "canary",
+    "tinyasr",
 )
 
 # The MT backends ``TranscriptionEngine`` routes to a path of their own: alignatt
@@ -145,6 +146,9 @@ class WhisperLiveKitConfig:
     mlx_llm_mt_simul_mass_threshold: float = 0.5
     mlx_llm_mt_simul_soft_max_s: float = 4.0
     mlx_llm_mt_simul_hard_max_s: float = 20.0
+
+    # Audio a word needs after it before the tinyasr backend commits it (seconds).
+    tinyasr_commit_margin: float = 1.5
 
     # mlx-qwen3-asr backend (pure-MLX qwen3-asr; coexists with mlx-lm on transformers 5.x)
     mlx_qwen3_asr_model: str = "Qwen/Qwen3-ASR-0.6B"
@@ -287,7 +291,8 @@ class WhisperLiveKitConfig:
     session_idle_timeout: float = 60.0
     # Nemotron MLX ASR backend (FastConformer-RNNT transducer via mlx-audio)
     nemotron_mlx_asr_model: str = "mlx-community/nemotron-3.5-asr-streaming-0.6b"
-    nemotron_mlx_asr_att_context: list = field(default_factory=lambda: [56, 6])
+    # In 80 ms frames; None takes the default of the loaded model.
+    nemotron_mlx_asr_att_context: Optional[list] = None
     # Cohere Transcribe 2 backend (encoder-decoder via mlx-audio; word timestamps)
     cohere_mlx_model: str = "mlx-community/cohere-transcribe-2.0-nano-8bit"
     # tcp://HOST:PORT for the Wyoming speech-to-text listener; None disables it.
@@ -298,6 +303,8 @@ class WhisperLiveKitConfig:
     # backend, ``mlx-audio-asr``, serves every family mlx-audio loads; the
     # model's profile says how it streams (see ``asr_mlx_audio``).
     asr_model: str = ""
+    # File of phrases every session expects, one per line.
+    vocabulary: Optional[str] = None
 
     def __post_init__(self):
         self.backend = self.backend or "auto"
@@ -397,6 +404,10 @@ class WhisperLiveKitConfig:
                     "canary_lid_min_conf must be between 0 and 1."
                 )
 
+        if self.vocabulary and not declared_capabilities(self.backend, self.asr_model).takes_vocabulary:
+            raise ValueError(
+                f"backend {self.backend!r} takes no vocabulary; use mlx-audio-asr with a Nemotron model."
+            )
         if declared_capabilities(self.backend, self.asr_model).requires_local_agreement:
             # The declaration settles the policy, so this is not a correction the
             # operator needs warning about: a window commit is committed by

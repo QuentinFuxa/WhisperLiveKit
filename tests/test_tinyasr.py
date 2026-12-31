@@ -1,0 +1,147 @@
+"""TinyASR adapter, against a stand-in for the native library."""
+
+import json
+
+import numpy as np
+import pytest
+
+from whisperlivekit.asr_tinyasr import TINYASR_PACKS, TinyASR, TinyASROnlineProcessor
+
+
+class _Library:
+    """Commits one word per second of audio received."""
+
+    def __init__(self):
+        self.received, self.sent, self.freed = 0, 0, 0
+
+    def tinyasr_session_push(self, session, pcm, samples):
+        self.received += samples
+        words = []
+        while (self.sent + 1) * 16000 <= self.received:
+            words.append({"text": f"w{self.sent}", "start": self.sent + .2, "end": self.sent + .8})
+            self.sent += 1
+        return json.dumps([{"type": "commit", "words": words},
+                           {"type": "partial", "open": [{"text": "op", "start": self.sent, "end": self.sent}],
+                            "tail": [{"text": "en", "start": self.sent, "end": self.sent, "join": True}]}]).encode()
+
+    def tinyasr_session_finish(self, session):
+        return b'[{"type":"commit","words":[{"text":"end.","start":0.0,"end":0.1}]}]'
+
+    def tinyasr_session_free(self, session):
+        self.freed += 1
+
+
+@pytest.fixture
+def processor():
+    asr = TinyASR.__new__(TinyASR)
+    asr.lib, asr.original_language, asr.commit_margin = _Library(), "en", 1.5
+    asr.models_for = lambda language: 1
+    asr.new_session = lambda language: 1
+    return TinyASROnlineProcessor(asr)
+
+
+def _speech(seconds):
+    return np.zeros(int(seconds * 16000), dtype=np.float32)
+
+
+def test_a_pause_keeps_the_session_and_the_stream_clock(processor):
+    processor.insert_audio_chunk(_speech(2), 12.0)
+    tokens, _ = processor.process_iter()
+    assert [(t.text, t.start) for t in tokens] == [(" w0", pytest.approx(10.2)), (" w1", pytest.approx(11.2))]
+    assert processor.get_buffer().text == " open"
+
+    # Only 3.2 s of a 20 s pause reach the model; words after it stay on the stream clock.
+    processor.start_silence()
+    processor.end_silence(20.0, 12.0)
+    processor.insert_audio_chunk(_speech(1.8), 33.8)
+    tokens, _ = processor.process_iter()
+    assert processor.asr.lib.received == 7 * 16000
+    assert tokens[-1].start == pytest.approx(33.0)
+    assert processor.asr.lib.freed == 0
+
+
+def test_finish_commits_the_open_words_and_frees_the_session(processor):
+    processor.insert_audio_chunk(_speech(.5), .5)
+    tokens, end = processor.finish()
+    assert [t.text for t in tokens] == [" end."]
+    assert end == .5
+    assert processor.get_buffer().text == ""
+    assert processor.asr.lib.freed == 1
+    assert processor.finish() == ([], .5)
+
+
+def test_automatic_language_is_refused_with_the_supported_codes():
+    asr = TinyASR.__new__(TinyASR)
+    with pytest.raises(ValueError, match="explicit language, not 'auto'"):
+        TinyASR.models_for(asr, "auto")
+    assert TINYASR_PACKS["en"] == "en-ru-uk"
+    assert TINYASR_PACKS["fr"] == "fr-de"
+
+
+class _Script:
+    """Answers each push with the next scripted events."""
+
+    def __init__(self, *batches):
+        self.batches = list(batches)
+
+    def tinyasr_session_push(self, session, pcm, samples):
+        return json.dumps(self.batches.pop(0)).encode()
+
+    tinyasr_session_finish = lambda self, session: b"[]"  # noqa: E731
+
+    def tinyasr_session_free(self, session):
+        pass
+
+
+def _words(text, start=0.0):
+    return [{"text": word, "start": start + i * .5, "end": start + i * .5 + .4} for i, word in enumerate(text.split())]
+
+
+def _open(text):
+    return {"type": "partial", "open": _words(text), "tail": []}
+
+
+def _commit(text):
+    return {"type": "commit", "words": _words(text)}
+
+
+def _committed(processor, script, step=1.0):
+    processor.asr.lib = script
+    batches = []
+    for i in range(len(script.batches)):
+        processor.insert_audio_chunk(_speech(step), (i + 1) * step)
+        batches.append("".join(token.text for token in processor.process_iter()[0]))
+    return batches
+
+
+def test_words_are_committed_once_the_audio_extends_past_them(processor):
+    script = _Script([_open("ask not")], [_open("ask not what your")], [_open("ask not what your country can")])
+    # After 2 s only "ask" (ends at 0.4 s) has 1.5 s of audio behind it, after 3 s the first three words.
+    assert _committed(processor, script) == ["", " ask", " not what"]
+    assert processor.get_buffer().text == " your country can"
+
+
+def test_a_finished_sentence_adds_only_what_was_not_committed(processor):
+    # The last decode splits a committed word in two and ends the sentence.
+    script = _Script([_open("we cannot go")], [], [_open("we cannot go there now")],
+                     [_commit("we can not go there now.")])
+    assert "".join(_committed(processor, script)) == " we cannot go there now."
+
+
+def test_the_end_mark_follows_a_sentence_committed_early(processor):
+    # The mark on the last word is a guess until the sentence is over.
+    script = _Script([_open("so my friends!")], [], [], [_commit("so my friends.")])
+    assert _committed(processor, script) == ["", " so", " my friends", "."]
+
+
+def test_early_words_of_the_next_sentence_survive_the_end_of_the_previous_one(processor):
+    script = _Script([_open("one two. three four")], [], [], [_commit("one two."),
+                     {"type": "partial", "open": _words("three four", 1.0) + _words("five", 4.0), "tail": []}])
+    assert "".join(_committed(processor, script)) == " one two. three four"
+    assert processor.get_buffer().text == " five"
+
+
+def test_a_large_margin_waits_for_the_end_of_the_sentence(processor):
+    processor.asr.commit_margin = 1000
+    script = _Script([_open("ask not what")], [], [], [_commit("ask not what.")])
+    assert _committed(processor, script) == ["", "", "", " ask not what."]

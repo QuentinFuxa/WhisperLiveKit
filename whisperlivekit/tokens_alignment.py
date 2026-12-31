@@ -2,7 +2,7 @@ import math
 import unicodedata
 from dataclasses import replace
 from time import time
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from whisperlivekit.timed_objects import (
     ASRToken,
@@ -399,6 +399,77 @@ class TokensAlignment:
                 span = cls._word_span([token for token in unit if (token.text or "").strip()])
                 words.append(TimedText(start=span.start, end=span.end, text=text))
         return words
+
+    @classmethod
+    def word_dicts(cls, tokens: Optional[List[ASRToken]], sep: str) -> List[Dict[str, Any]]:
+        """``words()`` as the APIs send them, with times in seconds."""
+        return [
+            {"word": word.text, "start": round(word.start, 2), "end": round(word.end, 2)}
+            for word in cls.words(tokens or [], sep)
+        ]
+
+    # Common limits for a subtitle: two rows of 42 characters, 1 to 7 seconds.
+    _CUE_MAX_CHARS = 84
+    _CUE_MIN_SECONDS = 1.0
+    _CUE_MAX_SECONDS = 7.0
+    _CUE_MAX_PAUSE = 2.0
+
+    @classmethod
+    def subtitle_cues(
+        cls, start: float, end: float, text: str, tokens: Optional[List[ASRToken]]
+    ) -> List[TimedText]:
+        """Split the text of one line into subtitle cues.
+
+        A line only ends at a long pause or a speaker change, so it can hold
+        minutes of speech. A cue ends with the sentence or at a pause, and one
+        that is too long is cut into parts with the same number of words.
+        Without tokens there are no word times, and the line stays one cue.
+        """
+        phrases: List[List[TimedText]] = []
+        for unit in cls._word_units(tokens or []):
+            word = TimedText(text="".join(token.text or "" for token in unit))
+            if not word.text.strip():
+                continue
+            previous = phrases[-1][-1] if phrases else None
+            if previous and cls._is_punctuation_only(word):
+                # "。" or the " ?" of French must not open the next cue.
+                previous.text += word.text
+                continue
+            span = cls._word_span([token for token in unit if (token.text or "").strip()])
+            word.start, word.end = span.start, span.end
+            if not previous or previous.ends_sentence() or word.start - previous.end > cls._CUE_MAX_PAUSE:
+                phrases.append([])
+            phrases[-1].append(word)
+
+        cues: List[TimedText] = []
+        for phrase in phrases:
+            chars = sum(len(word.text) for word in phrase)
+            seconds = phrase[-1].end - phrase[0].start
+            parts = math.ceil(max(chars / cls._CUE_MAX_CHARS, seconds / cls._CUE_MAX_SECONDS))
+            parts = min(parts, len(phrase))
+            for i in range(parts):
+                words = phrase[len(phrase) * i // parts:len(phrase) * (i + 1) // parts]
+                cue = TimedText(
+                    start=words[0].start,
+                    end=max(word.end for word in words),
+                    text="".join(word.text for word in words),
+                )
+                if cues:
+                    previous = cues[-1]
+                    if cue.start - previous.start < cls._CUE_MIN_SECONDS:
+                        # Too little time to read the previous cue. Word times can also run back.
+                        previous.text += cue.text
+                        previous.end = max(previous.end, cue.end)
+                        continue
+                    previous.end = min(max(previous.end, previous.start + cls._CUE_MIN_SECONDS), cue.start)
+                cues.append(cue)
+        if not cues:
+            cues = [TimedText(start=start, end=end, text=text)]
+        cues[0].start = min(cues[0].start, start)
+        cues[-1].end = max(cues[-1].end, end)
+        for cue in cues:
+            cue.text = cue.text.strip()
+        return cues
 
     @staticmethod
     def _merge_adjacent_segments(segments: List[Segment]) -> List[Segment]:
