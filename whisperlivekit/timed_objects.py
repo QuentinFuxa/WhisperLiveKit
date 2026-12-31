@@ -139,6 +139,18 @@ def is_spaceless_char(char: str) -> bool:
 _CLOSING_PUNCTUATION = frozenset(".,!?;:%)]}'’”»…。、！？，：；）」』】")
 
 
+def spaced_word(word: str) -> str:
+    """A word with the space before it, unless its script or its mark takes none.
+
+    Lines join the texts of their tokens as they are, so every word has to carry its
+    own space. That includes the first word a backend writes after a pause or a
+    buffer trim: it follows the last word of the same line.
+    """
+    if not word or word[0].isspace() or is_spaceless_char(word[0]) or word[0] in _CLOSING_PUNCTUATION:
+        return word
+    return " " + word
+
+
 def join_texts(parts: Iterable[Optional[str]]) -> str:
     """Join the texts of lines and buffers into one transcript with single spaces."""
     text = ""

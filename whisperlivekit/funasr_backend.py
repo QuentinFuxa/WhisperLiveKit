@@ -9,7 +9,7 @@ from typing import Any
 
 from whisperlivekit.config import FUNASR_LANGUAGES
 from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
-from whisperlivekit.timed_objects import ASRToken
+from whisperlivekit.timed_objects import ASRToken, spaced_word
 
 DEFAULT_FUNASR_MODEL = "iic/SenseVoiceSmall"
 _LANGUAGE_TAG = re.compile(r"<\|(?P<language>zh|yue|en|ja|ko)\|>")
@@ -259,6 +259,8 @@ class FunASRASR:
                 "FunASR timestamped text reconstruction failed for "
                 f"text length {len(text)}."
             )
+        # The text of a trimmed buffer opens in the middle of a line.
+        tokens[0].text = spaced_word(tokens[0].text)
         return tokens
 
     def segments_end_ts(self, result):
