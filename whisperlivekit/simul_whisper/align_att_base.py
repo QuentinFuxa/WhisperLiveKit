@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 class AttentionStats:
     """Mean and standard deviation of the attention over all tokens of a call.
 
-    Keeps two rows instead of the attention itself. Works on torch and MLX arrays.
+    Keeps two rows instead of the attention itself.
     """
 
     def __init__(self):

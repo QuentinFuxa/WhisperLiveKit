@@ -179,7 +179,7 @@ class FakeSimulStreamingModel:
 
     def insert_audio(self, audio):
         self.audio.append(audio)
-        if not np.any(audio):
+        if not np.any(np.asarray(audio)):
             self.padded.append(len(audio))
 
     def infer(self, is_last=False, force_language=False):
@@ -198,7 +198,7 @@ def _make_simul_processor(model, end=0.0):
     from whisperlivekit.simul_whisper.backend import SimulStreamingOnlineProcessor
 
     processor = object.__new__(SimulStreamingOnlineProcessor)
-    processor.asr = SimpleNamespace(use_full_mlx=True)
+    processor.asr = SimpleNamespace()
     processor.model = model
     processor.end = end
     processor.buffer = []
@@ -576,24 +576,10 @@ def test_alignatt_words_start_with_their_attention_and_end_before_a_pause():
     assert words[1].spoken == pytest.approx((102.84, 103.70), abs=0.1)
 
 
-def _make_alignatt_with_context(backend):
+def _make_alignatt_with_context():
+    from whisperlivekit.simul_whisper.decoder_state import DecoderState as State
+    from whisperlivekit.simul_whisper.simul_whisper import AlignAtt as Aligner
     from whisperlivekit.whisper.tokenizer import get_tokenizer
-
-    if backend == "mlx":
-        pytest.importorskip("mlx_whisper")
-        import mlx.core as mx
-
-        from whisperlivekit.simul_whisper.mlx.decoder_state import MLXDecoderState as State
-        from whisperlivekit.simul_whisper.mlx.simul_whisper import MLXAlignAtt as Aligner
-
-        to_logits = mx.array
-    else:
-        import torch
-
-        from whisperlivekit.simul_whisper.decoder_state import DecoderState as State
-        from whisperlivekit.simul_whisper.simul_whisper import AlignAtt as Aligner
-
-        to_logits = torch.from_numpy
 
     aligner = object.__new__(Aligner)
     aligner.tokenizer = get_tokenizer(multilingual=True, language="pl", task="transcribe")
@@ -605,13 +591,14 @@ def _make_alignatt_with_context(backend):
     aligner.state = State()
     aligner.init_tokens()
     aligner.init_context()
-    return aligner, to_logits
+    return aligner
 
 
-@pytest.mark.parametrize("backend", ["torch", "mlx"])
-def test_alignatt_no_speech_reads_sot_after_context_prompt(backend):
+def test_alignatt_no_speech_reads_sot_after_context_prompt():
     """Issue #467: once the context prompt precedes SOT, read no-speech at SOT."""
-    aligner, to_logits = _make_alignatt_with_context(backend)
+    import torch
+
+    aligner = _make_alignatt_with_context()
     current_tokens = aligner._current_tokens()
     sot_position = aligner.state.context_token_length + aligner.state.sot_index
     assert sot_position > 0
@@ -621,29 +608,23 @@ def test_alignatt_no_speech_reads_sot_after_context_prompt(backend):
     logits = np.zeros((1, current_tokens.shape[1], no_speech + 1), dtype=np.float32)
     # <|startofprev|> has only seen the prompt, so its no-speech score is noise.
     logits[0, 0, no_speech] = 20.0
-    assert not aligner._check_no_speech(to_logits(logits))
+    assert not aligner._check_no_speech(torch.from_numpy(logits))
 
     logits[0, sot_position, no_speech] = 20.0
-    assert aligner._check_no_speech(to_logits(logits))
+    assert aligner._check_no_speech(torch.from_numpy(logits))
 
 
-@pytest.mark.parametrize("backend", ["torch", "mlx"])
-def test_attention_stats_equal_those_over_all_tokens_at_once(backend):
+def test_attention_stats_equal_those_over_all_tokens_at_once():
+    import torch
+
     from whisperlivekit.simul_whisper.align_att_base import AttentionStats
-
-    if backend == "mlx":
-        to_array = pytest.importorskip("mlx.core").array
-    else:
-        import torch
-
-        to_array = torch.from_numpy
 
     # (beam, heads, tokens, frames): 20 tokens of context, then 40 steps
     attention = np.random.default_rng(0).dirichlet([0.1] * 50, (1, 2, 60)).astype(np.float32)
     stats = AttentionStats()
-    stats.update(to_array(attention[:, :, :20]))
+    stats.update(torch.from_numpy(attention[:, :, :20]))
     for step in range(20, 60):
-        mean, std = stats.update(to_array(attention[:, :, step:step + 1]))
+        mean, std = stats.update(torch.from_numpy(attention[:, :, step:step + 1]))
 
     np.testing.assert_allclose(np.array(mean), attention.mean(-2, keepdims=True), rtol=1e-4)
     np.testing.assert_allclose(np.array(std), attention.std(-2, keepdims=True), rtol=1e-4)

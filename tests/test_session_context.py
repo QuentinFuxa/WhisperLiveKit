@@ -129,7 +129,6 @@ def test_simulstreaming_context_uses_an_isolated_static_config(monkeypatch):
         language="en",
         static_init_prompt="global terminology",
     )
-    shared.use_full_mlx = False
     args = SimpleNamespace(
         backend="faster-whisper",
         backend_policy="simulstreaming",
