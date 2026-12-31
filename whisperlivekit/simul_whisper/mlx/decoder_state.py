@@ -32,6 +32,7 @@ class MLXDecoderState:
 
     pending_incomplete_tokens: List[int] = field(default_factory=list)
     pending_incomplete_token_timestamps: List[float] = field(default_factory=list)
+    pending_incomplete_token_starts: List[float] = field(default_factory=list)
     pending_retries: int = 0
 
     global_time_offset: float = 0.0

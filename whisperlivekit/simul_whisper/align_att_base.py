@@ -1,6 +1,8 @@
 """Abstract base class for AlignAtt streaming decoders (PyTorch & MLX)."""
 import logging
 from abc import ABC, abstractmethod
+from bisect import bisect_left
+from itertools import accumulate
 
 from whisperlivekit.timed_objects import ASRToken
 from whisperlivekit.whisper import DecodingOptions, tokenizer
@@ -8,6 +10,10 @@ from whisperlivekit.whisper import DecodingOptions, tokenizer
 from .config import AlignAttConfig
 
 DEC_PAD = 50257
+# A token is spoken within this distance of the frame it attends to most,
+# and starts where this share of its attention in there has passed.
+TOKEN_REACH_SECONDS = 0.5
+TOKEN_START_SHARE = 0.25
 logger = logging.getLogger(__name__)
 
 
@@ -201,6 +207,7 @@ class AlignAttBase(ABC):
         completed = False
         token_len_before = current_tokens.shape[1]
         l_absolute_timestamps = []
+        token_starts = []
         accumulated_cross_attns = []
 
         audio_duration_s = self.segments_len()
@@ -247,7 +254,9 @@ class AlignAttBase(ABC):
             logger.debug(f"Decoding completed: {completed}")
             self.debug_print_tokens(current_tokens)
 
-            attn = self._process_cross_attention(accumulated_cross_attns, content_mel_len)
+            attn, token_attn = self._process_cross_attention(
+                accumulated_cross_attns, content_mel_len
+            )
             frames_list, most_attended_frame = self._get_attended_frames(attn)
 
             absolute_timestamps = [
@@ -255,6 +264,7 @@ class AlignAttBase(ABC):
                 for frame in frames_list
             ]
             l_absolute_timestamps.append(absolute_timestamps[0])
+            token_starts.append(self._token_start(token_attn, most_attended_frame))
             logger.debug(f"Absolute timestamps: {absolute_timestamps}")
 
             if completed:
@@ -305,6 +315,7 @@ class AlignAttBase(ABC):
                 tokens_to_split,
                 token_timestamps,
             )
+            token_starts = self.state.pending_incomplete_token_starts + token_starts
 
         new_hypothesis, split_words, split_tokens = self._split_tokens(
             tokens_to_split, fire_detected, is_last
@@ -320,13 +331,24 @@ class AlignAttBase(ABC):
             self.state.first_timestamp = l_absolute_timestamps[0]
 
         timestamped_words = self._build_timestamped_words(
-            split_words, split_tokens, token_timestamps
+            split_words, split_tokens, token_timestamps, token_starts
         )
-        self._handle_pending_tokens(split_words, split_tokens, token_timestamps)
+        self._handle_pending_tokens(split_words, split_tokens, token_timestamps, token_starts)
 
         return timestamped_words
 
     # === Post-decode shared helpers ===
+
+    def _token_start(self, token_attn, attended_frame):
+        """Time at which a token starts.
+
+        The attention peaks later than that, how much later depends on the model.
+        """
+        reach = round(TOKEN_REACH_SECONDS / 0.02)
+        first_frame = max(0, attended_frame - reach)
+        passed = list(accumulate(token_attn[first_frame:attended_frame + reach + 1].tolist()))
+        frame = first_frame + bisect_left(passed, TOKEN_START_SHARE * passed[-1])
+        return frame * 0.02 + self.state.cumulative_time_offset
 
     def _split_tokens(self, tokens_list, fire_detected, is_last):
         """Split token list into words. Returns (hypothesis, split_words, split_tokens)."""
@@ -388,7 +410,9 @@ class AlignAttBase(ABC):
             return token_timestamps[idx]
         return token_timestamps[-1]
 
-    def _build_timestamped_words(self, split_words, split_tokens, token_timestamps):
+    def _build_timestamped_words(
+        self, split_words, split_tokens, token_timestamps, token_starts=()
+    ):
         """Build list of timestamped ASRToken from split words."""
         MIN_WORD_DURATION = 0.02
         FALLBACK_WORD_DURATION = 0.10
@@ -432,6 +456,15 @@ class AlignAttBase(ABC):
                 end_timestamp,
                 start_timestamp + MIN_WORD_DURATION,
             )
+            spoken = None
+            if token_starts:
+                # Up to the start of the next token, but not through a pause.
+                spoken_end = min(
+                    [word_timestamps[-1] + TOKEN_REACH_SECONDS]
+                    + token_starts[next_word_idx:next_word_idx + 1]
+                )
+                spoken_start = self._fallback_timestamp(token_starts, timestamp_idx)
+                spoken = (round(spoken_start, 2), round(spoken_end, 2))
             timestamp_idx += word_token_count
 
             timestamp_entry = ASRToken(
@@ -440,12 +473,15 @@ class AlignAttBase(ABC):
                 text=word,
                 speaker=self.state.speaker,
                 detected_language=self.state.detected_language,
+                spoken=spoken,
             ).with_offset(self.state.global_time_offset)
             timestamped_words.append(timestamp_entry)
 
         return timestamped_words
 
-    def _handle_pending_tokens(self, split_words, split_tokens, token_timestamps):
+    def _handle_pending_tokens(
+        self, split_words, split_tokens, token_timestamps, token_starts=()
+    ):
         """Handle incomplete UTF-8 tokens for next chunk."""
         MAX_PENDING_TOKENS = 10
         MAX_PENDING_RETRIES = 2
@@ -474,6 +510,11 @@ class AlignAttBase(ABC):
                         pending_timestamps,
                         len(split_tokens[-1]),
                     )
+                )
+                self.state.pending_incomplete_token_starts = self._word_timestamps(
+                    token_starts,
+                    pending_start_idx,
+                    len(split_tokens[-1]),
                 )
                 logger.debug(
                     f"[UTF-8 Fix] Holding {len(self.state.pending_incomplete_tokens)} "
@@ -620,7 +661,10 @@ class AlignAttBase(ABC):
 
     @abstractmethod
     def _process_cross_attention(self, accumulated_cross_attns, content_mel_len):
-        """Process cross-attention for alignment. Returns attention tensor."""
+        """Process cross-attention for alignment.
+
+        Returns (attention tensor, plain attention of the newest token).
+        """
         ...
 
     @abstractmethod

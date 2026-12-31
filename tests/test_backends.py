@@ -203,6 +203,7 @@ def _make_simul_processor(model, end=0.0):
     processor.end = end
     processor.buffer = []
     processor._last_committed_end = 0.0
+    processor._last_word_end = 0.0
     processor._recent_words = []
     processor._audio_since_boundary = False
     return processor
@@ -430,6 +431,32 @@ def test_simulstreaming_detects_repetition_across_small_batches():
     assert model.refresh_calls == [True]
 
 
+def test_simulstreaming_words_follow_one_another_while_checks_use_attended_times():
+    from whisperlivekit.timed_objects import ASRToken
+
+    model = FakeSimulStreamingModel(
+        [
+            [
+                ASRToken(10.00, 10.30, " one", spoken=(9.80, 10.15)),
+                ASRToken(10.30, 10.60, " two", spoken=(10.10, 10.40)),
+            ],
+            [
+                ASRToken(10.40, 10.50, " two", spoken=(10.40, 10.50)),
+                ASRToken(10.90, 11.00, " three", spoken=(10.35, 10.80)),
+            ],
+        ]
+    )
+    processor = _make_simul_processor(model, end=11.0)
+
+    words = processor.process_iter()[0] + processor.process_iter()[0]
+
+    assert [(word.text, word.start, word.end) for word in words] == [
+        (" one", 9.80, 10.15),
+        (" two", 10.15, 10.40),
+        (" three", 10.40, 10.80),
+    ]
+
+
 def _make_alignatt_timestamp_tester(offset=0.0):
     from whisperlivekit.simul_whisper.align_att_base import AlignAttBase
 
@@ -498,9 +525,11 @@ def test_alignatt_pending_utf8_tokens_preserve_original_timestamps():
         split_words=[" caf\ufffd"],
         split_tokens=[[401, 402]],
         token_timestamps=[3.20, 3.24],
+        token_starts=[3.02, 3.10, 3.60],
     )
     assert aligner.state.pending_incomplete_tokens == [401, 402]
     assert aligner.state.pending_incomplete_token_timestamps == [3.20, 3.24]
+    assert aligner.state.pending_incomplete_token_starts == [3.02, 3.10]
 
     merged_tokens, merged_timestamps = aligner._prepend_pending_tokens(
         tokens_to_split=[403, 404],
@@ -517,6 +546,34 @@ def test_alignatt_pending_utf8_tokens_preserve_original_timestamps():
 
     assert words[0].start == pytest.approx(3.20)
     assert words[0].end == pytest.approx(4.12)
+
+
+def test_alignatt_words_start_with_their_attention_and_end_before_a_pause():
+    import torch
+
+    aligner = _make_alignatt_timestamp_tester(offset=100.0)
+    aligner.state.cumulative_time_offset = 2.0
+
+    # The frames (20 ms) each token attends to, the last of them most. The
+    # final entry is the step after the last word: it looks behind a pause.
+    spans = [(10, 23), (24, 41), (42, 60), (150, 160)]
+    starts = []
+    for first, last in spans:
+        attention = torch.zeros(200)
+        attention[first:last + 1] = 0.5
+        attention[last] = 1.0
+        attention[195] = 0.9  # an unrelated place
+        starts.append(aligner._token_start(attention, last))
+
+    words = aligner._build_timestamped_words(
+        split_words=[" hello", " world"],
+        split_tokens=[[101, 102], [103]],
+        token_timestamps=[2.0 + last * 0.02 for _, last in spans[:3]],
+        token_starts=starts,
+    )
+
+    assert words[0].spoken == pytest.approx((102.20, 102.84), abs=0.1)
+    assert words[1].spoken == pytest.approx((102.84, 103.70), abs=0.1)
 
 
 def _make_alignatt_with_context(backend):

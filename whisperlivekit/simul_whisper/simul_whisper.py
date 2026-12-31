@@ -392,7 +392,7 @@ class AlignAtt(AlignAttBase):
 
     def _process_cross_attention(
         self, cross_attns: List, content_mel_len: int,
-    ) -> torch.Tensor:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         attn_of_alignment_heads = [[] for _ in range(self.state.num_align_heads)]
         num_decoder_layers = len(self.model.decoder.blocks)
 
@@ -423,9 +423,11 @@ class AlignAtt(AlignAttBase):
             if mat:
                 tmp.append(torch.cat(mat, dim=1))
         if not tmp:
-            return torch.zeros(self.cfg.beam_size, 1, content_mel_len, device=self.device)
+            attn = torch.zeros(self.cfg.beam_size, 1, content_mel_len, device=self.device)
+            return attn, attn[0, -1]
 
         attn_of_alignment_heads = torch.stack(tmp, dim=1)
+        token_attn = attn_of_alignment_heads[0, :, -1, :content_mel_len].mean(dim=0)
         std, mean = torch.std_mean(
             attn_of_alignment_heads, dim=-2, keepdim=True, unbiased=False,
         )
@@ -433,7 +435,7 @@ class AlignAtt(AlignAttBase):
         attn_of_alignment_heads = median_filter(attn_of_alignment_heads, 7)
         attn_of_alignment_heads = attn_of_alignment_heads.mean(dim=1)
         attn_of_alignment_heads = attn_of_alignment_heads[:, :, :content_mel_len]
-        return attn_of_alignment_heads
+        return attn_of_alignment_heads, token_attn
 
     def _get_attended_frames(self, attn):
         most_attended_frames = torch.argmax(attn[:, -1, :], dim=-1)
