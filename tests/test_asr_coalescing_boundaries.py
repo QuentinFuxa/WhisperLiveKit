@@ -474,6 +474,62 @@ def test_voxtral_mlx_new_speaker_returns_boundary_result():
     )
 
 
+@pytest.mark.parametrize("language", ["uk", "ja", "ko", "lb"])
+def test_sentence_trimming_with_the_wtp_splitter(monkeypatch, language):
+    """These languages have no Moses splitter. Each pass splits only what is still buffered."""
+    import sys
+
+    from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
+    from whisperlivekit.local_agreement.whisper_online import create_tokenizer
+
+    texts = []
+
+    class WtP:
+        def __init__(self, model):
+            pass
+
+        def split(self, text, lang_code=None):
+            assert isinstance(text, str)
+            assert lang_code == (None if language == "lb" else language)
+            texts.append(text)
+            return text.replace(". ", ".\n").splitlines()
+
+    monkeypatch.setitem(sys.modules, "wtpsplit", SimpleNamespace(WtP=WtP))
+
+    class ASR:
+        """One word per second, five to a sentence; samples hold their stream time."""
+
+        sep = " "
+        confidence_validation = False
+        buffer_trimming = "sentence"
+        buffer_trimming_sec = 15
+        tokenizer = staticmethod(create_tokenizer(language))
+
+        def transcribe(self, audio, init_prompt=""):
+            return audio
+
+        def ts_words(self, audio):
+            return [
+                ASRToken(n + .1 - audio[0], n + .9 - audio[0], f"w{n}" + "." * (n % 5 == 4))
+                for n in range(60)
+                if audio[0] <= n + .1 and n + .9 <= audio[-1]
+            ]
+
+        def segments_end_ts(self, audio):
+            return []
+
+    processor = OnlineASRProcessor(ASR())
+    words = []
+    for n in range(60):
+        processor.insert_audio_chunk(n + np.arange(16000, dtype=np.float32) / 16000)
+        words += processor.process_iter()[0]
+        assert processor.get_audio_buffer_end_time() == pytest.approx(n + 1, abs=.01)
+    words += processor.finish()[0]
+
+    assert [word.text.rstrip(".") for word in words] == [f"w{n}" for n in range(60)]
+    assert texts and max(len(text.split()) for text in texts) <= 16
+
+
 def test_a_filtered_gap_is_trimmed_before_it_can_reset_the_speech_after_it():
     """With --no-vac, the faster-whisper filter returns nothing for a pause. Without
     trimming, the 15 s without output end as speech resumes and drop its first word."""

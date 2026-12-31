@@ -289,7 +289,11 @@ class OnlineASRProcessor:
             return
 
         logger.debug("COMPLETED SENTENCE: " + " ".join(token.text for token in self.committed))
-        sentences = self.words_to_sentences(self.committed)
+        # A sentence that ended before the buffer cannot be trimmed, and splitting
+        # the whole session on every pass gets slow.
+        sentences = self.words_to_sentences(
+            [token for token in self.committed if token.end > self.buffer_time_offset]
+        )
         for sentence in sentences:
             logger.debug(f"\tSentence: {sentence.text}")
 
