@@ -101,7 +101,11 @@ with whitespace removed. In WER, `I'm` and `I’m` count as the same single
 word: a right single quotation mark between word characters is normalized
 to a straight apostrophe. Outside words, straight and curly single quotes
 are punctuation, so `'Bonjour' Paul` and `Bonjour Paul` score identically.
-Text normalization is recorded in the report.
+WER preserves combining marks attached to words after NFC normalization.
+For example, the vowel signs in `दिन` and `दीन` distinguish the two words, so
+substituting one for the other counts as one error. Text and emoji presentation
+selectors and enclosing keycaps remain separators. Text normalization is recorded
+in the report.
 
 Failures and timeouts remain visible, keep their partial hypothesis, and have
 null quality scores. Translation errors also invalidate a measured sample.
