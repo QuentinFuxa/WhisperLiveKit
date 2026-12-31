@@ -47,6 +47,8 @@ class BenchmarkSample:
     sentence_id: Optional[int] = None
     # Reference of this sentence_id in each recorded language, its own included.
     translation_references: Dict[str, str] = field(default_factory=dict)
+    # When each word of the reference ends, in seconds; characters for Chinese.
+    word_ends: List[float] = field(default_factory=list)
 
 
     def to_dict(self) -> Dict:
@@ -73,6 +75,9 @@ def load_manifest(path, *, continuous=False):
     Rows without a ``sentence_id`` or without a sibling get no references.
     """
     manifest = json.loads(Path(path).read_text())
+    # Beside the manifest, which stays the same file for the reports that quote its hash.
+    words = Path(path).with_suffix(".words.json")
+    word_ends = json.loads(words.read_text())["word_ends"] if words.exists() else {}
     root = CACHE_DIR / manifest["cache_subdir"]
     rows = manifest["continuous" if continuous else "samples"]
     by_sentence_id: Dict[int, Dict[str, str]] = {}
@@ -85,6 +90,7 @@ def load_manifest(path, *, continuous=False):
         sample_rate=row["sample_rate"], source=row["source"], expected_sha256=row["audio_sha256"],
         sentence_id=row.get("sentence_id"),
         translation_references=dict(by_sentence_id.get(row.get("sentence_id"), {})),
+        word_ends=word_ends.get(row["name"], []),
     ) for row in rows]
 
 

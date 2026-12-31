@@ -18,6 +18,7 @@ from whisperlivekit.benchmark.metrics import (
     same_language,
 )
 from whisperlivekit.benchmark.resources import ResourceMonitor
+from whisperlivekit.benchmark.word_delay import word_delays
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +174,9 @@ class BenchmarkRunner:
         # lead it would license does not exist.
         first_provisional_time_s = None
 
+        # What the reader saw, each time it changed.
+        snapshots = []
+
         def observe(state):
             nonlocal first_provisional_time_s, line_translation_times
             if state.translation_error and state.translation_error not in result.translation_errors:
@@ -180,6 +184,8 @@ class BenchmarkRunner:
             if self.speed != 1:
                 return
             elapsed = time.perf_counter() - feed_started
+            if not snapshots or snapshots[-1][1:] != (state.committed_text, state.text):
+                snapshots.append((elapsed, state.committed_text, state.text))
             # Untranslated source in the buffer is not a draft: nothing was
             # translated at this moment, so it starts no translation clock.
             draft = _published_draft(state) if drafting_backend else ""
@@ -269,6 +275,9 @@ class BenchmarkRunner:
                     # target language is not scored at all.
                     result.chrf = compute_chrf(result.translation_reference, result.translation)
             by_character = sample.language in {"zh", "cmn", "ja", "yue"}
+            if self.speed == 1 and sample.word_ends:
+                result.word_shown_delays_s, result.word_commit_delays_s, result.rewritten_words = word_delays(
+                    sample.reference, sample.word_ends, snapshots, by_character=by_character)
             if sample.category == "nonspeech":
                 invented = normalize_text(result.hypothesis).split()
                 result.invented_words = len("".join(invented)) if by_character else len(invented)

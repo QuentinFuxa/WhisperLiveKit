@@ -1,8 +1,38 @@
 # Benchmarks
 
-The README's published scatter plots remain unchanged. Their coordinates match
-the archived JSON, but the retained data cannot establish a ranking of current
-backends. New runs use the same report as `wlk bench` and write to a separate
+Current figures: [RESULTS.md](RESULTS.md).
+
+## What is measured
+
+Every run sends audio files through the pipeline that serves real clients: voice
+activity detection, the streaming backend, the commit rules. It is never the model
+alone on a whole file. Two questions need two kinds of run:
+
+| Question | Run | Reads |
+|---|---|---|
+| Are the words right? | `--speed 0`: audio sent as fast as it is consumed | WER, or CER for Chinese |
+| How soon does the user see them? | `--speed 1`: audio sent in real time, one packet when its last sample would have been recorded | the delays below, and WER again |
+
+For each word that is recognized, a real-time run measures the time from the end of
+the spoken word to:
+
+- **shown for good**: the moment it is on screen and no longer changes, provisional
+  text included. This is what a reader feels.
+- **committed**: the moment the backend declares it final. Translation, subtitles
+  and commands start from there.
+
+**Rewritten words** are those shown first and changed later, per word of the final
+text. A backend can be fast by showing guesses; this says how often they were wrong.
+
+The times of the spoken words come from a forced aligner
+([script](../scripts/align_benchmark.py)), the same for all backends. Some backends
+stamp words early or late, so their own timestamps would flatter them.
+
+A real-time run needs a machine that does nothing else, and one backend at a time.
+
+The README's older scatter plots remain as published. Their coordinates match the
+archived JSON, but the retained data cannot establish a ranking of current backends.
+New runs use the same report as `wlk bench` and write to a separate
 `benchmarks/runs/` directory.
 
 ## Reproducible corpus
@@ -75,7 +105,7 @@ set `asr_model` to a Cohere repository in `--config` to benchmark Cohere.
 
 ## Measurements
 
-JSON schema 3.4 includes hypotheses, references, WER/CER edit counts, errors,
+JSON schema 3.5 includes hypotheses, references, WER/CER edit counts, errors,
 audio hashes, effective configuration, dependency versions, hardware, source
 commit and dirty state. It adds the translation half of an
 audio-to-translation run: `target_language`, `translation`,
@@ -88,7 +118,8 @@ language, backend and model that translated it. Analyzer scripts under
 Separate startup/warmup records do not contribute to measured quality or
 latency. All measured repetitions retain their sample IDs.
 
-Schema 3.4 adds `invented_words` per row and in the summary, and
+Schema 3.5 adds the delay of each word at speed 1, `word_shown_delays_s` and
+`word_commit_delays_s`, and `rewritten_words`. Schema 3.4 adds `invented_words` per row and in the summary, and
 `summary.by_category`. Schema 3.3 replaces 3.2's single `summary.corpus_chrf` with
 `summary.corpus_chrf_by_pair`, keyed `source->target` and carrying `corpus_chrf`,
 `n_rows` and `n_unscored` for each pair; a 3.2 report's one figure is the score
