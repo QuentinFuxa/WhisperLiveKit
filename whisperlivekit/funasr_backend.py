@@ -237,6 +237,12 @@ class FunASRASR:
             raise ValueError("FunASR returned text without timestamped words.")
 
         spans = self._validated_spans(timestamps, len(words))
+        if not text:
+            # FunASR can suppress a whole partial (e.g. "The.") after alignment.
+            # Validate its original words without emitting a filtered caption.
+            original = re.sub(r"^(?:<\|[^<>|]+\|>)+", "", raw_text)
+            self._project_words(original, words)
+            return []
         pieces = self._project_words(text, words)
         match = _LANGUAGE_TAG.search(raw_text)
         tagged_language = match.group("language") if match else None

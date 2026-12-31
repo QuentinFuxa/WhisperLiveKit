@@ -259,6 +259,31 @@ def test_funasr_empty_result_stays_empty(result):
     assert asr.segments_end_ts(result) == []
 
 
+def test_funasr_filtered_partial_has_no_tokens_or_segment_end():
+    # FunASR returns timestamps for "The." before its postprocessor removes it.
+    asr = _adapter_for_tokens("")
+    result = [
+        {
+            "text": "<|en|><|EMO_UNKNOWN|><|Speech|><|withitn|>The.",
+            "words": ["The", "."],
+            "timestamp": [[870, 930], [1170, 1230]],
+        }
+    ]
+
+    assert asr.ts_words(result) == []
+    assert asr.segments_end_ts(result) == []
+
+
+def test_funasr_filtered_partial_still_validates_alignment():
+    asr = _adapter_for_tokens("")
+    with pytest.raises(ValueError, match="word index"):
+        asr.ts_words([{"text": "The.", "words": ["other"], "timestamp": [[0, 100]]}])
+    with pytest.raises(ValueError, match="unassigned"):
+        asr.ts_words([{"text": "lost<|en|>The.", "words": ["The"], "timestamp": [[0, 100]]}])
+    with pytest.raises(ValueError, match="length"):
+        asr.ts_words([{"text": "The.", "words": ["The"], "timestamp": []}])
+
+
 def test_funasr_decoration_only_output_stays_empty():
     asr = _adapter_for_tokens("")
     result = [{"text": "<|en|><|NEUTRAL|><|Music|><|woitn|>", "words": [], "timestamp": []}]

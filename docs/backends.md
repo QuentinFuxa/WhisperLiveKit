@@ -57,6 +57,10 @@ Use a verified local model snapshot without executing remote model code:
 wlk --backend funasr --model_dir /path/to/SenseVoiceSmall --language yue
 ```
 
+A short partial such as “The.” can disappear during FunASR text cleanup.
+In that case the backend emits no tokens for the partial and continues
+listening. The next update can still contain the complete sentence.
+
 The initial integration supports SenseVoiceSmall transcription in Mandarin
 (`zh`), Cantonese (`yue`), English (`en`), Japanese (`ja`), Korean (`ko`), and
 automatic detection. FunASR uses LocalAgreement only; selecting it with the
