@@ -1473,14 +1473,19 @@ def test_wlk_pull_requests_what_each_whisper_runtime_loads(tmp_path, monkeypatch
     for size in WHISPER_SIZES:
         requests.clear()
         download_model(size)
+        with pytest.raises(CheckpointReached):
+            whisper.load_model(size, device="cpu", decoder_only=True)
+        runtime_repo, runtime_checkpoint = requests
+
+        requests.clear()
         assert cmd_pull(f"faster-whisper:{size}") == 0
+        assert requests == [runtime_repo, runtime_checkpoint], size
+
+        requests.clear()
         with pytest.raises(CheckpointReached):
             whisper.load_model(size, device="cpu")
         assert cmd_pull(f"whisper:{size}") == 0
-
-        runtime_repo, pulled_repo, runtime_checkpoint, pulled_checkpoint = requests
-        assert pulled_repo == runtime_repo, size
-        assert pulled_checkpoint == runtime_checkpoint, size
+        assert requests == [runtime_checkpoint, runtime_checkpoint], size
 
 
 # ---------------------------------------------------------------------------
