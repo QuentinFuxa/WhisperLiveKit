@@ -15,7 +15,8 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) for setup, validation, and test scope.
 
 | Area | Entry points |
 |---|---|
-| Server and protocol adapters | `basic_server.py`, `deepgram_compat.py`, `docs/API.md` |
+| Server and protocol adapters | `basic_server.py`, `deepgram_compat.py`, `openai_realtime.py`, `docs/API.md` |
+| Answers of a language model | `realtime_responses.py`, `web/conversation.js` |
 | Streaming pipeline | `audio_processor.py`, `audio_input.py`, `translation_processor.py`, `tokens_alignment.py` |
 | Backend construction | `online_processor.py` (the contract), `core.py`, `simul_whisper/`, `local_agreement/` |
 | CLI and configuration | `cli.py`, `parse_args.py`, `config.py` |

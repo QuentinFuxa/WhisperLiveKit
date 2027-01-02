@@ -28,6 +28,10 @@ same settings as the CLI.
 | `--cors-origins` | Comma-separated browser origins allowed to call the API | none |
 | `--host` / `--port` | Listening address | `localhost` / `8000` |
 | `--wyoming-uri` | Also serve [Wyoming speech-to-text](API.md#wyoming-speech-to-text) on `tcp://HOST:PORT`; no authentication | disabled |
+| `--llm-model` | Answer what is said with this [language model](integrations.md#talk-with-a-language-model), in the web page and on `/v1/realtime` | disabled |
+| `--llm-url` | Base URL of its OpenAI-compatible API; the `WLK_LLM_API_KEY` environment variable holds the key, if there is one | `http://localhost:11434/v1` (Ollama) |
+| `--llm-instructions` | System prompt of the conversations whose client sends none | short spoken answers |
+| `--llm-options` | JSON object added to each request, e.g. `'{"temperature": 0.3}'` | none |
 
 Backend-specific model paths, language restrictions and optional dependencies
 are described in [backends.md](backends.md) and

@@ -86,17 +86,33 @@ class SimulStreamingOnlineProcessor:
 
     def flush_utterance(self) -> Tuple[List[ASRToken], float]:
         """Final decode on a client flush; the session continues afterwards."""
-        return self._decode_at_cut()
+        tokens, processed_upto = self._decode_at_cut()
+        held = self.buffer
+        if tokens or not held:
+            return tokens, processed_upto
+        # These words wait for more speech to tell the language, and the client
+        # does not. As in end_silence(), the guess is for them only.
+        tokens, processed_upto = self._decode_at_cut(force_language=True)
+        self.model.forget_language()
+        if tokens:
+            self.buffer = []
+            self.model.refresh_segment(complete=True)
+            self.model.global_time_offset = self.end
+        else:
+            # Nothing was committed: keep the audio, and decode it from the start again.
+            self.buffer = held
+            self.model.restart_decoding()
+        return tokens, processed_upto
 
-    def _decode_at_cut(self) -> Tuple[List[ASRToken], float]:
+    def _decode_at_cut(self, force_language=False) -> Tuple[List[ASRToken], float]:
         # A pause detected by the VAD already ends in silence and was decoded
         # by start_silence(); only audio received since then needs this.
-        if not self._audio_since_boundary:
+        if not self._audio_since_boundary and not force_language:
             return [], self.end
         padding_len = int(self.SAMPLING_RATE * self._CUT_PADDING_SECONDS)
         padding = torch.zeros(padding_len)
         self.model.insert_audio(padding)
-        tokens, processed_upto = self.process_iter(is_last=True)
+        tokens, processed_upto = self.process_iter(is_last=True, force_language=force_language)
         # The padding is not part of the stream: take it back out, so audio
         # that follows a flush continues the same segment. A word cut by the
         # flush is then heard whole, with its first half already committed.

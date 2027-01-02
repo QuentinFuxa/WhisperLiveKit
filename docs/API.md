@@ -275,8 +275,9 @@ The server accepts three client shapes on the same path:
   vLLM's Voxtral realtime endpoint. Audio is then 16 kHz PCM16, and the server
   answers with `transcription.delta` and `transcription.done`.
 
-`intent` and `model` in the URL are accepted and ignored: every session is a
-transcription session. Authentication uses the WLK API token as
+`intent` and `model` in the URL are accepted and ignored: a session transcribes,
+and also answers when it asks for [a conversation](#conversations-with-a-language-model).
+Authentication uses the WLK API token as
 `Authorization: Bearer`, which is how OpenAI clients send their API key.
 
 **Session configuration** (GA field, beta field):
@@ -319,7 +320,8 @@ audio is appended; changing them afterwards is answered with an `error` event
 - `session.update`, `transcription_session.update`: answered with
   `session.updated` or `transcription_session.updated`
 
-Any other event, such as `response.create` or `conversation.item.create`, is
+`response.create`, `response.cancel` and `conversation.item.create` need
+[a conversation](#conversations-with-a-language-model). Any other event is
 answered with an `error` event (`unsupported_event`) and the session stays open.
 Binary frames and invalid JSON also get an `error` event.
 
@@ -362,6 +364,67 @@ streaming models; clients should key deltas by `item_id`.
   already delivered; the cleared item is never committed or completed
 - The session closes after `--session-idle-timeout` seconds without a client
   event, with an `error` event (`session_idle_timeout`) and close code 1001
+
+### Conversations with a language model
+
+Start the server with a model that speaks the OpenAI chat completions API, and
+realtime sessions can answer in text. Ollama needs only the model name:
+
+```bash
+wlk --model base --llm-model llama3.2
+# Any other server: vLLM, llama.cpp, LM Studio, a hosted API
+WLK_LLM_API_KEY=... wlk --model base --llm-url https://llm.example/v1 --llm-model my-model
+```
+
+A client asks for a conversation with the GA `session.update`, before any audio:
+
+```json
+{"type": "session.update", "session": {
+  "type": "realtime",
+  "output_modalities": ["text"],
+  "instructions": "You help people choose a book.",
+  "audio": {"input": {"turn_detection": {"type": "server_vad"}}}
+}}
+```
+
+The session transcribes as described above. In addition:
+
+- When turn detection ends a turn, the model answers it. When someone speaks
+  again, the answer stops, `response.done` has the status `cancelled`, and the
+  request to the language model is closed so that it stops computing. What was
+  already written stays in the conversation. If it was only a noise without words,
+  such as a cough, `conversation.item.deleted` removes the unfinished answer and a
+  new response starts. `create_response: false` and
+  `interrupt_response: false` in `turn_detection` disable each behavior
+- With `"turn_detection": null`, send `input_audio_buffer.commit` then
+  `response.create`. The answer waits for the transcript of the committed audio,
+  even if the backend is late. It is empty if nothing was said
+- `instructions` replaces the server's system prompt (`--llm-instructions`);
+  `max_output_tokens` limits each answer. Both can change at any time.
+  `response.create` takes them too, for one answer, along with `metadata`
+- `conversation.item.create` adds a text message (`user`, `assistant` or
+  `system`), to restore an earlier conversation or to give the model context
+- `response.cancel` stops the current answer
+
+An answer is sent as `response.created`, `response.output_item.added`,
+`conversation.item.added`, `response.content_part.added`, one
+`response.output_text.delta` per piece of text, `response.output_text.done`,
+`response.content_part.done`, `response.output_item.done`,
+`conversation.item.done` and `response.done`. The last one has the status
+`completed`, `cancelled`, `incomplete` (the token limit was reached) or `failed`,
+with the reason in `status_details`. The session stays open after a failure, and
+the server's log has the details that the client does not get.
+
+Differences from OpenAI: answers are text only, and audio output, tools,
+`response.create` with `input` or outside the conversation, and editing items are
+refused or unsupported. The server chooses the language model; `usage` is `null`.
+The last 200 messages are sent to it, without counting tokens, and
+`max_output_tokens` as `max_tokens`. Beta and vLLM clients only get transcription.
+
+Without `--api-token`, a web page can start a conversation only if this server
+served it, or if its origin is in `--cors-origins`. Anyone who can reach the
+server can otherwise use the language model, so set `--api-token` before exposing
+it.
 
 ---
 

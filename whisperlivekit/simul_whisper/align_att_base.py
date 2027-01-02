@@ -175,12 +175,16 @@ class AlignAttBase(ABC):
                 break
         logger.info(f"Context after trim: {self.state.context.text} (len: {l})")
 
-    def refresh_segment(self, complete=False):
-        logger.debug("Refreshing segment:")
+    def restart_decoding(self):
+        """Forget the decoded tokens, but not the audio."""
         self.init_tokens()
         self.state.last_attend_frame = -self.cfg.rewind_threshold
         self.state.cumulative_time_offset = 0.0
         self.init_context()
+
+    def refresh_segment(self, complete=False):
+        logger.debug("Refreshing segment:")
+        self.restart_decoding()
         logger.debug(f"Context: {self.state.context}")
         if not complete and len(self.state.segments) > 2:
             self.state.segments = self.state.segments[-2:]

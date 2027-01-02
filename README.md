@@ -63,6 +63,9 @@ pip install whisperlivekit
 wlk --model base --language en
 
 
+# Talk with a language model: here Ollama, or any OpenAI-compatible API (--llm-url)
+wlk --model base --language en --llm-model llama3.2
+
 # Auto-pull model and start server
 wlk run whisper:tiny
 
@@ -95,7 +98,8 @@ client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 # Deepgram-compatible WebSocket, also used by Pipecat and LiveKit Agents
 # See docs/API.md for supported options and docs/integrations.md for agents
 
-# OpenAI Realtime transcription sessions (GA, beta and vLLM clients)
+# OpenAI Realtime transcription sessions (GA, beta and vLLM clients),
+# and conversations with a language model, answered in text
 ws://localhost:8000/v1/realtime
 
 # Wyoming speech-to-text for Home Assistant: wlk --wyoming-uri tcp://127.0.0.1:10300

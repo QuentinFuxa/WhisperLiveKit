@@ -28,7 +28,11 @@ let availableMicrophones = [];
 let selectedMicrophoneId = null;
 let serverUseAudioWorklet = null;
 let configReadyResolve;
-const configReady = new Promise((r) => (configReadyResolve = r));
+let configReady = null;
+// conversation.js replaces these to talk to /v1/realtime instead of /asr.
+let openSocket = () => new WebSocket(websocketUrl);
+let captureSampleRate = 16000;
+let startHint = "Click to start transcription";
 let outputAudioContext = null;
 let audioSource = null;
 const LAG_DISPLAY_THRESHOLD = 0.1;
@@ -61,6 +65,7 @@ const websocketDefaultSpan = document.getElementById("wsDefaultUrl");
 const linesTranscriptDiv = document.getElementById("linesTranscript");
 const timerElement = document.querySelector(".timer");
 const themeRadios = document.querySelectorAll('input[name="theme"]');
+const modeInputs = document.querySelectorAll('input[name="mode"]'); // empty without a language model
 const microphoneSelect = document.getElementById("microphoneSelect");
 
 const settingsToggle = document.getElementById("settingsToggle");
@@ -181,9 +186,12 @@ function handleMicrophoneChange() {
   if (isRecording) {
     statusText.textContent = "Switching microphone... Please wait.";
     stopRecording().then(() => {
-      setTimeout(() => {
-        toggleRecording();
-      }, 1000);
+      const restart = () => {
+        // A conversation first waits for its last answer.
+        if (waitingForStop) setTimeout(restart, 200);
+        else if (!isRecording) toggleRecording();
+      };
+      setTimeout(restart, 1000);
     });
   }
 }
@@ -231,8 +239,9 @@ websocketInput.addEventListener("change", () => {
 
 function setupWebSocket() {
   return new Promise((resolve, reject) => {
+    configReady = new Promise((r) => (configReadyResolve = r));
     try {
-      websocket = new WebSocket(websocketUrl);
+      websocket = openSocket();
     } catch (error) {
       statusText.textContent = "Invalid WebSocket URL. Please check and try again.";
       reject(error);
@@ -282,7 +291,9 @@ function setupWebSocket() {
 
     websocket.onerror = () => {
       statusText.textContent = "Error connecting to WebSocket.";
-      reject(new Error("Error connecting to WebSocket"));
+      const error = new Error("Error connecting to WebSocket");
+      error.refusal = websocket?.refusal;
+      reject(error);
     };
 
     websocket.onmessage = (event) => {
@@ -737,6 +748,7 @@ async function startRecording() {
         command: "init",
         config: {
           sampleRate: audioContext.sampleRate,
+          targetSampleRate: captureSampleRate,
         },
       });
 
@@ -892,6 +904,8 @@ async function toggleRecording() {
       return;
     }
     console.log("Connecting to WebSocket");
+    // The view decides where the audio goes: it cannot change half way.
+    for (const input of modeInputs) input.disabled = true;
     try {
       if (websocket && websocket.readyState === WebSocket.OPEN) {
         await configReady;
@@ -902,8 +916,10 @@ async function toggleRecording() {
         await startRecording();
       }
     } catch (err) {
-      statusText.textContent = "Could not connect to WebSocket or access mic. Aborted.";
+      statusText.textContent = err.refusal || "Could not connect to WebSocket or access mic. Aborted.";
       console.error(err);
+    } finally {
+      for (const input of modeInputs) input.disabled = false;
     }
   } else {
     console.log("Stopping recording");
@@ -926,7 +942,7 @@ function updateUI() {
       statusText.textContent !== "Finished processing audio! Ready to record again." &&
       statusText.textContent !== "Processing finalized or connection closed."
     ) {
-      statusText.textContent = "Click to start transcription";
+      statusText.textContent = startHint;
     }
   }
   if (!waitingForStop) {

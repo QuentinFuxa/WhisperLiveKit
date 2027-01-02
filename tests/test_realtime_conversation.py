@@ -1,0 +1,448 @@
+"""Answers of a language model on /v1/realtime, against a real chat completion server."""
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from tests.test_openai_realtime import (  # noqa: F401 (fake_processor is a fixture)
+    _DISCONNECT,
+    EventLog,
+    RecordingWebSocket,
+    _append,
+    _line,
+    _pause,
+    _serve,
+    _stop,
+    _text,
+    _token,
+    fake_processor,
+)
+from whisperlivekit.config import WhisperLiveKitConfig
+from whisperlivekit.deepgram_compat import DeepgramOptions
+from whisperlivekit.openai_realtime import (
+    RealtimeTranscriptAdapter,
+    handle_openai_realtime_websocket,
+)
+from whisperlivekit.realtime_responses import Conversation, origin_allowed
+from whisperlivekit.timed_objects import AudioStreamEvent, FrontData
+
+_REALTIME = {"type": "session.update", "session": {
+    "type": "realtime",
+    "output_modalities": ["text"],
+    "instructions": "Be brief.",
+    "audio": {"input": {"turn_detection": None}},
+}}
+
+
+class FakeLLM:
+    """``answers`` holds, per request, the text chunks; None leaves the answer unfinished."""
+
+    def __init__(self):
+        self.answers = []
+        self.requests = []
+        self.headers = []
+        self.hung_up = asyncio.Event()
+        self.url = None
+
+    async def complete(self, request: Request):
+        self.requests.append(await request.json())
+        self.headers.append(request.headers)
+        answer = self.answers.pop(0)
+        if isinstance(answer, int):
+            return JSONResponse({"error": {"message": "secret detail"}}, status_code=answer)
+
+        async def stream():
+            for text in answer:
+                if text is None:
+                    try:
+                        await asyncio.sleep(30)
+                    finally:
+                        self.hung_up.set()
+                if text == "<cut>":
+                    return
+                # As vLLM does: characters such as U+2028 are not escaped.
+                chunk = {"choices": [{"delta": {"content": text}, "finish_reason": None}]}
+                yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+            yield 'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n\n'
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@asynccontextmanager
+async def _llm():
+    llm = FakeLLM()
+    app = FastAPI()
+    app.post("/v1/chat/completions")(llm.complete)
+    server, task, listener, port = await _serve(app)
+    llm.url = f"http://127.0.0.1:{port}/v1"
+    try:
+        yield llm
+    finally:
+        await _stop(server, task, listener)
+
+
+def _config(url="http://127.0.0.1:9/v1", **options):
+    return WhisperLiveKitConfig(llm_model="tiny-chat", llm_url=url, **options)
+
+
+@asynccontextmanager
+async def _session(config, *, headers=None):
+    """A client whose ``ask(event)`` sends and ``until(type)`` returns the next such event."""
+    websocket = RecordingWebSocket(headers=headers)
+    session = asyncio.create_task(handle_openai_realtime_websocket(websocket, object(), config))
+    read = 0
+
+    async def until(event_type):
+        nonlocal read
+        async with asyncio.timeout(5):
+            while True:
+                while read < len(websocket.sent):
+                    read += 1
+                    if websocket.sent[read - 1]["type"] == event_type:
+                        return websocket.sent[read - 1]
+                await asyncio.sleep(0.005)
+
+    def ask(event):
+        websocket.incoming.put_nowait(event if "text" in event else _text(event))
+
+    try:
+        yield SimpleNamespace(ask=ask, until=until, sent=websocket.sent)
+    finally:
+        websocket.incoming.put_nowait(_DISCONNECT)
+        await asyncio.wait_for(session, timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_openai_sdk_holds_a_conversation(fake_processor):  # noqa: F811
+    openai = pytest.importorskip("openai")
+    from fastapi import WebSocket
+    from openai.types.realtime import RealtimeServerEvent
+    from pydantic import TypeAdapter
+
+    validator = TypeAdapter(RealtimeServerEvent)
+    async with _llm() as llm:
+        llm.answers = [["Hi", " there\u2028friend."], ["Bye."]]
+        config = _config(llm.url, llm_api_key="key", llm_options={"temperature": 0})
+        app = FastAPI()
+
+        @app.websocket("/v1/realtime")
+        async def realtime(websocket: WebSocket):
+            await handle_openai_realtime_websocket(websocket, object(), config)
+
+        server, task, listener, port = await _serve(app)
+        client = openai.AsyncOpenAI(base_url=f"http://127.0.0.1:{port}/v1", api_key="unused")
+        raw_events = []
+        try:
+            async with client.realtime.connect(model="any") as connection:
+                await connection.session.update(session=_REALTIME["session"])
+                for turn in (1, 2):
+                    await connection.input_audio_buffer.append(
+                        audio=json.loads(_append(b"\0\0" * 4800)["text"])["audio"]
+                    )
+                    # The transcript only comes after the commit; the answer waits for it.
+                    await connection.input_audio_buffer.commit()
+                    await connection.response.create()
+                    while [event["type"] for event in raw_events].count("response.done") < turn:
+                        raw = json.loads(await asyncio.wait_for(connection.recv_bytes(), timeout=5))
+                        validator.validate_python(raw)
+                        raw_events.append(raw)
+        finally:
+            await _stop(server, task, listener)
+
+    types = [event["type"] for event in raw_events]
+    assert "error" not in types
+    assert raw_events[1]["session"]["model"] == "tiny-chat"
+    first = types.index("response.created")
+    answer = [kind for kind in types[first:types.index("response.done") + 1] if "input_audio" not in kind]
+    assert [kind for kind in answer if kind.startswith("response.")] == [
+        "response.created",
+        "response.output_item.added",
+        "response.content_part.added",
+        "response.output_text.delta",
+        "response.output_text.delta",
+        "response.output_text.done",
+        "response.content_part.done",
+        "response.output_item.done",
+        "response.done",
+    ]
+    done = [event["response"] for event in raw_events if event["type"] == "response.done"]
+    assert [response["status"] for response in done] == ["completed", "completed"]
+    assert done[0]["output"][0]["content"] == [{"type": "output_text", "text": "Hi there\u2028friend."}]
+    # Each item names the one before it, spoken or answered.
+    added = [event for event in raw_events if event["type"] == "conversation.item.added"]
+    assert [event["item"]["role"] for event in added] == ["user", "assistant", "user", "assistant"]
+    assert [event["previous_item_id"] for event in added] == [None] + [event["item"]["id"] for event in added[:-1]]
+    assert llm.requests[1] == {
+        "temperature": 0,
+        "model": "tiny-chat",
+        "stream": True,
+        "messages": [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "Hi there\u2028friend."},
+            {"role": "user", "content": "world"},
+        ],
+    }
+    assert llm.headers[0]["authorization"] == "Bearer key"
+
+
+@pytest.mark.asyncio
+async def test_speaking_again_stops_the_answer_and_the_model():
+    async with _llm() as llm:
+        llm.answers = [["Once upon", None], ["Sure."]]
+        log = EventLog()
+        conversation = Conversation(log, _config(llm.url))
+        options = DeepgramOptions(
+            language=None, interim_results=False, vad_events=True, endpointing_ms=500, utterance_end_ms=None
+        )
+        adapter = RealtimeTranscriptAdapter(log, options, conversation=conversation)
+
+        async def wait_for(event_type, count=1):
+            async with asyncio.timeout(5):
+                while len(log.of(event_type)) < count:
+                    await asyncio.sleep(0.005)
+
+        try:
+            story = _line(_token(0.2, 0.9, " Story"))
+            await adapter.process_stream_event(AudioStreamEvent("speech_started", 0.2))
+            await adapter.process_update(FrontData(lines=[story]))
+            await _pause(adapter, 1.0, 1.6)
+            await wait_for("response.output_text.delta")
+
+            await adapter.process_stream_event(AudioStreamEvent("speech_started", 2.0))
+            await asyncio.wait_for(llm.hung_up.wait(), timeout=5)
+            # The client knows that the answer stopped before the new turn starts.
+            assert log.types()[-2:] == ["response.done", "input_audio_buffer.speech_started"]
+            response = log.of("response.done")[0]["response"]
+            assert response["status"] == "cancelled"
+            assert response["status_details"]["reason"] == "turn_detected"
+            assert response["output"][0]["status"] == "incomplete"
+
+            await adapter.process_update(FrontData(lines=[story, _line(_token(2.1, 2.5, " Stop"))]))
+            await _pause(adapter, 2.6, 3.2)
+            await wait_for("response.done", 2)
+        finally:
+            await conversation.close()
+
+    assert [message["content"] for message in llm.requests[1]["messages"][1:]] == ["Story", "Once upon", "Stop"]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_cut_by_a_noise_is_written_again_and_speech_still_stops_it():
+    async with _llm() as llm:
+        llm.answers = [["Once upon", None], ["Once more", None]]
+        log = EventLog()
+        conversation = Conversation(log, _config(llm.url))
+        options = DeepgramOptions(
+            language=None, interim_results=False, vad_events=True, endpointing_ms=500, utterance_end_ms=None
+        )
+        adapter = RealtimeTranscriptAdapter(log, options, conversation=conversation)
+        conversation.add_speech("item_question")
+        conversation.set_transcript("item_question", "Story")
+
+        async def deltas(count):
+            async with asyncio.timeout(5):
+                while len(log.of("response.output_text.delta")) < count:
+                    await asyncio.sleep(0.005)
+
+        try:
+            await conversation.turn_ended()
+            await deltas(1)
+            await adapter.process_stream_event(AudioStreamEvent("speech_started", 0.2))
+            (cut,) = log.of("response.done")
+            await _pause(adapter, 0.4, 1.0)  # a cough: no words, so the turn stays open
+            await deltas(2)
+            assert log.of("conversation.item.deleted")[0]["item_id"] == cut["response"]["output"][0]["id"]
+            # The unfinished answer is not part of the question any more.
+            assert llm.requests[1] == llm.requests[0]
+
+            await adapter.process_stream_event(AudioStreamEvent("speech_started", 2.0))
+            assert [event["response"]["status"] for event in log.of("response.done")] == ["cancelled"] * 2
+        finally:
+            await conversation.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelling_an_answer_keeps_the_turn_that_waits_behind_it():
+    async with _llm() as llm:
+        llm.answers = [["Fine."]]
+        log = EventLog()
+        conversation = Conversation(log, _config(llm.url))
+        try:
+            await conversation.turn_ended()
+            await conversation.turn_ended()  # interrupt_response is off: the second turn queues
+            await conversation.handle({"type": "response.cancel"})
+            async with asyncio.timeout(5):
+                while len(log.of("response.done")) < 2:
+                    await asyncio.sleep(0.005)
+        finally:
+            await conversation.close()
+    # Cancelled before its first step, the first answer is still reported.
+    assert [event["response"]["status"] for event in log.of("response.done")] == ["cancelled", "completed"]
+    assert len(log.of("response.created")) == 2
+
+
+@pytest.mark.asyncio
+async def test_context_first_answers_in_parts_and_silence():
+    async with _llm() as llm:
+        llm.answers = [[[{"type": "thinking", "thinking": "hm"}, {"type": "text", "text": "Paris."}]], [3]]
+        log = EventLog()
+        conversation = Conversation(log, _config(llm.url))
+
+        async def answer():
+            count = len(log.of("response.done"))
+            await conversation.handle({"type": "response.create"})
+            async with asyncio.timeout(5):
+                while len(log.of("response.done")) == count:
+                    await asyncio.sleep(0.005)
+            return log.of("response.done")[-1]["response"]
+
+        try:
+            for text, after in (("And you?", None), ("Hi.", "root")):
+                await conversation.handle({
+                    "type": "conversation.item.create", "previous_item_id": after,
+                    "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
+                })
+            assert (await answer())["output"][0]["content"][0]["text"] == "Paris."
+            assert llm.requests[0]["messages"][1]["content"] == "Hi.\nAnd you?"
+            assert (await answer())["status"] == "failed"
+
+            # Someone pressed the button and said nothing.
+            conversation.add_speech("item_silent")
+            conversation.set_transcript("item_silent", "")
+            silent = await answer()
+            assert (silent["status"], silent["output"]) == ("completed", [])
+            assert len(llm.requests) == 2
+        finally:
+            await conversation.close()
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_words_are_held_back_asks_for_them():
+    options = DeepgramOptions(
+        language=None, interim_results=False, vad_events=True, endpointing_ms=500, utterance_end_ms=None
+    )
+    log = EventLog()
+    adapter = RealtimeTranscriptAdapter(log, options)
+    await adapter.process_stream_event(AudioStreamEvent("speech_started", 0.2))
+    await adapter.process_update(FrontData(buffer_transcription=" Bonjour"))
+    await _pause(adapter, 1.0, 1.3)
+    assert not adapter.wants_flush
+    await adapter.process_stream_event(AudioStreamEvent("audio_advanced", 1.6))
+    assert adapter.wants_flush
+
+    await adapter.process_update(FrontData(lines=[_line(_token(0.2, 0.9, " Bonjour"))]))
+    await adapter.process_stream_event(AudioStreamEvent("flush_complete", 1.6))
+    (completed,) = log.of("conversation.item.input_audio_transcription.completed")
+    assert completed["transcript"] == "Bonjour"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_answer_is_reported_and_the_session_goes_on(fake_processor, caplog):  # noqa: F811
+    async with _llm() as llm:
+        llm.answers = [500, ["Half", "<cut>"], ["Fine."]]
+        async with _session(_config(llm.url)) as client:
+            client.ask(_REALTIME)
+            client.ask({"type": "conversation.item.create", "item": {
+                "type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hi"}],
+            }})
+            results = []
+            for _ in range(3):
+                client.ask({"type": "response.create"})
+                results.append((await client.until("response.done"))["response"])
+
+    assert [response["status"] for response in results] == ["failed", "failed", "completed"]
+    assert results[0]["status_details"]["error"]["message"] == "The language model server answered HTTP 500."
+    assert results[1]["output"][0]["content"][0]["text"] == "Half"
+    # What the LLM server said is for the operator only.
+    assert "secret detail" in caplog.text
+    assert "secret detail" not in json.dumps(client.sent)
+
+    async with _session(_config()) as client:
+        client.ask(_REALTIME)
+        client.ask({"type": "response.create"})
+        response = (await client.until("response.done"))["response"]
+    assert response["status_details"]["error"]["message"] == "The language model server cannot be reached."
+
+
+@pytest.mark.asyncio
+async def test_one_answer_at_a_time_and_cancel(fake_processor):  # noqa: F811
+    async with _llm() as llm:
+        llm.answers = [["Once upon", None]]
+        # The idle timeout is for clients that left, not for those that wait for an answer.
+        async with _session(_config(llm.url, session_idle_timeout=0.2)) as client:
+            client.ask(_REALTIME)
+            client.ask({"type": "response.cancel"})
+            assert (await client.until("error"))["error"]["code"] == "response_cancel_not_active"
+            client.ask({"type": "response.create"})
+            await client.until("response.output_text.delta")
+            client.ask({"type": "response.create"})
+            assert (await client.until("error"))["error"]["code"] == "conversation_already_has_active_response"
+            await asyncio.sleep(0.4)
+            client.ask({"type": "response.cancel"})
+            response = (await client.until("response.done"))["response"]
+            assert response["status_details"] == {"type": "cancelled", "reason": "client_cancelled"}
+            await asyncio.wait_for(llm.hung_up.wait(), timeout=5)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("config", "headers", "session", "param"),
+    [
+        (WhisperLiveKitConfig(), None, {}, "session.type"),
+        (_config(), {"origin": "https://evil.example", "host": "localhost:8000"}, {}, "session.type"),
+        (_config(), None, {"output_modalities": ["audio"]}, "session.output_modalities"),
+        (_config(), None, {"tools": [{"type": "function", "name": "f"}]}, "session.tools"),
+    ],
+)
+async def test_conversations_that_cannot_work_are_refused(fake_processor, config, headers, session, param):  # noqa: F811
+    async with _session(config, headers=headers) as client:
+        client.ask({"type": "session.update", "session": {"type": "realtime", **session}})
+        assert (await client.until("error"))["error"]["param"] == param
+        client.ask({"type": "response.create"})
+        assert (await client.until("error"))["error"]["code"] == "unsupported_event"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("origin", "allowed"), [("http://localhost:8000", ""), ("https://app.example", "https://app.example")])
+async def test_the_page_of_the_server_and_allowed_origins_can_talk(fake_processor, origin, allowed):  # noqa: F811
+    headers = {"origin": origin, "host": "localhost:8000"}
+    async with _session(_config(cors_origins=allowed), headers=headers) as client:
+        client.ask({"type": "session.update", "session": {"type": "realtime"}})
+        session = (await client.until("session.updated"))["session"]
+    assert session["type"] == "realtime"
+    assert session["audio"]["input"]["turn_detection"]["create_response"] is True
+
+
+def test_only_pages_of_this_server_may_use_the_model():
+    def allowed(origin, host, client="127.0.0.1", **options):
+        headers = {"host": host, **({"origin": origin} if origin else {})}
+        websocket = SimpleNamespace(headers=headers, client=SimpleNamespace(host=client))
+        return origin_allowed(websocket, _config(**options))
+
+    assert allowed(None, "localhost:8000")
+    assert allowed("http://localhost:8000", "localhost:8000")
+    assert allowed("https://wlk.example", "wlk.example", client="203.0.113.7")
+    assert not allowed("http://localhost:3000", "localhost:8000")
+    # The name of another site, made to point to this machine.
+    assert not allowed("http://evil.example:8000", "evil.example:8000")
+    assert allowed("http://evil.example:8000", "localhost:8000", api_token="secret")
+
+
+def test_the_page_offers_the_conversation_only_with_a_language_model():
+    from whisperlivekit import get_inline_ui_html, parse_args
+
+    assert 'id="messages"' not in get_inline_ui_html()
+    page = get_inline_ui_html("a<b")
+    assert page.count('id="messages"') == page.count('name="mode" value="conversation"') == 1
+    assert "a&lt;b" in page
+    assert "class RealtimeSocket" in page
+
+    config = parse_args(["--llm-model", "qwen3", "--llm-options", '{"reasoning_effort": "none"}'])
+    assert config.llm_url == "http://localhost:11434/v1"
+    assert config.llm_options == {"reasoning_effort": "none"}

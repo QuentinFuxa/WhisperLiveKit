@@ -1,0 +1,12 @@
+<div class="segmented conversation-modes" role="radiogroup" aria-label="What the page shows">
+            <input type="radio" id="mode-conversation" name="mode" value="conversation" />
+            <label for="mode-conversation">Conversation</label>
+            <input type="radio" id="mode-transcript" name="mode" value="transcript" />
+            <label for="mode-transcript">Transcript</label>
+        </div>
+        <!-- view -->
+        <div id="conversation" hidden>
+            <p class="conversation-intro">Press the button and talk. <span class="conversation-model">{{model}}</span> answers when you pause, and stops when you speak again.</p>
+            <div id="messages" role="log"></div>
+            <button id="newConversation" type="button" hidden>New conversation</button>
+        </div>
