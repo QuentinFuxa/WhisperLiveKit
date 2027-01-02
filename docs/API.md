@@ -1099,9 +1099,13 @@ The lines that say one of them then have its identifier, in the order of the tex
   only the client can tell, or ask.
 - The longest phrase wins: "atlas pro" does not name `Atlas`, even if `Atlas Pro` is in the
   list without an `id`.
-- Case, spaces and most punctuation do not matter: "whisper live kit" names
+- Case does not matter, nor does a space inside of a name: "whisper live kit" names
   `WhisperLiveKit`, "l'atlas" names `Atlas`. What makes another name does: `C`, `C++` and
-  `C#`, or `1.5` and `15`. "Jose" names `José`, unless `Jose` is in the list too.
+  `C#`, or `1.5`, `1 5` and `15`. A Latin accent more or less is accepted when no phrase is
+  written the same way: "Jose" names `José`, unless `Jose` is in the list too.
+- A name does not go on after a comma or the end of a sentence, unless the phrase has one
+  there: "ask Ada, Martin is away" does not name `Ada Martin`. Words joined by a slash or a
+  hyphen are one word: "Atlas-based" does not name `Atlas`.
 - Nothing is guessed from a word that looks like a phrase: what the model misheard, and the
   vocabulary did not correct, names nothing. Neither does a number written in another way,
   such as "version two" for `Version 2`.
@@ -1109,6 +1113,7 @@ The lines that say one of them then have its identifier, in the order of the tex
   a longer word: 京都 in 東京都, unless 東京都 is in the list.
 - A mention says that the phrase was said, not what the user wants of it: "not Atlas, Atlas
   Pro" mentions both.
+- With diarization, a phrase split between two speakers is on neither line.
 - Only confirmed text has mentions. While a phrase may go on, its mention can change:
   `Atlas` becomes `Atlas Pro`. It no longer does after the end of the sentence, or once
   2 seconds without speech separate it from the next words.

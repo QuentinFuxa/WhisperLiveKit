@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from itertools import islice
 from typing import Any, Dict, NamedTuple, Optional, Tuple, Union
 
-from whisperlivekit.timed_objects import _SPACELESS_CHAR_RE, PUNCTUATION_MARKS, TimedText
+from whisperlivekit.timed_objects import _SPACELESS_CHAR_RE, PUNCTUATION_MARKS
 from whisperlivekit.tokens_alignment import TokensAlignment
 from whisperlivekit.vocabulary import MAX_PHRASE_CHARS, bare
 
@@ -26,30 +26,39 @@ _POSSESSIVE = re.compile(r"(?<=\w)['’]s\W*$", re.IGNORECASE)
 # A name may end before a dash that has no space around it, and in Thai or Chinese anywhere.
 _PARTS = re.compile(f"([\u2014\u2013…]+|\\.{{2,}}|{_SPACELESS_CHAR_RE.pattern})")
 # The point of "J. K. Rowling" and "Dr. Jones" ends no sentence.
-_ABBREVIATION = re.compile(r"\W*(?:(?:[^\W\d_]\.)+|(?:dr|mrs?|ms|prof|st|jr|sr|mme|mlle)\.)", re.IGNORECASE)
-_MARK_INSIDE = re.compile(f"[{''.join(map(re.escape, PUNCTUATION_MARKS))}].")
+_ABBREVIATION = re.compile(r"\W*(?:(?:[^\W\d_]\.)+|(?:dr|mrs?|ms|prof|st|jr|sr|mme|mlle|vs|no)\.)", re.IGNORECASE)
+# What separates two names: "ask Ada, Martin is away" is not "Ada Martin".
+_SEPARATORS = f"[{''.join(map(re.escape, sorted(PUNCTUATION_MARKS)))}؟।۔,;:،、，；：]"
+_SEPARATED = re.compile(_SEPARATORS + r"[\"'’”»)\]」』）】]*$")
+_MARK_INSIDE = re.compile(_SEPARATORS + ".")
 _SYMBOLS = re.compile(r"[\W_]")
 # More than any phrase has: symbols without a letter must not keep the words open forever.
 _MOST_PIECES = _MOST_CHARS = 2 * MAX_PHRASE_CHARS
 
 
+def _is_mark(char):
+    """Whether this is an accent, a vowel or a tone that belongs to the letter before."""
+    return bool(char) and unicodedata.category(char)[0] == "M"
+
+
 def _identity(text, accents=True):
     """What makes two names the same one: more than the letters and digits of ``bare``.
 
-    ``C``, ``C++`` and ``C#`` are not, nor ``1.5`` and ``15``, nor two words of a script
+    ``C``, ``C++`` and ``C#`` are not, nor ``1.5``, ``1 5`` and ``15``, nor two words of a script
     whose marks are letters. Only Latin accents may be left out, as people do.
     """
-    kept, latin = [], False
-    chars = unicodedata.normalize("NFD", text.lower())
-    for position, char in enumerate(chars):
-        if unicodedata.category(char)[0] == "M":
+    kept, gap, latin = [], "", False
+    for char in unicodedata.normalize("NFD", text.lower()):
+        if _is_mark(char):
             if accents or not latin:
                 kept.append(char)
-        elif char.isalnum() or char in "+#" and (chars[position - 1:position].isalpha() or kept[-1:] == ["+"]):
+        elif char.isalnum() or char in "+#" and not gap and kept and (kept[-1].isalpha() or kept[-1] == "+"):
+            if gap and char.isdigit() and kept and kept[-1].isdigit():
+                kept.append(" " if " " in gap else ".")  # "1, 2" is not 12.
             kept.append(char)
-            latin = "LATIN" in unicodedata.name(char, "")
-        elif not char.isspace() and chars[position - 1:position].isdigit() and chars[position + 1:position + 2].isdigit():
-            kept.append(".")
+            gap, latin = "", "LATIN" in unicodedata.name(char, "")
+        else:
+            gap += char
     return "".join(kept)
 
 
@@ -95,7 +104,7 @@ def _pieces(text):
             word = word[:possessive.start()]
         parts = []
         for part in filter(None, _PARTS.split(word)):
-            if parts and unicodedata.category(part[0])[0] == "M":
+            if parts and _is_mark(part[0]):
                 parts[-1] += part  # A vowel or a tone of the letter before.
             else:
                 parts.append(part)
@@ -105,15 +114,15 @@ def _pieces(text):
     return pieces
 
 
-def _sentence_ends(pieces):
-    """Where a sentence ends inside of a text, in letters and digits from its start."""
+def _breaks(pieces):
+    """Where a sentence or a part of it ends inside of a text, in letters and digits from its start."""
     ends, length, closed = set(), 0, False
     for piece in pieces:
         if piece.key and closed:
             ends.add(length)
             closed = False
         length += len(piece.key)
-        closed = closed or TimedText(text=piece.text).ends_sentence() and not _ABBREVIATION.fullmatch(piece.text)
+        closed = closed or bool(_SEPARATED.search(piece.text)) and not _ABBREVIATION.fullmatch(piece.text)
     return ends
 
 
@@ -133,7 +142,7 @@ class _Names:
 
     def _same(self, key, said):
         """``(phrase, ids)`` of what these pieces name, if they name something."""
-        text, ends = " ".join(piece.text for piece in said), _sentence_ends(said)
+        text, ends = " ".join(piece.text for piece in said), _breaks(said)
         for accents in (True, False):
             identity = _identity(text, accents)
             same = [
@@ -142,7 +151,7 @@ class _Names:
                 # The article "a" is not the column "A".
                 and (len(identity) > 1 or _SYMBOLS.sub("", text) == _SYMBOLS.sub("", phrase))
                 # "Click save. As for the rest" is not "Save as".
-                and (not ends or _MARK_INSIDE.search(phrase) and ends <= _sentence_ends(_pieces(phrase)))]
+                and (not ends or _MARK_INSIDE.search(phrase) and ends <= _breaks(_pieces(phrase)))]
             if same:
                 phrase = next((phrase for phrase, ids in same if ids), same[0][0])
                 return phrase, tuple(dict.fromkeys(identifier for _, ids in same for identifier in ids))
@@ -207,7 +216,8 @@ class MentionFinder:
                 self.end()
             last = self._open[-1].text if self._open else ""
             if (last.strip() and len(last) < _MOST_CHARS and not sep
-                    and not TokensAlignment._opens_word(text, last[-1], True)):
+                    # Whisper writes the vowels and tones of Thai as tokens of their own.
+                    and (_is_mark(text[:1]) or not TokensAlignment._opens_word(text, last[-1], True))):
                 self._open[-1].tokens.append(token)
             else:
                 self._open.append(_Word(token, self._names))

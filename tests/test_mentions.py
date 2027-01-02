@@ -47,8 +47,9 @@ def test_a_list_gives_identifiers_to_some_of_its_phrases():
     # Every line that says it would carry them all.
     phrases, ids, ignored = normalize_vocabulary([{"text": "Reply", "id": i} for i in range(55)])
     assert (phrases, len(ids["Reply"]), ignored) == (("Reply",), 50, 5)
+    assert normalize_vocabulary(["Export \ud83d", {"text": "\ud83d", "id": 1}]) == (("Export",), {}, 1)
     for wrong in ([{"id": "a"}], [{"text": "a", "id": True}], [{"text": "a", "id": 1.5}],
-                  [{"text": "a", "id": ["b"]}], [{"text": "a", "id": "x" * 101}], [{"text": "a", "id": 2**53}], [["a", "b"]]):
+                  [{"text": "a", "id": ["b"]}], [{"text": "a", "id": "x" * 101}], [{"text": "a", "id": 2**53}], [{"text": "a", "id": "cut \ud83d"}], [["a", "b"]]):
         with pytest.raises(ValueError):
             normalize_vocabulary(wrong)
 
@@ -85,6 +86,13 @@ def test_what_is_written_names_a_phrase(text, named):
     ("バス", ("パス",), []),
     (" कल", ("काल",), []),
     ("ม้า", ("มา", "ม"), []),
+    ("ม|้|า", ("มา", "ม"), []),
+    ("ไม|้| |พ|ี|่", ("ไม", "ไม้", "พี", "พี่"), ["ไม้", "พี่"]),
+    (" page| 1|,| 2| and| 3", ("Page 1", "Page 12"), ["Page 1"]),
+    (" press| F|1| 2| times", ("F1", "F12"), ["F1"]),
+    (" ask| Ada|,| Martin| is| away", ("Ada Martin", "Ada"), ["Ada"]),
+    (" Kramer| vs.| Kramer", ("Kramer vs Kramer",), ["Kramer vs Kramer"]),
+    (" أطلس|؟| برو", ("أطلس برو", "أطلس"), ["أطلس"]),
     (" J.| K.| Rowling| and| Dr.| Jones", ("J.K. Rowling", "Dr Jones"), ["J.K. Rowling", "Dr Jones"]),
     (" Atlas|\u2014|the| one|...|and| Nova", ("Atlas", "One", "Nova"), ["Atlas", "One", "Nova"]),
 ])

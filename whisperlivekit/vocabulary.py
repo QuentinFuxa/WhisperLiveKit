@@ -22,10 +22,16 @@ MAX_IDS_PER_PHRASE = 50
 MAX_WORDS = 5
 
 
+def _valid(text):
+    """Without the half characters that JavaScript leaves when it cuts an emoji: they can
+    neither be given to a model nor sent back."""
+    return text.encode("utf-8", "ignore").decode("utf-8")
+
+
 def _entry(entry):
     """``(text, identifier or None)`` of an entry of a client's list."""
     if isinstance(entry, str):
-        return entry, None
+        return _valid(entry), None
     if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
         raise ValueError('vocabulary must be a list of strings, or of {"text": ..., "id": ...} objects.')
     identifier = entry.get("id")
@@ -34,7 +40,9 @@ def _entry(entry):
             or type(identifier) is int and abs(identifier) < 2**53):
         raise ValueError(
             f"The id of a phrase must be a string of at most {MAX_ID_CHARS} characters, or an integer below 2^53.")
-    return entry["text"], identifier
+    if isinstance(identifier, str) and _valid(identifier) != identifier:
+        raise ValueError("The id of a phrase has half of a character, such as an emoji cut in two.")
+    return _valid(entry["text"]), identifier
 
 
 def normalize_vocabulary(entries):
