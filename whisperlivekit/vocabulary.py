@@ -10,6 +10,8 @@ a millisecond, and no audio is encoded again.
 import re
 import unicodedata
 from collections import Counter, defaultdict
+from functools import cached_property
+from os.path import commonprefix
 
 MAX_PHRASES = 2000
 MAX_PHRASE_CHARS = 100
@@ -20,8 +22,8 @@ MAX_WORDS = 5
 def normalize_phrases(phrases):
     """A client's list, cleaned: ``(phrases kept, number ignored)``.
 
-    A page has labels that are whole paragraphs. They are ignored, and counted, so
-    that one of them does not cost the user the rest of the page.
+    A page has labels that are whole paragraphs, and some pages never end. What does
+    not fit is ignored, and counted, so that it does not cost the user the rest.
     """
     if not isinstance(phrases, (list, tuple)) or not all(isinstance(p, str) for p in phrases):
         raise ValueError("vocabulary must be a list of strings.")
@@ -32,9 +34,7 @@ def normalize_phrases(phrases):
             kept[phrase] = None
         else:
             ignored += 1
-    if len(kept) > MAX_PHRASES:
-        raise ValueError(f"vocabulary holds at most {MAX_PHRASES} phrases, got {len(kept)}.")
-    return tuple(kept), ignored
+    return tuple(kept)[:MAX_PHRASES], ignored + max(0, len(kept) - MAX_PHRASES)
 
 
 def read_vocabulary(path):
@@ -43,8 +43,8 @@ def read_vocabulary(path):
         phrases, ignored = normalize_phrases([line for line in file if line.strip()])
     if ignored:
         raise ValueError(
-            f"{path} has {ignored} phrases that are too long (at most "
-            f"{MAX_PHRASE_CHARS} characters) or have no letter or digit.")
+            f"{path} has {ignored} phrases too many: more than {MAX_PHRASES} in all, longer than "
+            f"{MAX_PHRASE_CHARS} characters, or without a letter or digit.")
     return phrases
 
 
@@ -134,7 +134,13 @@ class PhraseTrie:
 # Likeness
 # ---------------------------------------------------------------------------
 
-def _edits(first, second):
+def edits(first, second):
+    """The number of characters to add, remove or change to turn one text into the other."""
+    # The names of a page often share their start, such as the files of a folder.
+    start = len(commonprefix((first, second)))
+    first, second = first[start:], second[start:]
+    end = len(commonprefix((first[::-1], second[::-1])))
+    first, second = first[:len(first) - end], second[:len(second) - end]
     row = list(range(len(second) + 1))
     for i, a in enumerate(first, 1):
         previous, row = row, [i]
@@ -156,9 +162,13 @@ class PhraseIndex:
     START_LIKENESS = 0.75
     # Two or three letters look like too many words.
     MIN_CHARS = 4
+    # Comparing a phrase with the audio is what costs: a whole page must not cost more
+    # than a short list.
+    CLOSEST = 4
 
     def __init__(self, phrases):
         self.exact = {}
+        self._found = {}  # The same words come back at every step.
         self._entries, self._postings = [], defaultdict(list)
         self._starts = set()
         for phrase in phrases:
@@ -188,15 +198,23 @@ class PhraseIndex:
             longest = max(len(text), len(other))
             if (wanted(phrase) and abs(words - size) <= spread and 4 * count >= longest + 1
                     and abs(len(text) - len(other)) <= (1 - likeness) * longest
-                    and _edits(text, other) <= (1 - likeness) * longest):
+                    and edits(text, other) <= (1 - likeness) * longest):
                 yield phrase
 
     def similar(self, words):
-        """Phrases that a list of written words is close to, itself excluded.
+        """The phrases a list of written words is closest to, itself excluded.
 
         "open the whisper lifekit" is close to WhisperLiveKit too, but its first
         words are not part of the name: without them it is closer.
         """
+        key = tuple(words)
+        if key not in self._found:
+            if len(self._found) > 5000:
+                self._found.clear()
+            self._found[key] = self._similar(words)
+        return self._found[key]
+
+    def _similar(self, words):
         text = bare("".join(words))
         if text in self.exact:
             return []
@@ -205,14 +223,46 @@ class PhraseIndex:
         # A name is often heard as one word more or fewer than it is written.
         for phrase in self._like(text, len(words), 2, lambda phrase: phrase is not None, self.LIKENESS):
             target = bare(phrase)
-            if all(_edits(text, target) < _edits(part, target) for part in shorter):
-                found.append(phrase)
-        return found
+            distance = edits(text, target)
+            if all(distance < edits(part, target) for part in shorter):
+                found.append((distance / max(len(text), len(target)), phrase))
+        return [phrase for _, phrase in sorted(found)[:self.CLOSEST]]
+
+    def likely(self, words):
+        """The phrases that any of these words may stand for, already right or not.
+
+        For a model that decodes the same audio again: it can only be reminded of a few
+        phrases at a time, and what it just wrote tells which ones of a page matter.
+        """
+        found = {}
+        for first in range(len(words)):
+            for last in range(first + 1, min(first + MAX_WORDS, len(words)) + 1):
+                exact = self.exact.get(bare("".join(words[first:last])))
+                found.update(dict.fromkeys([exact] if exact else self.similar(words[first:last])))
+        return tuple(found)
 
     def may_continue(self, text, words):
         """Whether a text looks like the first words of a longer phrase."""
         return any(True for _ in self._like(
             bare(text), words, 0, lambda phrase: phrase is None, self.START_LIKENESS))
+
+
+class Vocabulary:
+    """The phrases of a session, and their index once a decode needs it.
+
+    A client replaces the list while a decode runs on another thread. What is computed
+    from a list stays with it, so a decode works on one list from start to end.
+    """
+
+    def __init__(self, phrases=()):
+        self.phrases = tuple(phrases)
+
+    def __bool__(self):
+        return bool(self.phrases)
+
+    @cached_property
+    def index(self):
+        return PhraseIndex(self.phrases)
 
 
 def keeps_its_spelling(phrase):

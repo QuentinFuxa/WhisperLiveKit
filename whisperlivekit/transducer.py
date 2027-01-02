@@ -145,17 +145,22 @@ class Transducer:
 
     def advance(self, state, token, phrases=()):
         """The state after ``token``."""
-        x = (np.zeros(self._embedding.shape[1], np.float32) if token == self.blank_id
-             else self._embedding[token])
-        layers = []
-        for (weight, bias), (h, c) in zip(self._layers, state.layers):
-            gates = (weight @ np.concatenate([x, h]) + bias).reshape(4, -1)
-            enter, keep, leave = _sigmoid(gates[[0, 1, 3]])
-            c = keep * c + enter * np.tanh(gates[2])
+        layers, prediction = self._read([token], [np.stack(layer)[:, None] for layer in state.layers])
+        return DecoderState(token, prediction[0], tuple((h[0], c[0]) for h, c in layers), phrases)
+
+    def _read(self, tokens, layers):
+        """One step of the prediction network for several texts: ``(layers, predictions)``."""
+        x = np.stack([np.zeros(self._embedding.shape[1], np.float32) if token == self.blank_id
+                      else self._embedding[token] for token in tokens])
+        reached = []
+        for (weight, bias), (h, c) in zip(self._layers, layers):
+            gates = (np.concatenate([x, h], axis=1) @ weight.T + bias).reshape(len(x), 4, -1)
+            enter, keep, leave = (_sigmoid(gates[:, i]) for i in (0, 1, 3))
+            c = keep * c + enter * np.tanh(gates[:, 2])
             x = h = leave * np.tanh(c)
-            layers.append((h, c))
+            reached.append(np.stack([h, c]))
         weight, bias = self._prediction
-        return DecoderState(token, weight @ x + bias, tuple(layers), phrases)
+        return reached, x @ weight.T + bias
 
     def logits(self, projected, prediction):
         weight, bias = self._output
@@ -174,23 +179,36 @@ class Transducer:
                 before, state = state, self.advance(state, token, phrases)
                 yield frame, token, before, state
 
-    def log_likelihood(self, projected, tokens, state):
-        """log P(tokens | frames), summed over every alignment."""
-        predictions = [state.prediction]
-        for token in tokens:
-            state = self.advance(state, token)
-            predictions.append(state.prediction)
-        logits = self.logits(projected[:, None], np.stack(predictions)[None])
-        peak = logits.max(-1, keepdims=True)
-        scores = logits - peak - np.log(np.exp(logits - peak).sum(-1, keepdims=True))
-        emitted = scores[:, np.arange(len(tokens)), tokens]
-        total = np.full(len(tokens) + 1, -np.inf)
-        total[0] = 0.0
-        for frame, blanks in enumerate(scores[:, :, self.blank_id]):
-            for i in range(len(tokens)):
-                total[i + 1] = np.logaddexp(total[i + 1], total[i] + emitted[frame, i])
-            total += blanks
-        return total[-1]
+    def log_likelihoods(self, projected, texts, state):
+        """log P(tokens | frames) of several texts, each summed over every alignment.
+
+        Texts that sound alike mostly start alike: a beginning is only read once.
+        """
+        layers = [np.stack(layer)[:, None] for layer in state.layers]
+        starts, places, predictions = [()], {(): 0}, [np.stack([state.prediction])]
+        for length in range(1, max(map(len, texts)) + 1):
+            previous = {start: i for i, start in enumerate(starts)}
+            starts = list(dict.fromkeys(tuple(tokens[:length]) for tokens in texts if len(tokens) >= length))
+            kept = [previous[start[:-1]] for start in starts]
+            layers, prediction = self._read([start[-1] for start in starts], [layer[:, kept] for layer in layers])
+            places.update(zip(starts, range(len(places), len(places) + len(starts))))
+            predictions.append(prediction)
+        logits = self.logits(projected[:, None], np.concatenate(predictions)[None])
+        logits -= logits.max(-1, keepdims=True)
+        norms = np.log(np.exp(logits).sum(-1))
+        found = []
+        for tokens in texts:
+            path = [places[tuple(tokens[:end])] for end in range(len(tokens) + 1)]
+            blanks = logits[:, path, self.blank_id] - norms[:, path]
+            emitted = logits[:, path[:-1], tokens] - norms[:, path[:-1]]
+            total = np.full(len(tokens) + 1, -np.inf)
+            total[0] = 0.0
+            for emit, blank in zip(emitted, blanks):
+                for i, gain in enumerate(emit):
+                    total[i + 1] = np.logaddexp(total[i + 1], total[i] + gain)
+                total += blank
+            found.append(total[-1])
+        return found
 
 
 class BufferedEncoder:
@@ -349,11 +367,12 @@ class _VocabularyStage:
             respaced = len(phrase.split()) != len(span)
             yield (self._FAVOR * len(self._encode(phrase)), span,
                    phrase if respaced or keeps_its_spelling(phrase) else None)
-        for phrase in self._index.similar([self._text([word]) for word in span]):
-            yield self._gain(span, words, first, phrase), span, phrase
+        phrases = self._index.similar([self._text([word]) for word in span])
+        if phrases:
+            yield from zip(self._gains(span, words, first, phrases), [span] * len(phrases), phrases)
 
-    def _gain(self, span, words, first, phrase):
-        """How much better than the written words the phrase explains the audio."""
+    def _gains(self, span, words, first, phrases):
+        """How much better than the written words each phrase explains the audio."""
         opening = span[0][0]
         start = max(opening.frame - self._PAD, self._first_frame,
                     words[first - 1][-1].frame if first else 0)
@@ -362,10 +381,10 @@ class _VocabularyStage:
             end = min(end, words[first + len(span)][0].frame)
         frames = self._frames[start - self._first_frame:end + 1 - self._first_frame]
         written = [symbol.token for word in span for symbol in word]
-        listed = self._encode(phrase + _closing_mark(self._text(span)))
-        scores = [self._transducer.log_likelihood(frames, tokens, opening.before)
-                  for tokens in (listed, written)]
-        return scores[0] - scores[1] + self._FAVOR * len(listed)
+        mark = _closing_mark(self._text(span))
+        listed = [self._encode(phrase + mark) for phrase in phrases]
+        score, *scores = self._transducer.log_likelihoods(frames, [written, *listed], opening.before)
+        return [each - score + self._FAVOR * len(tokens) for each, tokens in zip(scores, listed)]
 
     def _write(self, span, phrase):
         """A phrase over the time of the words it replaces, one token per word."""
