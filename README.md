@@ -51,7 +51,7 @@ Then, depending on what you need:
 
 | To | Run |
 |---|---|
-| Get [fewer errors](benchmarks/RESULTS.md) than Whisper base without a GPU (25 European languages, measured in English and French) | `wlk --backend nemotron-onnx --language en` ¹ |
+| Get [fewer errors](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/benchmarks/RESULTS.md) than Whisper base without a GPU (25 European languages, measured in English and French) | `wlk --backend nemotron-onnx --language en` ¹ |
 | Use the GPU of a Mac | `pip install "whisperlivekit[mlx-whisper]"`<br>`wlk --model base --language en` picks it by itself |
 | Translate as people speak | `pip install "whisperlivekit[translation]"`<br>`wlk --model base --language en --target-language fr` |
 | Tell speakers apart | `pip install "whisperlivekit[diarization-sortformer]" "torch<2.16"` ² (Python 3.12 or 3.13)<br>`wlk --model base --language en --diarization` |
@@ -64,7 +64,7 @@ the next release, add them to the installation above with
 ² NeMo, which runs this model, does not start with torch 2.16.
 
 `wlk models` lists the models, and `wlk check` verifies the installation. If something does not
-work, see the [troubleshooting guide](docs/troubleshooting.md).
+work, see the [troubleshooting guide](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/troubleshooting.md).
 
 ## Connect your app
 
@@ -81,16 +81,16 @@ with open("meeting.wav", "rb") as audio:
 | You have | Point it to |
 |---|---|
 | An OpenAI client, for audio files | `http://localhost:8000/v1` |
-| An [OpenAI Realtime client](docs/integrations.md#openai-realtime-clients), for live transcription | `http://localhost:8000/v1` |
-| A Deepgram client, or a voice agent built with [Pipecat](docs/integrations.md#pipecat) | `ws://localhost:8000` |
-| A voice agent built with [LiveKit Agents](docs/integrations.md#livekit-agents) | `http://localhost:8000/v1/listen` |
-| Claude Desktop, Claude Code, Cursor or another MCP client | [`wlk mcp`](docs/integrations.md#mcp-server-for-llm-agents) |
-| Home Assistant | [`wlk --wyoming-uri tcp://127.0.0.1:10300`](docs/integrations.md#home-assistant-wyoming) |
-| A browser tab to transcribe | The [Chrome extension](chrome-extension/README.md) |
-| Your own client | `ws://localhost:8000/asr`, the [native WebSocket](docs/API.md#websocket-streaming-api): WebM or another encoded format, or 16 kHz mono PCM with `--pcm-input` |
+| An [OpenAI Realtime client](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/integrations.md#openai-realtime-clients), for live transcription | `http://localhost:8000/v1` |
+| A Deepgram client, or a voice agent built with [Pipecat](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/integrations.md#pipecat) | `ws://localhost:8000` |
+| A voice agent built with [LiveKit Agents](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/integrations.md#livekit-agents) | `http://localhost:8000/v1/listen` |
+| Claude Desktop, Claude Code, Cursor or another MCP client | [`wlk mcp`](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/integrations.md#mcp-server-for-llm-agents) |
+| Home Assistant | [`wlk --wyoming-uri tcp://127.0.0.1:10300`](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/integrations.md#home-assistant-wyoming) |
+| A browser tab to transcribe | The [Chrome extension](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/chrome-extension/README.md) |
+| Your own client | `ws://localhost:8000/asr`, the [native WebSocket](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/API.md#websocket-streaming-api): WebM or another encoded format, or 16 kHz mono PCM with `--pcm-input` |
 
-These are subsets of the OpenAI and Deepgram APIs: [docs/API.md](docs/API.md) says what is
-supported. There is also a native [macOS app](macos/WhisperLiveKitMac).
+These are subsets of the OpenAI and Deepgram APIs: [docs/API.md](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/API.md) says what is
+supported. There is also a native [macOS app](https://github.com/QuentinFuxa/WhisperLiveKit/tree/main/macos/WhisperLiveKitMac).
 
 One server handles several people at once, each with their own settings, given in the address of
 the native WebSocket:
@@ -138,24 +138,24 @@ or your agent gets the contact or the product itself, without searching for it i
 ```
 
 It works with Whisper, Nemotron and TinyASR.
-[How it works, and all the measurements](docs/API.md#live-vocabulary).
+[How it works, and all the measurements](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/API.md#live-vocabulary).
 
 ## Choose a model
 
 | Model | Runs on | Languages | Live vocabulary | Start it with |
 |---|---|---|---|---|
 | Whisper (default) | CPU, NVIDIA, Apple Silicon | 99 | Yes | `--model small` |
-| [Nemotron Unified](docs/backends.md#nemotron-unified) | Any CPU, Apple Silicon | 25, European | Yes | `--backend nemotron-onnx` |
-| [Parakeet TDT v3](docs/backends.md#mlx-audio-through-mlx) | Apple Silicon | 25, European | No | `--backend mlx-audio-asr --asr-model mlx-community/parakeet-tdt-0.6b-v3` |
-| [Qwen3-ASR](docs/backends.md#qwen3-asr-streaming-hf-transformers) | NVIDIA, Apple Silicon, CPU | 30 | No | `--backend qwen3-streaming --language en` |
-| [Voxtral Mini 4B](docs/backends.md#voxtral-backend) | NVIDIA, Apple Silicon | 13 | No | `--backend voxtral` or `voxtral-mlx` |
-| [Cohere Transcribe 2](docs/backends.md#cohere-transcribe-2) | NVIDIA, Apple Silicon, CPU | 14 | No | `--backend cohere` |
-| [Canary 1B v2](docs/backends.md#canary-backend) | NVIDIA, CPU (slow) | 25, European | No | `--backend canary` |
-| [SenseVoiceSmall](docs/backends.md#funasr--sensevoicesmall) | NVIDIA, CPU | Chinese, Cantonese, English, Japanese, Korean | No | `--backend funasr` |
-| [TinyASR](docs/backends.md#tinyasr-experimental) (experimental) | CPU, 40 MB per language group | 73 | Yes | `--backend tinyasr` |
+| [Nemotron Unified](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#nemotron-unified) | Any CPU, Apple Silicon | 25, European | Yes | `--backend nemotron-onnx` |
+| [Parakeet TDT v3](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#mlx-audio-through-mlx) | Apple Silicon | 25, European | No | `--backend mlx-audio-asr --asr-model mlx-community/parakeet-tdt-0.6b-v3` |
+| [Qwen3-ASR](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#qwen3-asr-streaming-hf-transformers) | NVIDIA, Apple Silicon, CPU | 30 | No | `--backend qwen3-streaming --language en` |
+| [Voxtral Mini 4B](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#voxtral-backend) | NVIDIA, Apple Silicon | 13 | No | `--backend voxtral` or `voxtral-mlx` |
+| [Cohere Transcribe 2](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#cohere-transcribe-2) | NVIDIA, Apple Silicon, CPU | 14 | No | `--backend cohere` |
+| [Canary 1B v2](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#canary-backend) | NVIDIA, CPU (slow) | 25, European | No | `--backend canary` |
+| [SenseVoiceSmall](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#funasr--sensevoicesmall) | NVIDIA, CPU | Chinese, Cantonese, English, Japanese, Korean | No | `--backend funasr` |
+| [TinyASR](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#tinyasr-experimental) (experimental) | CPU, 40 MB per language group | 73 | Yes | `--backend tinyasr` |
 
 Every model except Whisper and `nemotron-onnx` needs an [optional dependency](#optional-dependencies) or a
-build step, given on its page. [benchmarks/RESULTS.md](benchmarks/RESULTS.md) compares the errors and the
+build step, given on its page. [benchmarks/RESULTS.md](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/benchmarks/RESULTS.md) compares the errors and the
 delays of Whisper, Nemotron, TinyASR, Qwen3-ASR and Voxtral on an Apple M5.
 
 ## How it works
@@ -215,13 +215,13 @@ uv sync --extra qwen3-vllm
 See **Parameters & Configuration** below on how to use them.
 
 <p align="center">
-<img src="benchmark_scatter_en_aware.png" alt="Speed vs Accuracy — English" width="700">
+<img src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/benchmark_scatter_en_aware.png" alt="Speed vs Accuracy — English" width="700">
 </p>
 <p align="center">
-<img src="benchmark_scatter_fr_aware.png" alt="Speed vs Accuracy — French" width="700">
+<img src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/benchmark_scatter_fr_aware.png" alt="Speed vs Accuracy — French" width="700">
 </p>
 
-Benchmarks use 6 minutes of public [LibriVox](https://librivox.org/) audiobook recordings per language (30s + 60s + 120s + 180s), with ground truth from [Project Gutenberg](https://www.gutenberg.org/). The figures above were measured on an NVIDIA H100 (CUDA); the qwen3 causal tower is English-only, so it only appears on the English chart. Fully reproducible with `python scripts/run_scatter_benchmark.py` (the script picks a matching combo set on Apple Silicon: mlx-whisper and voxtral-mlx instead of the CUDA-only backends). Raw results: [benchmarks/h100_scatter/](benchmarks/h100_scatter/).
+Benchmarks use 6 minutes of public [LibriVox](https://librivox.org/) audiobook recordings per language (30s + 60s + 120s + 180s), with ground truth from [Project Gutenberg](https://www.gutenberg.org/). The figures above were measured on an NVIDIA H100 (CUDA); the qwen3 causal tower is English-only, so it only appears on the English chart. Fully reproducible with `python scripts/run_scatter_benchmark.py` (the script picks a matching combo set on Apple Silicon: mlx-whisper and voxtral-mlx instead of the CUDA-only backends). Raw results: [benchmarks/h100_scatter/](https://github.com/QuentinFuxa/WhisperLiveKit/tree/main/benchmarks/h100_scatter/).
 We are actively looking for benchmark results on other hardware (different NVIDIA GPUs, Apple Silicon chips, cloud instances). If you run the benchmarks on your machine, please share your results via an issue or PR!
 
 
@@ -283,9 +283,9 @@ async def transcribe(websocket: WebSocket):
         await processor.cleanup()
 ```
 
-[basic_server.py](whisperlivekit/basic_server.py) is the complete version.
+[basic_server.py](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/whisperlivekit/basic_server.py) is the complete version.
 
-The web page is [live_transcription.html](whisperlivekit/web/live_transcription.html). To serve it
+The web page is [live_transcription.html](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/whisperlivekit/web/live_transcription.html). To serve it
 from your application, `from whisperlivekit import get_inline_ui_html` gives it as a single file.
 
 
@@ -296,14 +296,14 @@ from your application, `from whisperlivekit import get_inline_ui_html` gives it 
 |-----------|-------------|---------|
 | `--model` | Whisper model size. List and recommendations [here](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/default_and_custom_models.md) | `base` |
 | `--model-path` | Local .pt file/directory **or** Hugging Face repo ID containing the Whisper model. Overrides `--model`. Recommendations [here](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/default_and_custom_models.md) | `None` |
-| `--language` | List [here](docs/supported_languages.md). If you use `auto`, the model attempts to detect the language automatically, but it tends to bias towards English. | `auto` |
-| `--target-language` | If sets, translates using [NLLW](https://github.com/QuentinFuxa/NoLanguageLeftWaiting). [200 languages available](docs/supported_languages.md). If you want to translate to english, you can also use `--direct-english-translation`. The STT model will try to directly output the translation. | `None` |
-| `--translation-backend` | `nllb` (in-process, CPU-friendly) or `alignatt`: streaming LLM translation through an [Alignatt4LLM](https://github.com/QuentinFuxa/Alignatt4LLM) sidecar, with attention-gated append-only commits. See [docs/translation-alignatt.md](docs/translation-alignatt.md). | `nllb` |
+| `--language` | List [here](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/supported_languages.md). If you use `auto`, the model attempts to detect the language automatically, but it tends to bias towards English. | `auto` |
+| `--target-language` | If sets, translates using [NLLW](https://github.com/QuentinFuxa/NoLanguageLeftWaiting). [200 languages available](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/supported_languages.md). If you want to translate to english, you can also use `--direct-english-translation`. The STT model will try to directly output the translation. | `None` |
+| `--translation-backend` | `nllb` (in-process, CPU-friendly) or `alignatt`: streaming LLM translation through an [Alignatt4LLM](https://github.com/QuentinFuxa/Alignatt4LLM) sidecar, with attention-gated append-only commits. See [docs/translation-alignatt.md](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/translation-alignatt.md). | `nllb` |
 | `--diarization` | Enable speaker identification | `False` |
 | `--backend-policy` | Streaming strategy: `1`/`simulstreaming` uses AlignAtt SimulStreaming, `2`/`localagreement` uses the LocalAgreement policy | `simulstreaming` |
-| `--backend` | ASR backend selector. `auto` picks MLX on macOS (if installed), otherwise Faster-Whisper, otherwise vanilla Whisper. Options: `mlx-whisper`, `faster-whisper`, `whisper`, `openai-api` (LocalAgreement only), `funasr` (SenseVoiceSmall, LocalAgreement only), `cohere` (Transcribe 2, LocalAgreement), `voxtral-mlx` (Apple Silicon), `voxtral` (HuggingFace), `qwen3-vllm`, `qwen3-vllm-metal` (Apple Silicon), `qwen3-streaming` (HuggingFace, CUDA/MPS/CPU), `canary` (NeMo, CUDA/CPU, LocalAgreement only), `nemotron-onnx` ([Nemotron Unified](docs/backends.md#nemotron-unified) on any CPU, 25 European languages) | `auto` |
+| `--backend` | ASR backend selector. `auto` picks MLX on macOS (if installed), otherwise Faster-Whisper, otherwise vanilla Whisper. Options: `mlx-whisper`, `faster-whisper`, `whisper`, `openai-api` (LocalAgreement only), `funasr` (SenseVoiceSmall, LocalAgreement only), `cohere` (Transcribe 2, LocalAgreement), `voxtral-mlx` (Apple Silicon), `voxtral` (HuggingFace), `qwen3-vllm`, `qwen3-vllm-metal` (Apple Silicon), `qwen3-streaming` (HuggingFace, CUDA/MPS/CPU), `canary` (NeMo, CUDA/CPU, LocalAgreement only), `nemotron-onnx` ([Nemotron Unified](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/backends.md#nemotron-unified) on any CPU, 25 European languages) | `auto` |
 | `--pause-segmentation-seconds` | Create a stable transcript boundary when a VAD pause is longer than this many seconds. Use `0` to disable pause-based segmentation. | `5.0` |
-| `--vocabulary` | File of phrases to expect, one per line. Clients can change theirs while they stream, and [give each phrase an identifier](docs/API.md#phrase-identifiers) to be told when it is said. Whisper, Nemotron and TinyASR. See [Live Vocabulary](docs/API.md#live-vocabulary). | `None` |
+| `--vocabulary` | File of phrases to expect, one per line. Clients can change theirs while they stream, and [give each phrase an identifier](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/API.md#phrase-identifiers) to be told when it is said. Whisper, Nemotron and TinyASR. See [Live Vocabulary](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/API.md#live-vocabulary). | `None` |
 | `--asr-coalesce-min-s` | Defer an ASR call until this much new audio has accrued. Trades update cadence for fewer encoder passes; use `0` to disable. | `0` |
 | `--no-vac` | Disable Voice Activity Controller. With LocalAgreement and `faster-whisper`, the VAD filter of `faster-whisper` then skips non-speech instead. NOT ADVISED | `False` |
 | `--no-vad` | With `--no-vac`, also disable that VAD filter, so all audio reaches the model (LocalAgreement with `faster-whisper` only). No effect while the VAC is enabled. NOT ADVISED | `False` |
@@ -396,7 +396,7 @@ installs alongside `mlx-qwen3-asr` and the NeMo extras.
 
 ## Deployment
 
-[docs/deployment.md](docs/deployment.md) covers HTTPS, reverse proxies, API tokens, session limits and
+[docs/deployment.md](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/deployment.md) covers HTTPS, reverse proxies, API tokens, session limits and
 several workers. Each worker loads its own copy of the model, so start with one.
 
 ## 🐋 Docker
