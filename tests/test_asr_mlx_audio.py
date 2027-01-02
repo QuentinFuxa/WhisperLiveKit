@@ -142,3 +142,22 @@ def test_online_factory_leaves_a_window_commit_to_the_local_agreement_policy():
     args = SimpleNamespace(backend=MLX_AUDIO_BACKEND, backend_policy="localagreement")
 
     assert isinstance(core.online_factory(args, asr), OnlineASRProcessor)
+
+
+def test_parakeet_sentences_become_timed_words():
+    from types import SimpleNamespace
+
+    from whisperlivekit.asr_mlx_audio import MlxAudioASR, _segments, _Window
+
+    def token(text, start):
+        return SimpleNamespace(text=text, start=start, end=start + 0.1)
+
+    sentence = SimpleNamespace(text=" I find it.", tokens=[
+        token(" I", 0.0), token(" f", 0.5), token("ind", 0.6), token(" it", 1.0), token(".", 1.2)])
+    segments = _segments(SimpleNamespace(text="", sentences=[sentence, SimpleNamespace(text="", tokens=[])]))
+    asr = MlxAudioASR.__new__(MlxAudioASR)
+    asr.profile = profile_for("mlx-community/parakeet-tdt-0.6b-v3")
+    assert asr.profile.name == "parakeet"
+    words = asr.ts_words(_Window(segments, "en"))
+    assert [(w.text, w.start, round(w.end, 1)) for w in words] == [
+        (" I", 0.0, 0.1), (" find", 0.5, 0.7), (" it.", 1.0, 1.3)]
