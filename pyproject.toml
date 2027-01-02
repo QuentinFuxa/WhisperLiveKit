@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whisperlivekit"
-version = "0.2.30"
-description = "Real-time speech-to-text models"
+version = "0.3.0"
+description = "Local speech-to-text server for live apps and agents"
 readme = "README.md"
 authors = [{ name = "Quentin Fuxa" }]
 license = "Apache-2.0"
