@@ -27,7 +27,7 @@ class ScriptedModel:
         self.answers = list(answers)
         self.heard = []
 
-    def is_complete(self, audio):
+    def probability(self, audio):
         self.heard.append(len(audio))
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
@@ -62,12 +62,12 @@ async def test_each_pause_is_judged_once_on_the_audio_of_its_turn(engine, chunk)
     speech, rate = sf.read(SPEECH, dtype="float32")
     assert rate == 16000
     gap = np.zeros(8000, dtype=np.float32)
-    engine.smart_turn = ScriptedModel(False, True, RuntimeError("model failure"))
+    engine.smart_turn = ScriptedModel(0.1, 0.99, RuntimeError("model failure"))
 
     events = await _events(engine, np.concatenate([gap, speech, gap, speech, gap, speech, gap, gap]), chunk)
 
     pauses = [time for kind, time in events if kind == "silence_started"]
-    assert [time for kind, time in events if kind == "turn_completed"] == [pauses[1]]
+    assert [time for kind, time in events if kind == "pause_judged"] == pauses[:2]
     first, second, third = engine.smart_turn.heard
     # The second pause is still in the first turn; the third one is in a new turn.
     assert second > first + len(speech) * 0.8
@@ -76,7 +76,7 @@ async def test_each_pause_is_judged_once_on_the_audio_of_its_turn(engine, chunk)
 
 @pytest.mark.asyncio
 async def test_a_long_pause_starts_a_new_turn_and_the_window_stays_bounded():
-    model = ScriptedModel(False, False, False)
+    model = ScriptedModel(0.1, 0.1, 0.1)
     detector = TurnDetector(model, max_pause_seconds=1.0)
     clock = 0
     for speech, pause in ((20, 2), (1, 0.5), (1, 0.5)):
@@ -86,10 +86,28 @@ async def test_a_long_pause_starts_a_new_turn_and_the_window_stays_bounded():
                 detector.speech_stopped(clock)
             detector.append(np.zeros(int(seconds * 16000), dtype=np.float32))
             clock += int(seconds * 16000)
-        assert not await detector.turn_completed(clock)
-        assert not await detector.turn_completed(clock)
+        assert await detector.judge_pause(clock) == 0.1
+        assert await detector.judge_pause(clock) is None
     assert WINDOW_SAMPLES <= model.heard[0] < 10 * 16000
     assert model.heard[1:] == [int(1.4 * 16000), int(2.9 * 16000)]
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_ends_its_turns_itself_decides_when_a_new_one_starts():
+    model = ScriptedModel(0.99, 0.99, 0.99)
+    detector = TurnDetector(model, max_pause_seconds=5.0, threshold=1.0)
+    clock = 0
+    for turn_ended in (False, True, False):
+        detector.speech_started(clock)
+        detector.append(np.zeros(16000, dtype=np.float32))
+        clock += 16000
+        detector.speech_stopped(clock)
+        detector.append(np.zeros(8000, dtype=np.float32))
+        clock += 8000
+        assert await detector.judge_pause(clock) == 0.99
+        if turn_ended:
+            detector.turn_ended()
+    assert model.heard == [int(1.2 * 16000), int(2.7 * 16000), int(1.4 * 16000)]
 
 
 @pytest.mark.asyncio
@@ -109,7 +127,7 @@ async def test_a_finished_turn_closes_without_waiting_for_the_full_pause(complet
     await adapter.process_update(FrontData(lines=[line]))
     await adapter.process_stream_event(AudioStreamEvent("silence_started", 1.0))
     if completed:
-        await adapter.process_stream_event(AudioStreamEvent("turn_completed", 1.0))
+        await adapter.process_stream_event(AudioStreamEvent("pause_judged", 1.0, probability=0.99))
     await adapter.process_stream_event(AudioStreamEvent("audio_advanced", 1.2))
     # A turn never closes before its words are there.
     assert "input_audio_buffer.committed" not in sent

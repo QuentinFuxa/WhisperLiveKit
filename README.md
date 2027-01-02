@@ -95,6 +95,9 @@ client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 # Deepgram-compatible WebSocket, also used by Pipecat and LiveKit Agents
 # See docs/API.md for supported options and docs/integrations.md for agents
 
+# Conversation turns for voice agents, in the protocol of Deepgram Flux
+ws://localhost:8000/v2/listen
+
 # OpenAI Realtime transcription sessions (GA, beta and vLLM clients)
 ws://localhost:8000/v1/realtime
 
@@ -431,7 +434,7 @@ async def websocket_endpoint(websocket: WebSocket):
 | `--pause-segmentation-seconds` | Create a stable transcript boundary when a VAD pause is longer than this many seconds. Use `0` to disable pause-based segmentation. | `5.0` |
 | `--vocabulary` | File of phrases to expect, one per line. Clients can change theirs while they stream, and [give each phrase an identifier](docs/API.md#phrase-identifiers) to be told when it is said. Whisper, Nemotron and TinyASR. See [Live Vocabulary](docs/API.md#live-vocabulary). | `None` |
 | `--asr-coalesce-min-s` | Defer an ASR call until this much new audio has accrued. Trades update cadence for fewer encoder passes; use `0` to disable. | `0` |
-| `--smart-turn` | End a speaker's turn when the sentence sounds finished instead of after a fixed silence, for voice agents on `/v1/listen` and `/v1/realtime`. See [End-of-Turn Detection](docs/API.md#end-of-turn-detection). | `False` |
+| `--smart-turn` | End a speaker's turn when the sentence sounds finished instead of after a fixed silence, for voice agents on `/v1/listen`, `/v2/listen` and `/v1/realtime`. See [End-of-Turn Detection](docs/API.md#end-of-turn-detection). | `False` |
 | `--no-vac` | Disable Voice Activity Controller. With LocalAgreement and `faster-whisper`, the VAD filter of `faster-whisper` then skips non-speech instead. NOT ADVISED | `False` |
 | `--no-vad` | With `--no-vac`, also disable that VAD filter, so all audio reaches the model (LocalAgreement with `faster-whisper` only). No effect while the VAC is enabled. NOT ADVISED | `False` |
 | `--warmup-file` | Audio file path for model warmup | `jfk.wav` |

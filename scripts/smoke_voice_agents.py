@@ -2,10 +2,10 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
 # dependencies = [
-#   "pipecat-ai[deepgram,silero]==1.17.0",
+#   "pipecat-ai[deepgram,silero]==1.19.0",
 #   "deepgram-sdk==7.21.0",
-#   "livekit-agents==1.9.1",
-#   "livekit-plugins-deepgram==1.9.1",
+#   "livekit-agents==1.9.8",
+#   "livekit-plugins-deepgram==1.9.8",
 #   "numpy",
 #   "soundfile",
 # ]
@@ -23,6 +23,9 @@ silence, on one connection per framework:
 - LiveKit Agents: ``deepgram.STT().stream()`` with the plugin defaults
   (``language="en-US"``, ``endpointing=25``, ``vad_events=true``), flushed after
   every turn.
+
+With ``--flux``, the plugins are those of Deepgram Flux (``DeepgramFluxSTTService``
+and ``deepgram.STTv2``), pointed at ``/v2/listen``: the server closes the turns.
 
 A framework passes when every turn produced final text, every turn was closed
 (a finalized transcript for Pipecat, an end of speech for LiveKit), and the
@@ -54,6 +57,7 @@ import numpy as np
 
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = SAMPLE_RATE // 50  # 20 ms, the frame size both frameworks use
+FLUX_THRESHOLDS = {"eager_eot_threshold": 0.5, "eot_threshold": 0.85}
 
 
 def load_turns(path: str, turns: int, pause_s: float) -> list[bytes]:
@@ -103,13 +107,14 @@ def report(name: str, turns: int, finals: list[str], closed: int, problems: list
     return ok
 
 
-async def run_pipecat(url: str, chunks: list[bytes], turns: int) -> bool:
+async def run_pipecat(url: str, chunks: list[bytes], turns: int, flux: bool) -> bool:
     from loguru import logger as pipecat_logger
     from pipecat.audio.vad.silero import SileroVADAnalyzer
     from pipecat.frames.frames import (
         EndFrame,
         ErrorFrame,
         InputAudioRawFrame,
+        ProposedUserStoppedSpeakingFrame,
         TranscriptionFinalizedFrame,
         TranscriptionFrame,
     )
@@ -117,6 +122,7 @@ async def run_pipecat(url: str, chunks: list[bytes], turns: int) -> bool:
     from pipecat.pipeline.worker import PipelineParams, PipelineWorker
     from pipecat.processors.audio.vad_processor import VADProcessor
     from pipecat.processors.frame_processor import FrameProcessor
+    from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
     from pipecat.services.deepgram.stt import DeepgramSTTService
     from pipecat.workers.runner import WorkerRunner
 
@@ -130,8 +136,10 @@ async def run_pipecat(url: str, chunks: list[bytes], turns: int) -> bool:
             await super().process_frame(frame, direction)
             if isinstance(frame, TranscriptionFrame):
                 finals.append(frame.text)
-                if frame.finalized:
+                if frame.finalized and not flux:
                     closed += 1
+            elif isinstance(frame, ProposedUserStoppedSpeakingFrame):
+                closed += 1
             elif isinstance(frame, TranscriptionFinalizedFrame):
                 closed += 1
             elif isinstance(frame, ErrorFrame):
@@ -144,9 +152,21 @@ async def run_pipecat(url: str, chunks: list[bytes], turns: int) -> bool:
         level="WARNING",
         format="{level} {name}: {message}",
     )
-    stt = DeepgramSTTService(api_key="unused", base_url=url, sample_rate=SAMPLE_RATE)
+    if flux:
+        services = [DeepgramFluxSTTService(
+            api_key="unused",
+            url=f"{url}/v2/listen",
+            sample_rate=SAMPLE_RATE,
+            enable_eager_end_of_turn=True,
+            settings=DeepgramFluxSTTService.Settings(**FLUX_THRESHOLDS),
+        )]
+    else:
+        services = [
+            VADProcessor(vad_analyzer=SileroVADAnalyzer()),
+            DeepgramSTTService(api_key="unused", base_url=url, sample_rate=SAMPLE_RATE),
+        ]
     worker = PipelineWorker(
-        Pipeline([VADProcessor(vad_analyzer=SileroVADAnalyzer()), stt, Collector()]),
+        Pipeline([*services, Collector()]),
         params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE),
     )
     runner = WorkerRunner(handle_sigint=False)
@@ -169,7 +189,7 @@ async def run_pipecat(url: str, chunks: list[bytes], turns: int) -> bool:
     return report("pipecat", turns, finals, closed, problems)
 
 
-async def run_livekit(url: str, chunks: list[bytes], turns: int) -> bool:
+async def run_livekit(url: str, chunks: list[bytes], turns: int, flux: bool) -> bool:
     import aiohttp
     from livekit import rtc
     from livekit.agents import stt as agents_stt
@@ -191,11 +211,13 @@ async def run_livekit(url: str, chunks: list[bytes], turns: int) -> bool:
             return connect(*args, **kwargs)
 
         session.ws_connect = counting_connect
-        stream = deepgram.STT(
-            api_key="unused",
-            base_url=f"{http_url}/v1/listen",
-            http_session=session,
-        ).stream()
+        if flux:
+            stt = deepgram.STTv2(
+                api_key="unused", base_url=f"{url}/v2/listen", http_session=session, **FLUX_THRESHOLDS
+            )
+        else:
+            stt = deepgram.STT(api_key="unused", base_url=f"{http_url}/v1/listen", http_session=session)
+        stream = stt.stream()
 
         async def feed():
             for index, chunk in enumerate(chunks, start=1):
@@ -246,15 +268,16 @@ async def main() -> int:
         choices=("pipecat", "livekit", "both"),
         default="both",
     )
+    parser.add_argument("--flux", action="store_true", help="Use the Deepgram Flux plugins and /v2/listen.")
     args = parser.parse_args()
 
     chunks = load_turns(args.audio, args.turns, args.pause)
     url = args.url.rstrip("/")
     results = []
     if args.framework in ("pipecat", "both"):
-        results.append(await run_pipecat(url, chunks, args.turns))
+        results.append(await run_pipecat(url, chunks, args.turns, args.flux))
     if args.framework in ("livekit", "both"):
-        results.append(await run_livekit(url, chunks, args.turns))
+        results.append(await run_livekit(url, chunks, args.turns, args.flux))
     return 0 if all(results) else 1
 
 

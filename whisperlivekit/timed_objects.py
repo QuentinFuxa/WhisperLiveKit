@@ -356,6 +356,8 @@ class AudioStreamEvent:
     kind: str
     timestamp: float
     ref: Optional[int] = None
+    # On ``pause_judged``, what the end-of-turn model answered.
+    probability: Optional[float] = None
 
 @dataclass
 class State():

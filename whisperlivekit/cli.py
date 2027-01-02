@@ -461,7 +461,7 @@ def print_banner(config, host: str, port: int, ssl: bool = False):
         "",
         f"  Web UI:       {base_url}/",
         f"  WebSocket:    {ws_url}/asr",
-        f"  Deepgram:     {ws_url}/v1/listen",
+        f"  Deepgram:     {ws_url}/v1/listen, {ws_url}/v2/listen (turns)",
         f"  REST API:     {base_url}/v1/audio/transcriptions",
         f"  Models:       {base_url}/v1/models",
         f"  Health:       {base_url}/health",

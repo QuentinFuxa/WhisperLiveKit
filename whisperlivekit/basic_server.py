@@ -303,6 +303,16 @@ async def deepgram_websocket_endpoint(websocket: WebSocket):
     await handle_deepgram_websocket(websocket, transcription_engine, config)
 
 
+@router.websocket("/v2/listen")
+async def deepgram_flux_websocket_endpoint(websocket: WebSocket):
+    """Deepgram Flux-compatible WebSocket: conversation turns for voice agents."""
+    config, transcription_engine = _session_settings(websocket)
+    if not await _authorize_websocket(websocket, "Flux WebSocket"):
+        return
+    from whisperlivekit.deepgram_flux import handle_deepgram_flux_websocket
+    await handle_deepgram_flux_websocket(websocket, transcription_engine, config)
+
+
 # ---------------------------------------------------------------------------
 # OpenAI Realtime-compatible transcription WebSocket  (/v1/realtime)
 # ---------------------------------------------------------------------------

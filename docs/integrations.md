@@ -54,7 +54,57 @@ The plugin defaults apply as they are: `language="en-US"` selects `en`,
 `endpointing_ms=25` and `vad_events=True` drive the start and end of speech
 events from WLK's VAC.
 
+## Turns from the server
+
+With the plugins above, the agent waits for the end of the turn, then calls the
+LLM. Both frameworks also have a plugin for Deepgram Flux, whose turns come from
+the server. Pointed at [`/v2/listen`](API.md#ws-v2listen), it lets the LLM prepare
+its answer as soon as the turn is probably over. The answer is dropped if the
+caller goes on, and spoken without waiting for the LLM otherwise. So the agent can
+wait longer before it speaks, and cut fewer callers, for the same response time.
+
+Each dropped answer is one more call to the LLM: this suits a local one.
+
+```bash
+wlk --backend nemotron-onnx --smart-turn
+```
+
+```python
+# LiveKit Agents
+from livekit.agents import AgentSession, TurnHandlingOptions
+from livekit.plugins import deepgram
+
+session = AgentSession(
+    stt=deepgram.STTv2(
+        api_key="unused",
+        base_url="ws://localhost:8000/v2/listen",
+        eager_eot_threshold=0.5,
+        eot_threshold=0.85,
+    ),
+    turn_handling=TurnHandlingOptions(turn_detection="stt"),
+    llm=..., tts=...,
+)
+```
+
+```python
+# Pipecat
+from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+
+stt = DeepgramFluxSTTService(
+    api_key="unused",
+    url="ws://localhost:8000/v2/listen",
+    enable_eager_end_of_turn=True,
+    settings=DeepgramFluxSTTService.Settings(eager_eot_threshold=0.5, eot_threshold=0.85),
+)
+```
+
+The default model of both plugins, `flux-general-en`, opens an English session. For
+another language, pass `model="flux-general-multi"` and its code as
+`language_hint` (LiveKit) or `language_hints` (Pipecat).
+
 ## Differences from Deepgram
+
+These apply to `/v1/listen`.
 
 - `model` and the formatting options the plugins send (`punctuate`,
   `smart_format`, `filler_words`, `numerals`, `profanity_filter`, `no_delay`)
@@ -83,10 +133,12 @@ uv run --script scripts/smoke_voice_agents.py \
     --url ws://127.0.0.1:8000 --audio path/to/16khz_mono.wav
 ```
 
+Add `--flux` to run the Flux plugins against `/v2/listen` instead.
+
 The frameworks are declared inside the script and resolved by `uv` in their own
 environment; they are not WhisperLiveKit dependencies. The script pins the
-versions it was last checked against: `pipecat-ai` 1.17.0 with `deepgram-sdk`
-7.21.0, and `livekit-agents` with `livekit-plugins-deepgram` 1.9.1.
+versions it was last checked against: `pipecat-ai` 1.19.0 with `deepgram-sdk`
+7.21.0, and `livekit-agents` with `livekit-plugins-deepgram` 1.9.8.
 
 ## OpenAI Realtime clients
 

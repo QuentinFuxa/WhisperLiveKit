@@ -1,4 +1,7 @@
-"""Telephony and 24 kHz PCM input -> 16 kHz PCM for the streaming pipeline."""
+"""Telephony and PCM input at other rates -> 16 kHz PCM for the streaming pipeline."""
+
+from functools import lru_cache
+from math import gcd
 
 import numpy as np
 
@@ -52,6 +55,7 @@ class G711Upsampler:
         return out.astype("<i2").tobytes()
 
 
+@lru_cache(maxsize=None)
 def _resampling_filter(up: int, down: int, taps_per_phase: int) -> np.ndarray:
     """Kaiser-windowed sinc low-pass at the upsampled rate, split into phases.
 
@@ -68,19 +72,20 @@ def _resampling_filter(up: int, down: int, taps_per_phase: int) -> np.ndarray:
     return taps.reshape(taps_per_phase, up).T[:, ::-1].copy()
 
 
-class Pcm24kTo16kResampler:
-    """Streams 24 kHz s16le PCM to 16 kHz s16le PCM with a polyphase FIR filter.
+class PcmTo16kResampler:
+    """Streams s16le PCM at ``rate`` to 16 kHz s16le PCM with a polyphase FIR filter.
 
     The filter history, the output phase and any odd trailing byte carry across
     calls, so splitting a stream into chunks doesn't change the output.
     """
 
-    _UP = 2
-    _DOWN = 3
-    _PHASES = _resampling_filter(_UP, _DOWN, taps_per_phase=120)
-
-    def __init__(self) -> None:
-        taps = self._PHASES.shape[1]
+    def __init__(self, rate: int) -> None:
+        divisor = gcd(rate, 16000)
+        self._up = 16000 // divisor
+        self._down = rate // divisor
+        # At least 5 ms of input per output sample.
+        self._phases = _resampling_filter(self._up, self._down, taps_per_phase=max(120, rate // 200))
+        taps = self._phases.shape[1]
         self._history = np.zeros(taps - 1)
         self._received = 0
         self._emitted = 0
@@ -96,18 +101,18 @@ class Pcm24kTo16kResampler:
         buffer = np.concatenate((self._history, samples))
         first_index = self._received - self._history.size
         self._received += samples.size
-        # Output n reads input index (3n) // 2 at phase (3n) % 2; keep the outputs
+        # Output n reads input index (down * n) // up at phase (down * n) % up; keep the outputs
         # whose newest input sample has arrived.
-        end = (self._UP * self._received + self._UP) // self._DOWN
+        end = (self._up * self._received + self._down - 1) // self._down
         outputs = np.arange(self._emitted, end)
         self._emitted = end
         self._history = buffer[buffer.size - self._history.size:]
         if outputs.size == 0:
             return b""
-        positions = outputs * self._DOWN
-        newest = positions // self._UP - first_index
-        phases = positions % self._UP
-        taps = self._PHASES.shape[1]
+        positions = outputs * self._down
+        newest = positions // self._up - first_index
+        phases = positions % self._up
+        taps = self._phases.shape[1]
         windows = np.lib.stride_tricks.sliding_window_view(buffer, taps)[newest - (taps - 1)]
-        values = np.einsum("ij,ij->i", windows, self._PHASES[phases])
+        values = np.einsum("ij,ij->i", windows, self._phases[phases])
         return np.clip(np.rint(values), -32768, 32767).astype("<i2").tobytes()

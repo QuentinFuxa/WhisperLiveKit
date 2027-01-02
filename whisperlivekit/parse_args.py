@@ -286,7 +286,7 @@ def build_parser():
         "--smart-turn",
         action="store_true",
         default=False,
-        help="End a speaker's turn when the sentence sounds finished instead of after a fixed pause, on /v1/listen and for semantic_vad on /v1/realtime. Requires the VAC; downloads an 8 MB model that runs on CPU.",
+        help="End a speaker's turn when the sentence sounds finished instead of after a fixed pause, on /v1/listen, /v2/listen and for semantic_vad on /v1/realtime. Requires the VAC; downloads an 8 MB model that runs on CPU.",
     )
 
     parser.add_argument(

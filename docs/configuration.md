@@ -51,7 +51,7 @@ turns and `--pause-segmentation-seconds` control the corresponding boundaries.
 ## Long sessions and file requests
 
 `--max-concurrent-sessions` must be a positive integer. The native `/asr` and
-Deepgram-compatible `/v1/listen` routes share this capacity. Excess connections
+Deepgram-compatible `/v1/listen` and `/v2/listen` routes share this capacity. Excess connections
 are rejected before the WebSocket upgrade (HTTP 503), without creating a
 processor or FFmpeg decoder. A slot remains occupied until session cleanup
 finishes. Each application/worker has its own capacity; REST requests are not
@@ -64,7 +64,7 @@ proxy headers: behind a reverse proxy, set `--forwarded-allow-ips`, otherwise
 every client shares the proxy's address and the limit applies to all of them
 together. Clients behind one NAT also share an address.
 
-On `/asr`, `--session-idle-timeout` limits the wait for each next audio frame,
+On `/asr` and `/v2/listen`, `--session-idle-timeout` limits the wait for each next audio frame,
 including the first one. It must be finite and non-negative; `0` disables it.
 Expiry closes the socket with code 1001 and releases the session resources.
 Audio frames containing silence still count as activity; WebSocket ping/pong

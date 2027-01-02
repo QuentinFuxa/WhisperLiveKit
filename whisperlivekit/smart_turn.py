@@ -6,6 +6,7 @@ CPU, once per pause.
 """
 import asyncio
 import logging
+import math
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
@@ -28,6 +29,30 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="smart-turn")
 
 MODEL_REPO = "pipecat-ai/smart-turn-v3"
 MODEL_FILE = "smart-turn-v3.2-cpu.onnx"
+
+# How likely is a turn over, after a pause of t seconds? Logistic curves in log t and, when
+# the model judged the pause, in the log-odds of its answer. Fitted on 3,102 pauses of 1,392
+# phone requests in four languages (MInDS-14: en-GB, de-DE, es-ES, it-IT).
+_SILENCE_CURVE = (1.94, 1.50)
+_MODEL_CURVE = (1.55, 1.46, 0.23)
+
+
+def end_of_turn_confidence(pause_seconds: float, probability: Optional[float] = None) -> float:
+    """Probability that nothing more is coming, ``pause_seconds`` into a pause.
+
+    ``probability`` is the answer of the end-of-turn model for that pause, if it has one.
+    """
+    if pause_seconds <= 0:
+        return 0.0
+    if probability is None:
+        intercept, slope = _SILENCE_CURVE
+        odds = intercept + slope * math.log(pause_seconds)
+    else:
+        intercept, slope, weight = _MODEL_CURVE
+        probability = min(max(probability, 1e-3), 1 - 1e-3)
+        odds = intercept + slope * math.log(pause_seconds)
+        odds += weight * math.log(probability / (1 - probability))
+    return 1 / (1 + math.exp(-odds))
 
 
 class SmartTurnModel:
@@ -58,9 +83,6 @@ class SmartTurnModel:
         features = log_mel_spectrogram(audio).numpy()[None]
         return float(self.session.run(None, {self.input_name: features})[0].reshape(-1)[0])
 
-    def is_complete(self, audio: np.ndarray) -> bool:
-        return self.probability(audio) > THRESHOLD
-
 
 class TurnDetector:
     """One session's audio of the current turn, on the session's sample clock.
@@ -68,8 +90,9 @@ class TurnDetector:
     A turn starts at the first speech after a finished turn, and can hold several pauses.
     """
 
-    def __init__(self, model: SmartTurnModel, max_pause_seconds: float) -> None:
+    def __init__(self, model: SmartTurnModel, max_pause_seconds: float, threshold: float = THRESHOLD) -> None:
         self.model = model
+        self.threshold = threshold
         self.max_pause_samples = int(max_pause_seconds * SAMPLE_RATE)
         self._audio = np.zeros(0, dtype=np.float32)
         self._end = 0
@@ -94,21 +117,30 @@ class TurnDetector:
         self._pause_start = sample
         self._judged = self._complete = False
 
-    async def turn_completed(self, until: int) -> bool:
-        """Judge the open pause once, when ``until`` is far enough into it."""
+    def turn_ended(self) -> None:
+        """The session ended the turn itself: the next speech starts another one."""
+        self._complete = True
+
+    async def judge_pause(self, until: int) -> Optional[float]:
+        """Probability that the open pause ends the turn, once ``until`` is far enough into it.
+
+        Each pause is judged once: None before that, after that, and if the model fails.
+        """
         if self._turn_start is None or self._pause_start is None or self._judged:
-            return False
+            return None
         end = self._pause_start + PAUSE_SAMPLES
         if until < end:
-            return False
+            return None
         self._judged = True
         offset = self._end - len(self._audio)
         audio = self._audio[max(0, self._turn_start - offset):end - offset]
         try:
-            self._complete = await asyncio.get_running_loop().run_in_executor(
-                _EXECUTOR, self.model.is_complete, audio
+            probability = await asyncio.get_running_loop().run_in_executor(
+                _EXECUTOR, self.model.probability, audio
             )
         except Exception:
             # The pause then ends the turn by its length.
             logger.exception("End-of-turn detection failed")
-        return self._complete
+            return None
+        self._complete = probability > self.threshold
+        return probability

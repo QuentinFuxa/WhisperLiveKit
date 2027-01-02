@@ -257,6 +257,89 @@ reached, or the stream closes.
 
 ---
 
+## Deepgram Flux-Compatible WebSocket API
+
+### WS /v2/listen
+
+Conversation turns for voice agents, in the protocol of
+[Deepgram Flux](https://developers.deepgram.com/docs/flux/quickstart). `/v1/listen`
+sends transcripts and leaves the turns to the client. Here the server sends the
+turns, so the agent can prepare its answer before the caller's turn is over. The
+Flux plugins of LiveKit Agents and Pipecat connect to it unmodified, see
+[integrations.md](integrations.md#turns-from-the-server).
+
+```text
+ws://localhost:8000/v2/listen?model=flux-general-en&encoding=linear16&sample_rate=16000
+    &eager_eot_threshold=0.5&eot_threshold=0.85
+```
+
+**Query parameters:**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `encoding` | `linear16` | `linear16`, `mulaw` or `alaw`, mono |
+| `sample_rate` | required | 8000, 16000, 24000, 44100 or 48000 with `linear16`; 8000 otherwise |
+| `model` | none | `flux-general-en` sets the session language to English, `flux-general-multi` to `language_hint` or to language detection. Anything else keeps the server's language. The transcription is always done by the server's own backend |
+| `language_hint` | none | One value sets the session language. With several, the backend detects it |
+| `eot_threshold` | 0.7 | Confidence that ends a turn, 0.5 to 1 |
+| `eager_eot_threshold` | none | Confidence that announces a likely end, 0.3 to 0.9, not above `eot_threshold`. Without it there is no `EagerEndOfTurn` and no `TurnResumed` |
+| `eot_timeout_ms` | 5000 | Ends a turn after this long without a new word, 500 to 60000 |
+| `keyterm` | none | A phrase to expect, repeatable. The [live vocabulary](#live-vocabulary) of the session |
+
+Other parameters of Flux are accepted and ignored.
+
+**Server messages** carry a `sequence_id`. After `Connected`, each `TurnInfo` has
+the `event`, the `turn_index`, the whole `transcript` of the turn so far, its
+`words`, and the `end_of_turn_confidence`:
+
+| `event` | Meaning | What an agent does |
+|---|---|---|
+| `StartOfTurn` | The first words of a turn were transcribed. A noise without words does not start one | Stop speaking |
+| `Update` | New words, or 0.25 s of audio since the last message | |
+| `EagerEndOfTurn` | The turn is probably over | Start preparing the answer |
+| `TurnResumed` | It was not: the transcript has changed | Drop that answer |
+| `EndOfTurn` | The turn is over. The transcript is the one of the last `EagerEndOfTurn`, if there is one. `trigger` is `model`, `timeout` or `manual` | Answer |
+
+**Client messages:** binary audio, and JSON messages:
+- `{"type": "ForceEndTurn"}` ends the turn now, with the words said so far.
+- `{"type": "Configure", "thresholds": {...}, "keyterms": [...]}` changes either
+  during the session, answered by `ConfigureSuccess` or `ConfigureFailure`.
+- `{"type": "CloseStream"}` ends the session. A turn still open gets a last
+  `Update`, and no `EndOfTurn`.
+
+**The confidence** is the probability that nothing more is coming, given how long
+the pause has lasted and, with [`--smart-turn`](#end-of-turn-detection), how the
+turn sounded. It was fitted on 1,392 recordings of real phone requests
+([MInDS-14](https://huggingface.co/datasets/PolyAI/minds14): British English,
+German, Spanish, Italian), then checked on 813 others, in American English and
+French. There, among the moments with a confidence between 0.8 and 0.9, nothing
+more came in 86 % of the cases.
+
+On these 813 calls, a pause is "cut" when the caller went on but the turn had
+already ended. "Starts" and "ends" are the mean pause before the agent can prepare
+its answer, and before it can speak, without transcription time:
+
+| | Cut | Starts | Ends | Answers dropped |
+|---|---|---|---|---|
+| 500 ms silence | 391 | 0.50 s | 0.50 s | 0 |
+| 1 s silence | 128 | 1.00 s | 1.00 s | 0 |
+| `eager_eot_threshold=0.5`, `eot_threshold=0.85` | 158 | 0.27 s | 0.87 s | 502 for 971 turns |
+| the same with `--smart-turn` | 127 | 0.27 s | 0.86 s | 374 for 940 turns |
+
+An answer that takes 0.6 s to prepare is thus ready when the turn ends. These
+callers often pause to think; expect fewer cuts in a fluent conversation.
+
+**Differences from Deepgram:**
+- Words reach the client once the backend has transcribed them, so a slow backend
+  delays every event.
+- `confidence` is 0.0 for the words of a backend that reports none.
+- `languages` is sent for `flux-general-multi`, and is empty when the backend does
+  not report the language it detected.
+- The language cannot change during a session.
+- The VAC is required, and `opus` is not supported.
+
+---
+
 ## OpenAI Realtime-Compatible WebSocket API
 
 ### WS /v1/realtime
@@ -383,7 +466,8 @@ The model is an 8 MB download, covers 23 languages and runs on CPU once per
 pause. It applies to `/v1/listen` sessions with endpointing enabled, and to
 `/v1/realtime` sessions that ask for `semantic_vad`. There, `eagerness` sets the
 longest pause: `high` 0.8 s, `medium` or `auto` 1 s, `low` 2 s. These are shorter
-than OpenAI's.
+than OpenAI's. On `/v2/listen`, the model makes the
+[confidence](#ws-v2listen) of the end of a turn more precise.
 
 Pauses are measured on the audio received, so clients must keep sending audio
 while nobody speaks. A `/v1/listen` stream that closes during an open pause
