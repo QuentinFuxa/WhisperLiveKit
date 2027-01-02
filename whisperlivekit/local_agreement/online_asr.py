@@ -5,6 +5,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 from whisperlivekit.timed_objects import ASRToken, Sentence, Transcript
+from whisperlivekit.vocabulary import Vocabulary
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ class OnlineASRProcessor:
       - "segment": trims at fixed segment durations.
     """
     SAMPLING_RATE = 16000
+    _MOST_REMINDED = 20
 
     def __init__(
         self,
@@ -122,6 +124,7 @@ class OnlineASRProcessor:
         self.logfile = logfile
         self.confidence_validation = asr.confidence_validation
         self.global_time_offset = 0.0
+        self._vocabulary = Vocabulary()
         self.init()
 
         self.buffer_trimming_way = asr.buffer_trimming
@@ -138,9 +141,21 @@ class OnlineASRProcessor:
 
     def new_speaker(self, change_speaker) -> Tuple[List[ASRToken], float]:
         """Flush and return the previous speaker's final tokens before reset."""
-        tokens, processed_upto = self.process_iter()
+        tokens, processed_upto = self._last_pass()
         self.init(offset=change_speaker.start)
         return tokens or [], processed_upto
+
+    def _last_pass(self):
+        """Decode once more to confirm the last words, as nothing else may come.
+
+        When that pass is the first with a reminder, it can correct them instead. Then the
+        correction needs its own confirmation, usually from the kept result.
+        """
+        tokens, processed_upto = self.process_iter()
+        if self._vocabulary and self.transcript_buffer.buffer:
+            confirmed, processed_upto = self.process_iter()
+            tokens = tokens + confirmed
+        return tokens, processed_upto
 
     def init(self, offset: Optional[float] = None):
         """Initialize or reset the processing buffers."""
@@ -163,7 +178,7 @@ class OnlineASRProcessor:
     def start_silence(self):
         if self.audio_buffer.size == 0:
             return [], self.get_audio_buffer_end_time()
-        return self.process_iter()
+        return self._last_pass()
 
     def end_silence(self, silence_duration: Optional[float], offset: float):
         if not silence_duration or silence_duration <= 0:
@@ -185,6 +200,23 @@ class OnlineASRProcessor:
         Backwards compatibility shim for legacy callers that still use insert_silence.
         """
         self.end_silence(silence_duration, offset)
+
+    def set_vocabulary(self, phrases):
+        """Replace the phrases to expect, from the next pass over the buffer on."""
+        self._vocabulary = Vocabulary(phrases)
+
+    def _reminder(self) -> str:
+        """The phrases that the last pass may have misheard, for the prompt of the next.
+
+        A prompt holds 224 tokens, and Whisper repeats what it reads there: a whole page
+        does not fit, and would be heard in every silence.
+        """
+        vocabulary = self._vocabulary
+        if not vocabulary:
+            return ""
+        heard = [token.text for token in self.committed if token.end > self.buffer_time_offset]
+        likely = vocabulary.index.likely(heard + [token.text for token in self.transcript_buffer.buffer])
+        return ", ".join(likely[-self._MOST_REMINDED:]) + ". " if likely else ""
 
     def prompt(self) -> Tuple[str, str]:
         """
@@ -247,8 +279,7 @@ class OnlineASRProcessor:
         Returns a tuple: (list of committed ASRToken objects, float representing the audio processed up to time).
         """
         current_audio_processed_upto = self.get_audio_buffer_end_time()
-        prompt_text, _ = self.prompt()
-        res = self._transcribe_buffer(prompt_text)
+        res = self._transcribe_buffer(self._reminder() + self.prompt()[0])
         tokens = self.asr.ts_words(res)
         heard_before = bool(self.transcript_buffer.buffer)
         self.transcript_buffer.insert(tokens, self.buffer_time_offset)

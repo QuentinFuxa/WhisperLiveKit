@@ -13,7 +13,7 @@ So the backend publishes a declaration, and the call sites ask it. The name of a
 backend is still how the engine picks a module; it is not how anything decides
 behaviour.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # One backend serves every mlx-audio speech model; the model id selects the
 # family (see ``asr_mlx_audio``).
@@ -98,9 +98,14 @@ UNDECLARED_CAPABILITIES = AsrCapabilities(
     commit_shape=COMMIT_POLICY,
 )
 
-# The backends whose policy is settled before a model loads. Everything else is
-# driven by the policy the run asks for, so it needs no entry.
+# Whisper follows the run's policy, and takes phrases under both: in the prompt of the
+# next pass with LocalAgreement, while it decodes with SimulStreaming.
+_WHISPER = replace(UNDECLARED_CAPABILITIES, takes_vocabulary=True)
+
+# What is known before a model loads. Everything else is driven by the policy the run
+# asks for, so it needs no entry.
 _DECLARED_BY_BACKEND = {
+    **dict.fromkeys(("auto", "faster-whisper", "mlx-whisper", "openai-api", "whisper"), _WHISPER),
     # SenseVoiceSmall through LocalAgreement: whole-window re-decodes commit the
     # agreed prefix, and its tokens carry their own times.
     "funasr": AsrCapabilities(

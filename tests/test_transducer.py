@@ -47,8 +47,8 @@ class Networks(Transducer):
         self.threads.add(threading.get_ident())
         return frames[:, 0].astype(int)
 
-    def advance(self, state, token, phrases=()):
-        return DecoderState(token, np.int64(token), (), phrases)
+    def _read(self, tokens, layers):
+        return layers, np.array(tokens)
 
     def logits(self, sound, last):
         return np.eye(self.blank_id + 1)[self.blank_id if last == sound else sound]
@@ -523,8 +523,9 @@ def test_greedy_decoding_and_likelihood_follow_the_networks():
             total += odds[left[0]] * paths(frame, left[1:], networks.advance(state, left[0]))
         return total
 
-    assert networks.log_likelihood(projected, [1, 4], networks.start) == pytest.approx(
-        np.log(paths(0, [1, 4], networks.start)), rel=1e-4)
+    texts = [[1, 4], [1, 2, 4], [1], [2, 4]]
+    assert networks.log_likelihoods(projected, texts, networks.start) == pytest.approx(
+        [np.log(paths(0, text, networks.start)) for text in texts], rel=1e-4)
     assert [networks.text(i) for i in range(6)] == ['', ' a', 'b', '', ' c', '']
     assert [networks.language(i) for i in (1, 3, 5)] == [None, 'fr-FR', None]
 

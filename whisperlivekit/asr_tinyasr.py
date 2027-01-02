@@ -31,6 +31,7 @@ import numpy as np
 
 from whisperlivekit.metrics import normalize_text
 from whisperlivekit.timed_objects import ASRToken, Transcript
+from whisperlivekit.vocabulary import Vocabulary
 
 TINYASR_REPO = "TelegramMessenger/TinyASR"
 TINYASR_REVISION = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239"
@@ -211,19 +212,27 @@ class TinyASROnlineProcessor:
         self._last_end = 0.0
         self._pending = []
         self._session = None
-        self._phrases = self._applied_phrases = ()
+        self._vocabulary, self._applied = Vocabulary(), None
         self._start(0.0)
 
     def set_vocabulary(self, phrases):
         """Replace the phrases to expect, from the next decode of the open sentence on."""
-        self._phrases = tuple(phrases)
+        self._vocabulary = Vocabulary(phrases)
 
     def _apply_vocabulary(self):
-        """TinyASR takes free text and keeps its 32 rarest words and pairs of words."""
-        if self._applied_phrases is not self._phrases:
-            self._applied_phrases = self._phrases
+        """TinyASR takes free text, and keeps the 32 rarest words and pairs of words.
+
+        That is few for a page. But the open sentence is decoded again and again, so the
+        phrases that look like its words go first, in the field that weighs the most.
+        """
+        vocabulary = self._vocabulary
+        words = [word["text"] for word in self._words + self._tail]
+        likely = "\n".join(vocabulary.index.likely(words)) if vocabulary else ""
+        if self._applied != (vocabulary.phrases, likely):
+            self._applied = vocabulary.phrases, likely
             self.asr.lib.tinyasr_session_set_context(
-                self._session, "\n".join(self._phrases).encode(), None, None, self.asr.vocabulary_score)
+                self._session, likely.encode() or None, "\n".join(vocabulary.phrases).encode() or None, None,
+                self.asr.vocabulary_score)
 
     def _start(self, offset):
         # (session time, seconds to add from there on) after each pause.
@@ -299,7 +308,7 @@ class TinyASROnlineProcessor:
         if self._pending:
             if self._session is None:
                 self._session = self.asr.new_session(self.language)
-                self._applied_phrases = ()
+                self._applied = (), ""
             self._apply_vocabulary()
             audio = np.ascontiguousarray(np.concatenate(self._pending))
             self._pending = []

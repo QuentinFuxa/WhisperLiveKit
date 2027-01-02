@@ -71,6 +71,10 @@ class SimulStreamingOnlineProcessor:
             fw_encoder=self.asr.fw_encoder,
         )
 
+    def set_vocabulary(self, phrases):
+        """Replace the phrases to expect, from the next token on."""
+        self.model.set_vocabulary(phrases)
+
     def start_silence(self):
         tokens, processed_upto = self.process_iter(is_last=True)
         self._audio_since_boundary = False

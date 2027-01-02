@@ -872,8 +872,8 @@ Send a text frame, at any time, with the phrases the user is likely to say next:
 {"type": "vocabulary", "phrases": ["Export as CSV", "Quentin Fuxa", "README.md"]}
 ```
 
-The server answers with the number of phrases it kept, and the number it ignored
-because they are longer than 100 characters or have no letter or digit:
+The server answers with the number of phrases it kept, and the number it ignored: those
+longer than 100 characters or without a letter or digit, and those after the first 2000:
 
 ```json
 {"type": "vocabulary", "phrases": 3, "ignored": 0}
@@ -982,44 +982,74 @@ The `language` query parameter creates an isolated language context for the sess
 
 ## Live Vocabulary
 
-With a Nemotron model (`--backend nemotron-onnx` or `mlx-audio-asr`), a session can
-be told which phrases to expect: names, product words, or the labels of the page on
-screen. The list can change at every page. Nothing is encoded again: the decoder
-favors the phrases, and words that look like one are compared with it on the audio
-that is already encoded.
+A session can be told which phrases to expect: names, product words, or everything
+written on the page the user looks at. The list can be replaced at any time, for
+instance at every page, and **changing it encodes no audio again**. Send the whole page:
+up to 2000 phrases, without sorting them.
 
-[TinyASR](backends.md#tinyasr-experimental) takes the same lists, with its own
-decoding: it keeps the 32 rarest words, and applies a new list to the open sentence.
-Send it short lists of what is specific to the page.
+It works with Whisper (the default), Nemotron and TinyASR. The `config` message says
+whether the server's backend supports it.
+
+| Model | How the phrases act |
+|---|---|
+| Nemotron | The decoder favors them. Words that look like one are then compared with it on the audio that is already encoded, all candidates at once. |
+| Whisper, SimulStreaming | The decoder favors them. Its cache is untouched. |
+| Whisper, LocalAgreement, and TinyASR | They decode the open sentence again at each step. Each time, they are reminded of the few phrases that look like what they just wrote. |
+
+Names of files, paths and addresses are then written as listed, whatever the model:
+"slash home slash user slash test dot vsix" becomes `/home/user/test.vsix`, and "the
+secret docx" becomes `secret.docx`. Only when it was dictated, that is when its
+punctuation or its file extension was said: "I read the file. Name it" stays as it is
+on a page that has `file.name`.
 
 Phrases given to every session come from a file, one per line:
 
 ```bash
-wlk --backend nemotron-onnx --language en --pcm-input --vocabulary names.txt
+wlk --language en --pcm-input --vocabulary names.txt
 ```
 
-A client adds its own with the [`vocabulary` message](#vocabulary), on top of them.
+A client adds its own with the [`vocabulary` message](#vocabulary), on top of them:
 
-- The new list applies to the audio not transcribed yet. Committed text does not
-  change.
-- Words that a phrase may still correct are sent as `buffer_transcription` first.
-  They are committed about 0.25 s later than without a vocabulary.
+- **The Chrome extension** of this repository reads the page on screen, and sends its
+  phrases again when they change.
+- **An agent** that drives a browser can use the same script,
+  [`page_phrases.js`](../whisperlivekit/web/page_phrases.js), for example with
+  Playwright: `page.evaluate(script)` returns the list. It reads what the page shows,
+  never what is being typed in it: fields, passwords and message editors are left out.
+- **In Python**, call `AudioProcessor.set_vocabulary(phrases)`.
+
+What to expect:
+
+- The new list applies to the audio not transcribed yet. Committed text does not change.
+- Words that a phrase may still correct, or that may start a dictated name, are sent as
+  `buffer_transcription` first. Nemotron commits about 0.25 s later than without a list,
+  and a name being dictated waits up to 0.5 s after the speaker stops.
 - A phrase is written as listed when speech does not tell its spelling, such as
   `README.md` or `WhisperLiveKit`. `Settings` keeps the case that the sentence needs.
-- List what is specific to the page. Common words such as "Open" or "Edit" are
-  recognized without help, and hundreds of them make other words a little worse.
-- In Python, call `AudioProcessor.set_vocabulary(phrases)`.
 
-Measured with Nemotron Unified on public recordings, each with its own list:
+Measured on 43 spoken tasks of
+[Talk2AgentBench](https://huggingface.co/datasets/tterumiimurett1/Talk2AgentBench) that name
+something written on the user's screen, through the whole pipeline. The phrases of that
+screen are lost among 1000 ordinary macOS labels:
+
+| Model | Phrases recognized, without a list | With the page | WER |
+|---|---|---|---|
+| Whisper small, SimulStreaming | 74% | 90% | 9.5% to 9.7% |
+| Whisper small, LocalAgreement | 61% | 83% | 10.3% to 9.0% |
+| Nemotron Unified, on the CPU | 74% | 87% | 10.3% to 9.7% |
+| TinyASR | 65% | 74% | 11.8% to 10.7% |
+
+TinyASR keeps few phrases at a time: with the phrases of the screen alone, it reaches 90%.
+
+Nemotron Unified on other recordings, each with its own list:
 
 | Recordings | Listed phrases recognized | WER |
 |---|---|---|
 | [Contextual Earnings-22](https://huggingface.co/datasets/argmaxinc/contextual-earnings22) test split, 772 clips of earnings calls | 47% to 72% | 22.5% to 20.9% |
-| [Talk2AgentBench](https://huggingface.co/datasets/tterumiimurett1/Talk2AgentBench), 351 spoken desktop tasks, phrases from each screen | 65% to 81% | 14.5% to 14.2% |
-| The same tasks with 200 ordinary macOS labels added to each list | 65% to 80% | 14.5% to 14.5% |
 | FLEURS, 137 French sentences, with the proper names of all of them | 69% to 88% | 9.7% to 9.7% |
 
-Replacing a list takes 0.1 ms for 20 phrases and 3 ms for 200, on an M5 MacBook.
+On an M5 MacBook, a new list of 1000 phrases takes 15 ms to read. With it, Nemotron
+computes for 20 ms per second of speech after its encoder, instead of 6 ms.
 
 ## Per-Session Decoder Context
 
