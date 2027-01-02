@@ -131,11 +131,12 @@ language changes without a pause.
 
 [TinyASR](https://github.com/dkaraush/tinyasr) is Telegram's int4 streaming recognizer: one pack of
 30 to 40 MB per language group, on CPU. It has no Python package, so build its shared library first
-(Rust, no dependencies):
+(Rust, no dependencies). Its API changes often, so build this revision, which WhisperLiveKit supports:
 
 ```bash
-git clone --depth 1 https://github.com/dkaraush/tinyasr
-cd tinyasr && cargo rustc --release --features c-api --crate-type cdylib
+git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr
+cd tinyasr && git checkout 82df8aaa266baacd80f54f80459028dd24e55b31 -- Cargo.toml src include
+cargo rustc --release --features c-api --crate-type cdylib
 export WLK_TINYASR_LIB=$PWD/target/release/libtinyasr.dylib   # .so on Linux
 wlk --backend tinyasr --language en
 ```
