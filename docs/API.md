@@ -1035,7 +1035,7 @@ screen are lost among 1000 ordinary macOS labels:
 | Model | Phrases recognized, without a list | With the page | WER |
 |---|---|---|---|
 | Whisper small, SimulStreaming | 74% | 90% | 9.5% to 9.7% |
-| Whisper small, LocalAgreement | 59% | 81% | 17.5% to 16.2% |
+| Whisper small, LocalAgreement | 61% | 83% | 10.3% to 9.0% |
 | Nemotron Unified, on the CPU | 74% | 87% | 10.3% to 9.7% |
 | TinyASR | 65% | 74% | 11.8% to 10.7% |
 
