@@ -1,5 +1,8 @@
 let sampleRate = 48000;
 let targetSampleRate = 16000;
+let phase = 0;
+let sum = 0;
+let count = 0;
 
 self.onmessage = function (e) {
   switch (e.data.command) {
@@ -15,36 +18,42 @@ self.onmessage = function (e) {
 function init(config) {
   sampleRate = config.sampleRate;
   targetSampleRate = config.targetSampleRate || 16000;
+  phase = 0;
+  sum = 0;
+  count = 0;
 }
 
 function record(inputBuffer) {
   const buffer = new Float32Array(inputBuffer);
   const resampledBuffer = resample(buffer, sampleRate, targetSampleRate);
+  // An empty WebSocket frame signals end of stream.
+  if (!resampledBuffer.length) return;
   const pcmBuffer = toPCM(resampledBuffer);
   self.postMessage({ buffer: pcmBuffer }, [pcmBuffer]);
 }
 
 function resample(buffer, from, to) {
-    if (from === to) {
-        return buffer;
+  if (from === to) {
+    return buffer;
+  }
+  const result = new Float32Array(Math.floor((phase + buffer.length * to) / from));
+  let length = 0;
+  // Keep the unfinished average and fractional position across worklet blocks.
+  for (const sample of buffer) {
+    sum += sample;
+    count++;
+    phase += to;
+    if (phase >= from) {
+      const average = sum / count;
+      while (phase >= from) {
+        result[length++] = average;
+        phase -= from;
+      }
+      sum = 0;
+      count = 0;
     }
-    const ratio = from / to;
-    const newLength = Math.round(buffer.length / ratio);
-    const result = new Float32Array(newLength);
-    let offsetResult = 0;
-    let offsetBuffer = 0;
-    while (offsetResult < result.length) {
-        const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
-        let accum = 0, count = 0;
-        for (let i = offsetBuffer; i < nextOffsetBuffer && i < buffer.length; i++) {
-            accum += buffer[i];
-            count++;
-        }
-        result[offsetResult] = accum / count;
-        offsetResult++;
-        offsetBuffer = nextOffsetBuffer;
-    }
-    return result;
+  }
+  return result;
 }
 
 function toPCM(input) {

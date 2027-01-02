@@ -803,6 +803,11 @@ def cmd_pull(spec: str):
 
     print(f"\n  Pulling model: {spec}\n")
 
+    # SimulStreaming runs one of these for the encoder and Whisper for the decoder.
+    size = spec.partition(":")[2] or spec
+    if size in WHISPER_SIZES and any(backend in ("faster-whisper", "mlx-whisper") for backend, _, _ in targets):
+        targets.extend(_resolve_pull_target(f"whisper:{size}"))
+
     for backend_id, repo_id, label in targets:
         try:
             if backend_id == "whisper":
@@ -1059,9 +1064,9 @@ def _format_subtitle(result, fmt: str, duration: float = 0.0) -> str:
     # As in verbose_json, a short file may end with text but no finalized lines.
     if not tail and not idx and result.buffer_transcription.strip():
         tail = (0.0, duration, result.buffer_transcription.strip())
-    if tail and idx and tail[0] >= duration:
+    if tail and idx and _subtitle_timestamp(tail[0], fmt) == _subtitle_timestamp(tail[1], fmt):
         # No time left for a cue of its own: a zero-length one would never show.
-        lines_out[-2] = f"{lines_out[-2]} {tail[2]}"
+        lines_out[-2] = join_texts((lines_out[-2], tail[2]))
     elif tail and duration > 0:
         start_s, end_s, text = tail
         if fmt == "srt":

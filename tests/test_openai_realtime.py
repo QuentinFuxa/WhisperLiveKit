@@ -504,6 +504,43 @@ async def test_vllm_realtime_clients_get_transcription_delta_and_done(fake_proce
 
 
 @pytest.mark.asyncio
+async def test_session_update_without_session_or_model_keeps_ga_dialect(fake_processor):
+    websocket = RecordingWebSocket([
+        _text({"type": "session.update", "language": "en", "event_id": "evt_1"}),
+        _text({"type": "unsupported.event", "event_id": "evt_2"}),
+    ])
+
+    await _run_until(websocket, lambda sent: len(sent) == 3)
+
+    assert websocket.sent[1]["error"] == {
+        "type": "invalid_request_error",
+        "code": "invalid_value",
+        "message": "session must be an object.",
+        "param": "session",
+        "event_id": "evt_1",
+    }
+    assert websocket.sent[2]["error"]["code"] == "unsupported_event"
+    assert websocket.sent[2]["error"]["event_id"] == "evt_2"
+
+
+@pytest.mark.asyncio
+async def test_vllm_client_with_a_refused_language_still_gets_its_transcript(fake_processor):
+    websocket = RecordingWebSocket([
+        _text({"type": "session.update", "model": "voxtral", "language": "en-!!!"}),
+        _text({"type": "input_audio_buffer.commit"}),
+        _append(b"\x01\x00" * 1600),
+        _text({"type": "input_audio_buffer.commit", "final": True}),
+    ])
+
+    await _run_until(websocket, lambda sent: "transcription.done" in _types(sent))
+
+    assert _types(websocket.sent)[1:] == ["error", "transcription.delta", "transcription.done"]
+    # vLLM's error event carries its message as a string.
+    assert websocket.sent[1]["error"].startswith("language must be")
+    assert fake_processor.instances[-1].processed == [b"\x01\x00" * 1600]
+
+
+@pytest.mark.asyncio
 async def test_idle_session_is_closed(fake_processor):
     config = SimpleNamespace(vac=True, backend="fake", session_idle_timeout=0.05)
     websocket = RecordingWebSocket()

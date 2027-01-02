@@ -1338,6 +1338,12 @@ def test_cli_subtitle_fallback_preserves_line_times_and_skips_silence():
     result.buffer_transcription = "draft"
     assert _format_subtitle(result, "srt", duration=12.5) == "1\n00:00:01,250 --> 00:00:02,500\nspoken\n"
 
+    result.lines[-1]["text"] = "明天"
+    result.buffer_diarization = "见"
+    assert _format_subtitle(result, "vtt", duration=2.500375) == (
+        "WEBVTT\n\n00:00:01.250 --> 00:00:02.500\n明天见\n"
+    )
+
 
 class FakeFFmpegManager:
     def __init__(self, chunks=None):
@@ -1450,7 +1456,7 @@ def test_wlk_pull_requests_what_each_whisper_runtime_loads(tmp_path, monkeypatch
     from faster_whisper.utils import download_model
 
     import whisperlivekit.whisper as whisper
-    from whisperlivekit.cli import WHISPER_SIZES, cmd_pull
+    from whisperlivekit.cli import MLX_WHISPER_REPOS, WHISPER_SIZES, cmd_pull
 
     class CheckpointReached(Exception):
         pass
@@ -1473,14 +1479,24 @@ def test_wlk_pull_requests_what_each_whisper_runtime_loads(tmp_path, monkeypatch
     for size in WHISPER_SIZES:
         requests.clear()
         download_model(size)
+        with pytest.raises(CheckpointReached):
+            whisper.load_model(size, device="cpu", decoder_only=True)
+        runtime_repo, runtime_checkpoint = requests
+
+        requests.clear()
         assert cmd_pull(f"faster-whisper:{size}") == 0
+        assert requests == [runtime_repo, runtime_checkpoint], size
+
+        if size in MLX_WHISPER_REPOS:
+            requests.clear()
+            assert cmd_pull(f"mlx-whisper:{size}") == 0
+            assert requests == [MLX_WHISPER_REPOS[size], runtime_checkpoint], size
+
+        requests.clear()
         with pytest.raises(CheckpointReached):
             whisper.load_model(size, device="cpu")
         assert cmd_pull(f"whisper:{size}") == 0
-
-        runtime_repo, pulled_repo, runtime_checkpoint, pulled_checkpoint = requests
-        assert pulled_repo == runtime_repo, size
-        assert pulled_checkpoint == runtime_checkpoint, size
+        assert requests == [runtime_checkpoint, runtime_checkpoint], size
 
 
 # ---------------------------------------------------------------------------
