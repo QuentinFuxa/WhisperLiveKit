@@ -26,7 +26,7 @@ from typing import Any, Awaitable, Callable, Optional
 from fastapi import WebSocket, WebSocketDisconnect
 
 from whisperlivekit.asr_capabilities import declared_capabilities
-from whisperlivekit.audio_formats import G711Upsampler, Pcm24kTo16kResampler
+from whisperlivekit.audio_formats import G711Upsampler, PcmTo16kResampler
 from whisperlivekit.deepgram_compat import (
     _FINALIZE_TIMEOUT_S,
     DeepgramAdapter,
@@ -74,7 +74,7 @@ class _ClientError(Exception):
 def _converter(audio_format: str) -> Optional[Callable[[bytes], bytes]]:
     """The session's input conversion to 16 kHz PCM, or None to pass PCM through."""
     if audio_format == "pcm16":
-        return Pcm24kTo16kResampler().convert
+        return PcmTo16kResampler(24000).convert
     if audio_format == "g711_ulaw":
         return G711Upsampler("mulaw").convert
     if audio_format == "g711_alaw":

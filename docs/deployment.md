@@ -13,7 +13,7 @@ Set `WLK_API_TOKEN` or `--api-token` to require authentication for transcription
 Start with one worker. Each worker loads its own model weights, and inference locks serialize some backend operations within a process. Adding four workers can multiply model memory by four; measure your backend with concurrent sessions before increasing the process count.
 
 The server admits at most 64 simultaneous WebSocket sessions per worker by
-default, shared by `/asr` and `/v1/listen`. Set `--max-concurrent-sessions` to
+default, shared by `/asr`, `/v1/listen` and `/v2/listen`. Set `--max-concurrent-sessions` to
 your measured capacity. Excess upgrades receive HTTP 503 before allocating a
 decoder; health checks and HTTP routes remain reachable. On a server other
 people can reach, also set `--max-sessions-per-client` so one client cannot

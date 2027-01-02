@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from whisperlivekit.audio_formats import G711Upsampler, Pcm24kTo16kResampler
+from whisperlivekit.audio_formats import G711Upsampler, PcmTo16kResampler
 
 
 def _samples(pcm: bytes) -> list:
@@ -61,21 +61,22 @@ def test_mulaw_interpolation_values():
     ]
 
 
-def _tone(frequency: float, seconds: float = 1.0, amplitude: float = 10000.0) -> bytes:
-    t = np.arange(int(24000 * seconds)) / 24000
+def _tone(frequency: float, seconds: float = 1.0, amplitude: float = 10000.0, rate: int = 24000) -> bytes:
+    t = np.arange(int(rate * seconds)) / rate
     return (amplitude * np.sin(2 * np.pi * frequency * t)).astype("<i2").tobytes()
 
 
-def _resample(pcm: bytes) -> np.ndarray:
-    return np.frombuffer(Pcm24kTo16kResampler().convert(pcm), dtype="<i2").astype(np.float64)
+def _resample(pcm: bytes, rate: int = 24000) -> np.ndarray:
+    return np.frombuffer(PcmTo16kResampler(rate).convert(pcm), dtype="<i2").astype(np.float64)
 
 
-def test_resampler_output_does_not_depend_on_chunk_boundaries():
+@pytest.mark.parametrize("rate", [8000, 24000, 44100, 48000])
+def test_resampler_output_does_not_depend_on_chunk_boundaries(rate):
     rng = np.random.default_rng(0)
     pcm = _tone(440, 0.5) + rng.integers(-20000, 20000, 7001, dtype=np.int16).tobytes()
-    whole = Pcm24kTo16kResampler().convert(pcm)
+    whole = PcmTo16kResampler(rate).convert(pcm)
 
-    resampler = Pcm24kTo16kResampler()
+    resampler = PcmTo16kResampler(rate)
     pieces, offset = [], 0
     while offset < len(pcm):
         # Odd sizes split samples across appends.
@@ -84,13 +85,16 @@ def test_resampler_output_does_not_depend_on_chunk_boundaries():
         offset += size
 
     assert b"".join(pieces) == whole
-    # One output for every 1.5 inputs, starting with the first input sample.
-    assert len(whole) // 2 == -(-(len(pcm) // 2) * 2 // 3)
+    # The output lasts as long as the input, starting with its first sample.
+    assert len(whole) // 2 == -(-(len(pcm) // 2) * 16000 // rate)
 
 
-@pytest.mark.parametrize("frequency", [200.0, 1000.0, 3400.0, 6500.0])
-def test_resampled_tone_keeps_its_frequency_and_level(frequency):
-    out = _resample(_tone(frequency))[400:]  # skip the filter's onset
+@pytest.mark.parametrize(("frequency", "rate"), [
+    (200.0, 24000), (1000.0, 24000), (3400.0, 24000), (6500.0, 24000),
+    (3400.0, 8000), (3400.0, 44100), (6500.0, 48000),
+])
+def test_resampled_tone_keeps_its_frequency_and_level(frequency, rate):
+    out = _resample(_tone(frequency, rate=rate), rate)[400:]  # skip the filter's onset
 
     spectrum = np.abs(np.fft.rfft(out * np.hanning(out.size)))
     peak_hz = np.argmax(spectrum) * 16000 / out.size
@@ -100,9 +104,11 @@ def test_resampled_tone_keeps_its_frequency_and_level(frequency):
     assert abs(level_db) < 0.05
 
 
-@pytest.mark.parametrize("frequency", [8500.0, 10000.0, 11500.0])
-def test_content_above_the_output_nyquist_does_not_alias(frequency):
-    out = _resample(_tone(frequency))[400:]
+@pytest.mark.parametrize(("frequency", "rate"), [
+    (8500.0, 24000), (10000.0, 24000), (11500.0, 24000), (10000.0, 44100), (15000.0, 48000),
+])
+def test_content_above_the_output_nyquist_does_not_alias(frequency, rate):
+    out = _resample(_tone(frequency, rate=rate), rate)[400:]
 
     level_db = 20 * np.log10((np.sqrt(np.mean(out**2)) + 1e-9) / (10000 / np.sqrt(2)))
 

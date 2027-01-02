@@ -321,12 +321,14 @@ class AudioProcessor:
         logger.exception("Closing failed %s session", stage)
         self._close_queues()
 
-    async def _emit_stream_event(self, kind: str, timestamp: float) -> None:
+    async def _emit_stream_event(
+        self, kind: str, timestamp: float, probability: Optional[float] = None
+    ) -> None:
         """Publish a protocol-neutral event on the submitted audio clock."""
         event_queue = getattr(self, "stream_event_queue", None)
         if event_queue is not None:
             await event_queue.put(
-                AudioStreamEvent(kind=kind, timestamp=float(timestamp))
+                AudioStreamEvent(kind=kind, timestamp=float(timestamp), probability=probability)
             )
 
     async def _emit_stream_event_after_snapshot(
@@ -1320,8 +1322,9 @@ class AudioProcessor:
         await self.audio_input.drain()
 
     async def _detect_turn_end(self, until_sample: int) -> None:
-        if await self.turn_detector.turn_completed(until_sample) and self.current_silence:
-            await self._emit_stream_event("turn_completed", self.current_silence.start)
+        probability = await self.turn_detector.judge_pause(until_sample)
+        if probability is not None and self.current_silence:
+            await self._emit_stream_event("pause_judged", self.current_silence.start, probability)
 
     async def _process_pcm_array(self, pcm_array: np.ndarray) -> None:
         """Apply VAC segmentation to one PCM array and advance stream time."""

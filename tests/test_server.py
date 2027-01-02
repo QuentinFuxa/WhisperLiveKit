@@ -1025,7 +1025,8 @@ def test_non_ascii_api_token_is_rejected_with_401_not_a_server_error(monkeypatch
                                headers=[(b"authorization", "Bearer café".encode("latin-1"))])
         assert response.status_code == 401
         assert "invalid or missing API token" in caplog.text
-        for path in ("/asr?token=caf%C3%A9", "/v1/listen?token=caf%C3%A9", "/v1/realtime?token=caf%C3%A9"):
+        for path in ("/asr?token=caf%C3%A9", "/v1/listen?token=caf%C3%A9", "/v2/listen?token=caf%C3%A9",
+                     "/v1/realtime?token=caf%C3%A9"):
             with pytest.raises(WebSocketDenialResponse) as denied:
                 with client.websocket_connect(path):
                     pass

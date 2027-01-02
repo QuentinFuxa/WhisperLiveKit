@@ -24,6 +24,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.audio_formats import G711Upsampler
+from whisperlivekit.smart_turn import THRESHOLD as SMART_TURN_THRESHOLD
 from whisperlivekit.timed_objects import AudioStreamEvent, FrontData
 
 logger = logging.getLogger(__name__)
@@ -1062,10 +1063,10 @@ class DeepgramAdapter:
                 if pause is not None:
                     pause.transcription_ready = True
                     await self._complete_pause_if_ready(pause)
-            elif event.kind == "turn_completed":
+            elif event.kind == "pause_judged":
                 pause = self._pauses.get(self._pause_key(event.timestamp))
                 if pause is not None:
-                    pause.turn_completed = True
+                    pause.turn_completed = event.probability > SMART_TURN_THRESHOLD
             elif event.kind == "speech_started":
                 pause = None
                 if self._active_silence_start is not None:
