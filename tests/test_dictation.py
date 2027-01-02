@@ -8,7 +8,7 @@ from whisperlivekit.timed_objects import ASRToken, Transcript
 
 PAGE = ["/home/user/test.vsix", "/home/user", "1.png", "pic2.png", "pic6.png", "Bubble_Sort_tutorial.docx",
         "workspace2.code-workspace", "quentin@example.com", "aws_bill", "Real-time", "CI/CD", "funbrain.com", "Save",
-        "README.md", "this.state", "file.name", "1.pdf", "1.2k", "Version 2.3", "No.1", "about.me", "look.me"]
+        "README.md", "this.state", "file.name", "1.pdf", "1.2k", "Version 2.3", "No.1", "about.me", "look.me", "दिन.pdf"]
 
 
 class _Backend:
@@ -39,9 +39,9 @@ class _Backend:
         return Transcript(start=self.time, end=self.time, text="")
 
 
-def _write(text, sep="", step=1):
+def _write(text, sep="", step=1, page=PAGE):
     processor = DictationProcessor(_Backend(sep))
-    processor.set_vocabulary(PAGE)
+    processor.set_vocabulary(page)
     words, out = text.split(), []
     for i in range(0, len(words), step):
         processor._inner.next = " ".join(words[i:i + step])
@@ -63,9 +63,19 @@ def _write(text, sep="", step=1):
     ('he said ("read me dot md") twice', 'he said ("README.md") twice'),
     ("in the bubble sort tutorial docx file", "in the Bubble_Sort_tutorial.docx file"),
     ("slash home. slash user.", "/home/user."),
+    ("दिन dot pdf", "दिन.pdf"),
 ])
 def test_a_dictated_name_is_written_as_listed(said, written, sep, step):
     assert _write(said, sep, step) == written
+
+
+@pytest.mark.parametrize("word", ["data", "दिन", "डेटा", "กิน", "หมู่"])
+@pytest.mark.parametrize("name, said", [
+    ("{}.pdf", "{} dot pdf."), ("{}.pdf", "{} pdf."), ("/home/{}", "slash home slash {}."),
+])
+def test_a_vowel_sign_is_part_of_its_word(word, name, said):
+    name = name.format(word)
+    assert _write(said.format(word), page=[name]) == name + "."
 
 
 @pytest.mark.parametrize("text", [

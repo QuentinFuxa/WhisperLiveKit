@@ -383,6 +383,14 @@ def test_a_listed_name_that_the_audio_contradicts_is_not_written(listening):
     assert _written(listening.hear(online, 1, 2, 3, 5, 0, 0, 0, 0)) == ' Tunakawa.'
 
 
+def test_a_word_with_other_vowel_signs_is_not_the_listed_one(listening):
+    listening.asr.transducer.vocabulary[5] = '▁खोलें'  # "Open", and "game" is listed.
+    listening.asr.encode_text = lambda text: [2]
+    online = RnntOnlineProcessor(listening.asr)
+    online.set_vocabulary(['खेल'])
+    assert _written(listening.hear(online, 4, 0, 0, 0, 0)) == ' खोलें'
+
+
 def test_the_start_of_a_longer_phrase_waits_for_the_next_word(listening):
     online = RnntOnlineProcessor(listening.asr)
     online.set_vocabulary(['Tsunakawa Bank'])

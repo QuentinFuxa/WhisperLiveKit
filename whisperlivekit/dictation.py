@@ -15,7 +15,7 @@ import re
 from dataclasses import replace
 
 from whisperlivekit.timed_objects import Transcript
-from whisperlivekit.vocabulary import bare, edits
+from whisperlivekit.vocabulary import bare, edits, signs_as_letters
 
 # How punctuation is said, and what it may stand for: people mix up the two slashes.
 _MARKS = {bare(word): written for written, words in {
@@ -89,8 +89,8 @@ class _Said:
         if self.marks:
             return True
         extension = _extension(name)
-        return extension is not None and extension == bare(last) and (
-            self.comma or any(len(part) >= 3 for part in re.findall(r"[^\W\d_]+", name[:-len(extension)])))
+        return extension is not None and extension == bare(last) and (self.comma or any(
+            len(part) >= 3 for part in re.findall(r"[^\W\d_]+", signs_as_letters(name[:-len(extension)]))))
 
 
 class DictatedNames:
@@ -103,15 +103,15 @@ class DictatedNames:
     def __init__(self, phrases):
         self.names, self._starts, self._longest = {}, set(), 0
         for phrase in phrases:
-            key = bare(phrase)
-            if len(key) < 3 or not _NAME.search(phrase) or " " in phrase and not _extension(phrase):
+            key, letters = bare(phrase), signs_as_letters(phrase)
+            if len(key) < 3 or not _NAME.search(letters) or " " in phrase and not _extension(phrase):
                 continue
             self.names.setdefault(key, phrase)
-            start, parts = "", _PARTS.findall(phrase)
+            start, parts = "", [phrase[part.start():part.end()] for part in _PARTS.finditer(letters)]
             for part in parts:
                 start += bare(part)
                 self._starts.add(start)
-            marks = sum(not char.isalnum() for char in phrase)
+            marks = sum(not char.isalnum() for char in letters)
             self._longest = max(self._longest, len(parts) + 2 * marks)
 
     def _near(self, key):
@@ -225,8 +225,8 @@ class DictationProcessor:
             tokens = [token for word in self._held[:count] for token in word]
             del self._held[:count]
             if name:
-                opening = _OPENING.match(words[0])[0]
-                text = opening + name + _CLOSING.search(words[count - 1].rstrip())[0]
+                opening, last = _OPENING.match(words[0])[0], words[count - 1].rstrip()
+                text = opening + name + last[_CLOSING.search(signs_as_letters(last)).start():]
                 tokens = [replace(tokens[0], end=tokens[-1].end, text=text, spoken=None)]
             done.extend(tokens)
         return done
