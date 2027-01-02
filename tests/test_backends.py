@@ -1338,6 +1338,12 @@ def test_cli_subtitle_fallback_preserves_line_times_and_skips_silence():
     result.buffer_transcription = "draft"
     assert _format_subtitle(result, "srt", duration=12.5) == "1\n00:00:01,250 --> 00:00:02,500\nspoken\n"
 
+    result.lines[-1]["text"] = "明天"
+    result.buffer_diarization = "见"
+    assert _format_subtitle(result, "vtt", duration=2.500375) == (
+        "WEBVTT\n\n00:00:01.250 --> 00:00:02.500\n明天见\n"
+    )
+
 
 class FakeFFmpegManager:
     def __init__(self, chunks=None):

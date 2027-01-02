@@ -1059,9 +1059,9 @@ def _format_subtitle(result, fmt: str, duration: float = 0.0) -> str:
     # As in verbose_json, a short file may end with text but no finalized lines.
     if not tail and not idx and result.buffer_transcription.strip():
         tail = (0.0, duration, result.buffer_transcription.strip())
-    if tail and idx and tail[0] >= duration:
+    if tail and idx and _subtitle_timestamp(tail[0], fmt) == _subtitle_timestamp(tail[1], fmt):
         # No time left for a cue of its own: a zero-length one would never show.
-        lines_out[-2] = f"{lines_out[-2]} {tail[2]}"
+        lines_out[-2] = join_texts((lines_out[-2], tail[2]))
     elif tail and duration > 0:
         start_s, end_s, text = tail
         if fmt == "srt":
