@@ -74,10 +74,11 @@ def test_a_dictated_name_is_written_as_listed(said, written, sep, step):
     # A page can have these names without anybody dictating them.
     "in this state the app", "I read the file. Name it", "envoie-moi un pdf par mail", "I have one png file",
     "there are 12 k users", "version 23 is out", "no one knows", "tell me about me", "look at me", "I need one.",
-    "look forward to it", "the read me. MD is a title",
+    "look forward to it", "the read me. MD is a title", "then music ♪ ♪",
 ])
-def test_what_is_not_dictated_stays_as_it_is(text):
-    assert _write(text) == text
+@pytest.mark.parametrize("step", [1, 4])
+def test_what_is_not_dictated_stays_as_it_is(text, step):
+    assert _write(text, step=step) == text
 
 
 def test_the_start_of_a_name_waits_and_is_shown():
