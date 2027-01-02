@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WhisperLiveKit: live transcription that knows your names</title>
+  <meta name="description" content="Speech recognition that writes as you speak and takes your own list of names. It runs in this tab, without a server.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo-dark.svg">
+    <img src="logo.svg" alt="WhisperLiveKit" width="96">
+  </picture>
+  <nav>
+    <a href="https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/API.md#live-vocabulary" target="_blank" rel="noopener">Docs</a>
+    <a class="star" href="https://github.com/QuentinFuxa/WhisperLiveKit" target="_blank" rel="noopener">★ GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <h1>Live transcription that knows your names</h1>
+  <p class="lead">Every recognizer stumbles on names it never met. Give WhisperLiveKit yours (contacts, products,
+    files, what is on the screen) and change them while someone speaks. Same voice, same model, without and with
+    the list:</p>
+
+  <div class="controls">
+    <div id="samples"></div>
+    <button id="mic" class="mic"><i></i><span>Use my microphone</span></button>
+    <label>Microphone language <select id="language"></select></label>
+    <button id="stop" hidden>Stop</button>
+  </div>
+  <p class="private">Nothing to install, and no server: the page runs WhisperLiveKit in this tab, and your voice
+    never leaves your computer. The first start downloads about <span id="size">45</span> MB.</p>
+
+  <div id="progress" role="status" hidden><div class="bar"><i></i></div><span></span></div>
+  <p id="problem" role="alert" hidden></p>
+
+  <section class="stage">
+    <div class="list">
+      <h2><label for="phrases">Your list</label></h2>
+      <p class="hint" id="about"></p>
+      <textarea id="phrases" spellcheck="false" autocomplete="off"></textarea>
+      <p class="hint" id="applied">One name per line. Edit it at any time, even while someone speaks.</p>
+    </div>
+    <div class="texts">
+      <p class="hint" id="earlier">From an earlier run of the first example. Press a button above to run it live.</p>
+      <article id="plain">
+        <h2>Without the list <b class="count" hidden></b></h2>
+        <div class="text" lang="en"></div>
+      </article>
+      <article id="guided">
+        <h2>With the list <b class="count" hidden></b></h2>
+        <div class="text" lang="en"></div>
+      </article>
+      <p class="legend hint"><mark>listed name, written right</mark> <s>what was written instead</s>
+        <span class="maybe">may still change</span></p>
+      <p class="legend" id="late" role="status" hidden></p>
+    </div>
+  </section>
+
+  <details>
+    <summary>What your application receives</summary>
+    <p>This is the JSON of the <code>/asr</code> WebSocket. Each listed name that was spoken comes back with your
+      own identifier, so the program knows which contact, product or file was meant.</p>
+    <pre id="json"></pre>
+  </details>
+
+  <section class="more">
+    <div>
+      <h2>Run it yourself</h2>
+      <pre>pip install whisperlivekit
+wlk --backend nemotron-onnx --language en \
+    --vocabulary names.txt</pre>
+      <p>The server adds larger models, speaker labels, translation, and the OpenAI and Deepgram streaming
+        protocols. Everything stays on your machine.</p>
+    </div>
+    <div>
+      <h2>What this page shows, and what it does not</h2>
+      <p>The two recordings were chosen because their names are rare, and some stay wrong even with the list.
+        It is not a benchmark: <a href="https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/docs/API.md#live-vocabulary" target="_blank" rel="noopener">the
+        documentation</a> has measurements on 43 recordings and several models.</p>
+      <p>The model here is <a href="https://github.com/dkaraush/tinyasr" target="_blank" rel="noopener">TinyASR</a>,
+        by Telegram, the smallest that WhisperLiveKit supports. <span id="load"></span></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Recordings: <span id="credits"></span>. Public domain.
+    Python in the browser: <a href="https://pyodide.org" target="_blank" rel="noopener">Pyodide</a>.</p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

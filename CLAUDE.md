@@ -20,9 +20,10 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) for setup, validation, and test scope.
 | Backend construction | `online_processor.py` (the contract), `core.py`, `simul_whisper/`, `local_agreement/` |
 | CLI and configuration | `cli.py`, `parse_args.py`, `config.py` |
 | Real-audio testing | `test_harness.py`, `tests/test_pipeline.py`, `tests/test_asr_coalescing_pipeline.py` |
+| Browser demo | `demo/README.md`, `scripts/build_demo.py` |
 | Backend setup and translation | `docs/backends.md`, `docs/translation-alignatt.md` |
 | Benchmark interpretation | `benchmarks/README.md` |
 
-Paths above are relative to `whisperlivekit/` unless they begin with `docs/`, `tests/`, or `benchmarks/`.
+Paths above are relative to `whisperlivekit/` unless they begin with `docs/`, `tests/`, `benchmarks/`, `demo/`, or `scripts/`.
 
 Extend meaningful regression scenarios before adding new test scaffolding. For pipeline behavior, also run real audio on the affected backend. Keep historical benchmark figures in the archive; do not present them as measurements of current code.
