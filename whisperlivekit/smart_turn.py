@@ -19,7 +19,7 @@ WINDOW_SAMPLES = 8 * SAMPLE_RATE
 # The model is trained on clips that end with about this much silence.
 PAUSE_SAMPLES = SAMPLE_RATE // 5
 LEAD_IN_SAMPLES = SAMPLE_RATE // 5
-# On real phone requests, 0.5 ends more turns too early than a plain 500 ms silence does
+# On spoken banking requests, 0.5 ends more turns too early than a plain 500 ms silence does
 # in French. With this threshold, a pause of about one second is enough for the others.
 THRESHOLD = 0.95
 
@@ -32,7 +32,7 @@ MODEL_FILE = "smart-turn-v3.2-cpu.onnx"
 
 # How likely is a turn over, after a pause of t seconds? Logistic curves in log t and, when
 # the model judged the pause, in the log-odds of its answer. Fitted on 3,102 pauses of 1,392
-# phone requests in four languages (MInDS-14: en-GB, de-DE, es-ES, it-IT).
+# spoken requests in four languages (MInDS-14: en-GB, de-DE, es-ES, it-IT).
 _SILENCE_CURVE = (1.94, 1.50)
 _MODEL_CURVE = (1.55, 1.46, 0.23)
 

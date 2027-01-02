@@ -310,7 +310,7 @@ the `event`, the `turn_index`, the whole `transcript` of the turn so far, its
 
 **The confidence** is the probability that nothing more is coming, given how long
 the pause has lasted and, with [`--smart-turn`](#end-of-turn-detection), how the
-turn sounded. It was fitted on 1,392 recordings of real phone requests
+turn sounded. It was fitted on 1,392 recordings of spoken banking requests
 ([MInDS-14](https://huggingface.co/datasets/PolyAI/minds14): British English,
 German, Spanish, Italian), then checked on 813 others, in American English and
 French. There, among the moments with a confidence between 0.8 and 0.9, nothing
@@ -474,7 +474,7 @@ Pauses are measured on the audio received, so clients must keep sending audio
 while nobody speaks. A `/v1/listen` stream that closes during an open pause
 delivers its last words with `speech_final=false`.
 
-Measured on recordings of real phone requests
+Measured on recordings of spoken banking requests
 ([MInDS-14](https://huggingface.co/datasets/PolyAI/minds14)) that were not used
 to choose the settings. "Cut" counts the pauses after which the caller went on
 but the turn had already ended; some of them follow a complete sentence. "Wait"
