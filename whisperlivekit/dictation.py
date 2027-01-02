@@ -171,7 +171,7 @@ class DictatedNames:
                 len(name) > len(said.key) and name.startswith(said.key) for name in self.names):
             return True
         # "pick two dot png" for pic2.png: one more word tells.
-        return (len(words) == 1 or len(words) == 2 and said.key[-1].isdigit()) and len(said.key) >= 4 and any(
+        return len(said.key) >= 4 and (len(words) == 1 or len(words) == 2 and said.key[-1].isdigit()) and any(
             start[0] == said.key[0] and abs(len(start) - len(said.key)) <= 1 and edits(start, said.key) <= 1
             for start in self._starts if len(start) >= 3)
 
