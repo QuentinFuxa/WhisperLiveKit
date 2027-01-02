@@ -18,7 +18,8 @@ def sync_extension_files():
         "system_mode.svg",
         "light_mode.svg",
         "dark_mode.svg",
-        "settings.svg"
+        "settings.svg",
+        "icon.svg"
     ]
 
     for file in files_to_sync:
