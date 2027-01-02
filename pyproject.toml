@@ -26,6 +26,7 @@ dependencies = [
     "soundfile",
     "uvicorn",
     "websockets",
+    "httpx>=0.27",
     "huggingface-hub>=0.25.0",
     "faster-whisper>=1.2.0",
     "torch>=2.6.0",

@@ -98,8 +98,10 @@ async def lifespan(app: FastAPI):
 router = APIRouter()
 
 @router.get("/")
-async def get():
-    return HTMLResponse(get_inline_ui_html())
+async def get(request: Request):
+    config, _ = _session_settings(request)
+    # The page relies on the voice activity detection to know when a turn ends.
+    return HTMLResponse(get_inline_ui_html(config.llm_model if config.vac else None))
 
 
 @router.get("/health")

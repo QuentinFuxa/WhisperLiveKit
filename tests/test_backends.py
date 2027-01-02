@@ -176,6 +176,7 @@ class FakeSimulStreamingModel:
         self.is_last = []
         self.forced_language = []
         self.languages_forgotten = 0
+        self.restarts = 0
 
     def insert_audio(self, audio):
         self.audio.append(audio)
@@ -189,6 +190,9 @@ class FakeSimulStreamingModel:
 
     def forget_language(self):
         self.languages_forgotten += 1
+
+    def restart_decoding(self):
+        self.restarts += 1
 
     def refresh_segment(self, complete=False):
         self.refresh_calls.append(complete)
@@ -206,6 +210,7 @@ def _make_simul_processor(model, end=0.0):
     processor._last_word_end = 0.0
     processor._recent_words = []
     processor._audio_since_boundary = False
+    processor._paused = False
     return processor
 
 
@@ -323,6 +328,55 @@ def test_simulstreaming_flush_keeps_the_audio_context():
     processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 3.5)
     resumed, _ = processor.process_iter()
     assert [token.text for token in resumed] == [" again"]
+
+
+def test_simulstreaming_flush_gives_the_words_that_wait_for_a_language():
+    from whisperlivekit.timed_objects import ASRToken
+
+    def words(language):
+        return [ASRToken(1.0, 1.4, " bonjour", detected_language=language)]
+
+    model = FakeSimulStreamingModel([words(None), words("fr")])
+    model.cfg.language = "auto"
+    model.state.detected_language = None
+    processor = _make_simul_processor(model)
+    processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 2.0)
+
+    # A short turn: the pause comes before there is enough speech to tell the language.
+    paused, _ = processor.start_silence()
+    assert paused == []
+    assert processor.buffer
+    flushed, _ = processor.flush_utterance()
+
+    assert [token.text for token in flushed] == [" bonjour"]
+    assert model.forced_language == [False, True]
+    # The guess does not hold for what follows, which starts a new segment.
+    assert processor.buffer == []
+    assert model.languages_forgotten == 1
+    assert model.refresh_calls == [True]
+    assert model.global_time_offset == 2.0
+
+
+def test_simulstreaming_flush_does_not_keep_a_language_guessed_on_too_little_speech():
+    from whisperlivekit.timed_objects import ASRToken
+
+    held = ASRToken(0.2, 0.4, " bon", detected_language=None)
+    # Half a second into the speech. In the middle of a sentence, nobody guesses. When the
+    # speaker has finished, the guess finds no word, or there was none to begin with.
+    for turn_over, batches, guesses in ((False, [[held]], 0), (True, [[held], []], 1), (True, [[]], 0)):
+        model = FakeSimulStreamingModel(batches)
+        model.cfg.language = "auto"
+        model.state.detected_language = None
+        processor = _make_simul_processor(model)
+        processor.insert_audio_chunk(np.ones(1600, dtype=np.float32), 0.5)
+
+        flush = processor.flush_turn if turn_over else processor.flush_utterance
+        assert flush()[0] == []
+
+        assert model.forced_language.count(True) == model.languages_forgotten == model.restarts == guesses
+        # The start of the speech is still there for the next decode.
+        assert [len(chunk) for chunk in model.audio] == [1600]
+        assert model.refresh_calls == []
 
 
 def test_simulstreaming_does_not_decode_again_after_a_pause():

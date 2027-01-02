@@ -469,6 +469,8 @@ def print_banner(config, host: str, port: int, ssl: bool = False):
     ]
     if getattr(config, "wyoming_uri", None):
         lines.insert(-1, f"  Wyoming:      {config.wyoming_uri}")
+    if getattr(config, "llm_model", None):
+        lines.insert(-1, f"  Conversation: {config.llm_model} at {config.llm_url}")
     print("\n".join(lines), file=sys.stderr)
 
 

@@ -1,4 +1,5 @@
 
+import json
 from argparse import ArgumentParser, BooleanOptionalAction
 
 from whisperlivekit.config import ASR_BACKENDS, TRANSLATION_BACKENDS
@@ -329,6 +330,22 @@ def build_parser():
     parser.add_argument(
         "--wyoming-uri", type=str, default=None, dest="wyoming_uri",
         help="Also serve the Wyoming speech-to-text protocol (Home Assistant, Rhasspy) on this URI, e.g. tcp://127.0.0.1:10300. Wyoming has no authentication. Default: off.",
+    )
+    parser.add_argument(
+        "--llm-model", type=str, default=None, dest="llm_model",
+        help="Answer what is said, in text, with this language model: a conversation view in the web page, and realtime sessions on /v1/realtime. Default: off.",
+    )
+    parser.add_argument(
+        "--llm-url", type=str, default="http://localhost:11434/v1", dest="llm_url",
+        help="Base URL of the OpenAI-compatible API that serves --llm-model (Ollama, vLLM, llama.cpp, a hosted API). Default: http://localhost:11434/v1, which is Ollama. The WLK_LLM_API_KEY environment variable holds its key, if it needs one.",
+    )
+    parser.add_argument(
+        "--llm-instructions", type=str, default=None, dest="llm_instructions",
+        help="System prompt of the conversations whose client sends none.",
+    )
+    parser.add_argument(
+        "--llm-options", type=json.loads, default=None, dest="llm_options", metavar="JSON",
+        help="JSON object added to each chat completion request, e.g. '{\"temperature\": 0.3, \"reasoning_effort\": \"none\"}'.",
     )
     parser.add_argument(
         "--cors-origins",

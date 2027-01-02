@@ -2,7 +2,7 @@
 import logging
 import math
 import warnings
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Optional
 
 from whisperlivekit.asr_capabilities import (
@@ -306,6 +306,16 @@ class WhisperLiveKitConfig:
     asr_model: str = ""
     # File of phrases every session expects, one per line.
     vocabulary: Optional[str] = None
+    # Model that answers /v1/realtime conversations; None disables them.
+    llm_model: Optional[str] = None
+    # Base URL of its OpenAI-compatible API. The default is Ollama's.
+    llm_url: str = "http://localhost:11434/v1"
+    # None = the WLK_LLM_API_KEY env var. No flag: other users can read a command line.
+    llm_api_key: Optional[str] = field(default=None, repr=False)
+    # System prompt of sessions that send none.
+    llm_instructions: Optional[str] = None
+    # Extra fields of each chat completion request.
+    llm_options: Optional[dict] = None
 
     def __post_init__(self):
         self.backend = self.backend or "auto"
@@ -339,6 +349,10 @@ class WhisperLiveKitConfig:
             or self.max_sessions_per_client < 0
         ):
             raise ValueError("max_sessions_per_client must be a non-negative integer.")
+        if not str(self.llm_url).startswith(("http://", "https://")):
+            raise ValueError("llm_url must start with http:// or https://.")
+        if self.llm_options is not None and not isinstance(self.llm_options, dict):
+            raise ValueError("llm_options must be a JSON object.")
         self.session_idle_timeout = float(self.session_idle_timeout)
         if not math.isfinite(self.session_idle_timeout) or self.session_idle_timeout < 0:
             raise ValueError("session_idle_timeout must be finite and non-negative.")
