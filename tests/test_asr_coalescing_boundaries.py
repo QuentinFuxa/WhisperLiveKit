@@ -416,6 +416,38 @@ def test_local_agreement_pause_decodes_an_unrepeatable_result_again(temperatures
     assert model.n_decoded == 2
 
 
+@pytest.mark.parametrize("passes", [1, 2])
+def test_local_agreement_keeps_the_words_of_a_long_first_chunk(passes):
+    # An uploaded file arrives at once: nothing was committed for 15 s, and nothing froze.
+    processor, _ = _agreement_on_faster_whisper()
+    words = []
+    for _ in range(passes):
+        processor.insert_audio_chunk(np.zeros(16_000 * 20 // passes + 1, dtype=np.float32))
+        words += processor.process_iter()[0]
+    words += processor.finish()[0]
+    assert [word.text for word in words] == [f" w{i}" for i in range(100)]
+
+
+def test_local_agreement_returns_what_it_heard_when_passes_never_agree():
+    processor, model = _agreement_on_faster_whisper()
+    transcribe, calls = model.transcribe, []
+
+    def undecided(audio, **kwargs):
+        calls.append(None)
+        segments, info = transcribe(audio, **kwargs)
+        segments = list(segments)
+        for word in segments[0].words:
+            word.word += "ab"[len(calls) % 2]
+        return iter(segments), info
+
+    model.transcribe = undecided
+    processor.insert_audio_chunk(np.zeros(16_000 * 10, dtype=np.float32))
+    assert processor.process_iter()[0] == []
+    processor.insert_audio_chunk(np.zeros(16_000 * 10, dtype=np.float32))
+    assert len(processor.process_iter()[0]) == 100
+    assert len(processor.audio_buffer) == 0
+
+
 def test_local_agreement_flush_commits_the_unagreed_tail_and_restarts():
     from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
 
