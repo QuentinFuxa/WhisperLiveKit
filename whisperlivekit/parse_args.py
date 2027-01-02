@@ -240,7 +240,7 @@ def build_parser():
         default=None,
         metavar="FILE",
         help="Phrases that every session should expect (names, product words), one per "
-             "line. Clients can add their own while they stream. Nemotron models only.",
+             "line. Clients can add their own while they stream. Whisper, Nemotron and TinyASR.",
     )
     parser.add_argument(
         "--direct-english-translation",
