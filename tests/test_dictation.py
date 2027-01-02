@@ -68,6 +68,7 @@ def test_a_dictated_name_is_written_as_listed(said, written, sep, step):
     assert _write(said, sep, step) == written
 
 
+@pytest.mark.parametrize("step", [1, 2, 50])
 @pytest.mark.parametrize("text", [
     "in real time, and save the C I C D", "send my aws bill to the user at home", "open funbrain.com",
     "the dot is a point at the end", "pic seven dot png", "a test of the workspace", "home", "",
@@ -75,9 +76,11 @@ def test_a_dictated_name_is_written_as_listed(said, written, sep, step):
     "in this state the app", "I read the file. Name it", "envoie-moi un pdf par mail", "I have one png file",
     "there are 12 k users", "version 23 is out", "no one knows", "tell me about me", "look at me", "I need one.",
     "look forward to it", "the read me. MD is a title",
+    # A model can write an address in pieces, and marks that belong to no word.
+    "go to https : //", "the site https : // example . com / now", "so - -", "♪ ♪",
 ])
-def test_what_is_not_dictated_stays_as_it_is(text):
-    assert _write(text) == text
+def test_what_is_not_dictated_stays_as_it_is(text, step):
+    assert _write(text, step=step) == text
 
 
 def test_the_start_of_a_name_waits_and_is_shown():
