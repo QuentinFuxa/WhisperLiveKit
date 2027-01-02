@@ -967,7 +967,8 @@ def build_parser():
              "repository decides the family and how it streams: a Nemotron "
              "transducer commits mid-stream, Cohere Transcribe 2 is re-decoded "
              "window by window under LocalAgreement. Default "
-             "mlx-community/nemotron-3.5-asr-streaming-0.6b.",
+             "mlx-community/nemotron-3.5-asr-streaming-0.6b. "
+             "With nemotron-onnx, a local folder that holds its files.",
     )
     mlx_audio_group.add_argument(
         "--nemotron-mlx-asr-model",

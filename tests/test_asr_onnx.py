@@ -9,6 +9,7 @@ from whisperlivekit import asr_onnx
 from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.config import WhisperLiveKitConfig
 from whisperlivekit.core import online_factory
+from whisperlivekit.wyoming_server import supported_languages
 
 
 def _write_safetensors(path, tensors):
@@ -27,6 +28,7 @@ def engine(tmp_path, monkeypatch):
     import onnxruntime
 
     (tmp_path / 'onnx').mkdir()
+    (tmp_path / asr_onnx.MODEL_FILES[0]).touch()
     size = {'decoder.prediction.embed.weight': (4096, 2), 'joint.enc.weight': (2, 1024), 'joint.enc.bias': (2,),
             'joint.pred.weight': (2, 2), 'joint.pred.bias': (2,), 'joint.joint_net.2.weight': (4096, 2),
             'joint.joint_net.2.bias': (4096,)}
@@ -97,6 +99,16 @@ def test_the_features_match_librosa_filters():
 def test_an_unknown_language_fails_before_the_download():
     with pytest.raises(ValueError, match="'zh' is not supported"):
         asr_onnx.OnnxNemotronASR('zh')
+
+
+def test_a_model_folder_is_checked_before_it_is_opened(tmp_path):
+    with pytest.raises(FileNotFoundError, match="takes a local folder.*vocab.json"):
+        asr_onnx.OnnxNemotronASR(model_dir='nvidia/some-model')
+
+
+def test_wyoming_announces_the_languages_of_the_model():
+    languages = supported_languages(WhisperLiveKitConfig(backend='nemotron-onnx'))
+    assert len(languages) == 25 and {'en', 'fr', 'uk'} <= set(languages) and 'ar' not in languages
 
 
 def test_the_backend_takes_a_vocabulary(tmp_path):

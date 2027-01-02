@@ -33,6 +33,7 @@ import sys
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Callable, Mapping
 
 import numpy as np
@@ -50,7 +51,6 @@ from whisperlivekit.timed_objects import ASRToken
 from whisperlivekit.transducer import (
     BufferedEncoder,
     Transducer,
-    bpe_encoder,
     checked_context,
     phrase_pieces,
     prompt_key,
@@ -346,7 +346,7 @@ class MlxAudioASR:
         # The transducer's attention context, in 80 ms encoder frames. None takes the
         # model's own; the loaded model decides what it means (``_rnnt_context``).
         self.att_context = att_context
-        self._pieces = self._encode_text = None
+        self._pieces = self._sentencepiece = None
         _MLX_EXECUTOR.submit(self._load_model, lan).result()
 
     # ---- loading ----
@@ -392,9 +392,18 @@ class MlxAudioASR:
 
     def encode_text(self, text):
         """The pieces the model was trained to write a text with."""
-        if self._encode_text is None:
-            self._encode_text = bpe_encoder(self.transducer.vocabulary)
-        return self._encode_text(text)
+        if self._sentencepiece is None:
+            import sentencepiece
+
+            self._sentencepiece = sentencepiece.SentencePieceProcessor(
+                model_file=str(self._tokenizer_path()))
+        return self._sentencepiece.encode(text)
+
+    def _tokenizer_path(self):
+        from huggingface_hub import hf_hub_download
+
+        local = Path(self.model_id) / "tokenizer.model"
+        return local if local.exists() else hf_hub_download(self.model_id, "tokenizer.model")
 
     # ---- the windowed shape (LocalAgreement's contract) ----
     def transcribe(self, audio, init_prompt=""):

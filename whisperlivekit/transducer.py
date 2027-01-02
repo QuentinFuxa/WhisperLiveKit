@@ -62,8 +62,9 @@ def prompt_key(language, prompts):
 
 
 def bpe_encoder(vocabulary):
-    """Text to pieces, as SentencePiece does for a BPE model: the pieces are in the order
-    they were learned, and the earliest pair is joined first."""
+    """Text to pieces, as SentencePiece does for a BPE model, such as Nemotron Unified: the
+    pieces are in the order they were learned, and the earliest pair is joined first.
+    Nemotron 3.5 has a unigram model, which needs the scores of its own file."""
     ranks = {piece: rank for rank, piece in enumerate(vocabulary)}
 
     def encode(text):
@@ -408,6 +409,7 @@ class RnntOnlineProcessor:
     """
 
     SAMPLING_RATE = SAMPLING_RATE
+    exact_buffer = True
     _NEW_UTTERANCE_SECONDS = 0.8
 
     def __init__(self, asr, logfile=None):

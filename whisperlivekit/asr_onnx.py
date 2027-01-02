@@ -143,7 +143,13 @@ class OnnxNemotronASR:
     @staticmethod
     def _files(model_dir):
         if model_dir:
-            return [Path(model_dir) / name for name in MODEL_FILES]
+            files = [Path(model_dir).expanduser() / name for name in MODEL_FILES]
+            missing = [name for name, file in zip(MODEL_FILES, files) if not file.is_file()]
+            if missing:
+                raise FileNotFoundError(
+                    f"nemotron-onnx takes a local folder as --asr-model, and {model_dir!r} has no "
+                    f"{', '.join(missing)}. Without --asr-model it downloads {MODEL_REPO}.")
+            return files
         from huggingface_hub import hf_hub_download
 
         return [hf_hub_download(MODEL_REPO, name, revision=MODEL_REVISION) for name in MODEL_FILES]

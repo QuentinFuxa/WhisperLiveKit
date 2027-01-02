@@ -250,6 +250,9 @@ def supported_languages(config: Any) -> list[str]:
     if backend == "funasr":
         from whisperlivekit.config import FUNASR_LANGUAGES
         return sorted(FUNASR_LANGUAGES - {"auto"})
+    if backend == "nemotron-onnx":
+        from whisperlivekit.asr_onnx import PROMPTS
+        return sorted({name.split("-")[0] for name in PROMPTS})
     if backend == "canary":
         from whisperlivekit.canary_backend import CANARY_LANGS
         return sorted(CANARY_LANGS)

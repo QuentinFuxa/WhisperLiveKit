@@ -1,4 +1,5 @@
 """What the MLX engine gives the transducer session (``tests/test_transducer.py``)."""
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,6 +11,7 @@ pytest.importorskip('mlx_audio')
 from whisperlivekit.asr_mlx_audio import (  # noqa: E402
     NEMOTRON_PROFILE,
     UNIFIED_PROFILE,
+    MlxAudioASR,
     _open_encoder,
     _rnnt_context,
     _transducer,
@@ -100,3 +102,13 @@ def test_the_small_networks_are_those_of_the_model(bits):
         wanted = np.array(model.joint(frame, predicted)).reshape(-1)
         logits = networks.logits(networks.project(np.array(frame[0]))[0], state.prediction)
         np.testing.assert_allclose(logits, wanted, atol=1e-4)
+
+
+def test_phrases_are_cut_by_the_tokenizer_of_the_model(tmp_path, monkeypatch):
+    # Nemotron 3.5 has a unigram model: its vocabulary alone does not say how it cuts words.
+    (tmp_path / 'tokenizer.model').touch()
+    monkeypatch.setitem(sys.modules, 'sentencepiece', SimpleNamespace(
+        SentencePieceProcessor=lambda model_file: SimpleNamespace(encode=lambda text: (model_file, text))))
+    asr = MlxAudioASR.__new__(MlxAudioASR)
+    asr.model_id, asr._sentencepiece = str(tmp_path), None
+    assert asr.encode_text('Tsunakawa') == (str(tmp_path / 'tokenizer.model'), 'Tsunakawa')
