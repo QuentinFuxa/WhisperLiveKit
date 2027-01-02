@@ -269,6 +269,13 @@ class DictationProcessor:
         tokens, end = flush()
         return self._write(tokens, final=True), end
 
+    def flush_turn(self):
+        flush = getattr(self._inner, "flush_turn", None)
+        if flush is None or self._paused:
+            return self.flush_utterance()
+        tokens, end = flush()
+        return self._write(tokens, final=True), end
+
     def finish(self):
         tokens, end = self._inner.finish()
         return self._write(tokens, final=True), end

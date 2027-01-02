@@ -1,0 +1,92 @@
+.conversation-modes {
+  margin-top: 15px;
+}
+
+.conversation-modes input[type="radio"] + label {
+  font-size: 13px;
+}
+
+#conversation {
+  margin: 0 auto;
+  max-width: 700px;
+  text-align: left;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+#messages {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.conversation-intro {
+  color: var(--muted);
+  text-align: center;
+  margin: 24px auto;
+  max-width: 440px;
+  text-wrap: balance;
+}
+
+.conversation-model {
+  color: var(--text);
+}
+
+.message {
+  max-width: 85%;
+  overflow-wrap: anywhere;
+}
+
+.message-text {
+  white-space: pre-wrap;
+}
+
+.message.user {
+  align-self: flex-end;
+  padding: 8px 14px;
+  border-radius: 18px 18px 4px 18px;
+  background-color: var(--chip-bg);
+}
+
+.message.assistant {
+  align-self: flex-start;
+}
+
+.message-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.message-note:empty {
+  display: none;
+}
+
+#newConversation {
+  display: block;
+  margin: 28px auto 0;
+  padding: 6px 14px;
+  border: 1px solid var(--button-border);
+  border-radius: 999px;
+  background-color: var(--button-bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#newConversation:hover {
+  background-color: var(--chip-bg);
+}
+
+#newConversation:focus-visible {
+  outline: 2px solid #007bff;
+  outline-offset: 2px;
+}
+
+#conversation[hidden],
+#newConversation[hidden],
+#linesTranscript[hidden] {
+  display: none;
+}

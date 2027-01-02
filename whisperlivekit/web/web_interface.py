@@ -1,4 +1,5 @@
 import base64
+import html
 import importlib.resources as resources
 import logging
 
@@ -13,8 +14,25 @@ def get_web_interface_html():
         logger.error(f"Error loading web interface HTML: {e}")
         return "<html><body><h1>Error loading interface</h1></body></html>"
 
-def get_inline_ui_html():
-    """Returns the complete web interface HTML with all assets embedded in a single call."""
+def _read(name):
+    return resources.files('whisperlivekit.web').joinpath(name).read_text(encoding='utf-8')
+
+
+def _with_conversation(page, llm_model):
+    """Add the conversation view to the page of a server that has a language model."""
+    fragment = _read('conversation.html').replace('{{model}}', html.escape(llm_model))
+    controls, view = fragment.split('<!-- view -->')
+    page = page.replace('<p id="status"></p>', controls + '<p id="status"></p>')
+    page = page.replace('<div id="linesTranscript"></div>', '<div id="linesTranscript"></div>' + view)
+    page = page.replace('</head>', f'<style>\n{_read("conversation.css")}\n</style>\n</head>')
+    return page.replace('</body>', f'<script>\n{_read("conversation.js")}\n</script>\n</body>')
+
+
+def get_inline_ui_html(llm_model=None):
+    """Returns the complete web interface HTML with all assets embedded in a single call.
+
+    With ``llm_model``, the page also has a view to talk with that model.
+    """
     try:
         with resources.files('whisperlivekit.web').joinpath('live_transcription.html').open('r', encoding='utf-8') as f:
             html_content = f.read()
@@ -95,7 +113,7 @@ def get_inline_ui_html():
             f'<link rel="icon" type="image/svg+xml" href="{icon_uri}" />'
         )
 
-        return html_content
+        return _with_conversation(html_content, llm_model) if llm_model else html_content
 
     except Exception as e:
         logger.error(f"Error creating embedded web interface: {e}")

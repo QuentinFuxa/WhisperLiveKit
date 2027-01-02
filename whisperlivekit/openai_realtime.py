@@ -6,6 +6,9 @@ shape (``transcription_session.update``, sent with ``OpenAI-Beta: realtime=v1``)
 and the vLLM realtime dialect (``session.update`` with a top-level ``model``,
 answered with ``transcription.delta`` and ``transcription.done``).
 
+When the server has a language model, a GA ``session.type = "realtime"`` also
+gets text answers to each turn; see ``realtime_responses``.
+
 Final text comes from the Deepgram adapter, which already turns WLK snapshots
 into immutable word ranges, VAD pause endpoints and flush answers. Each final
 range becomes an append-only transcription delta of the open conversation item.
@@ -17,7 +20,6 @@ import binascii
 import json
 import logging
 import time
-import uuid
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -36,6 +38,17 @@ from whisperlivekit.deepgram_compat import (
     _normalize_language,
     _StreamFailure,
 )
+from whisperlivekit.realtime_responses import CLIENT_EVENTS as _CONVERSATION_EVENTS
+from whisperlivekit.realtime_responses import ClientError as _ClientError
+from whisperlivekit.realtime_responses import (
+    Conversation,
+    check_text_only,
+    has_words,
+    origin_allowed,
+    parse_instructions,
+    parse_max_output_tokens,
+)
+from whisperlivekit.realtime_responses import new_id as _new_id
 from whisperlivekit.timed_objects import AudioStreamEvent
 
 logger = logging.getLogger(__name__)
@@ -55,18 +68,9 @@ _GA_FORMAT_OBJECTS = {
 }
 _TRANSCRIPTION_FIELDS = ("model", "language", "languages", "prompt", "keywords", "delay")
 _BYTES_PER_SECOND = 16000 * 2
+# An answer to half a question is worse than a late one: only a stuck backend gets there.
+_CONVERSATION_FLUSH_TIMEOUT_S = 60.0
 _NOT_AN_ITEM_START = " \t\n.,;:!?…。，、！？"
-
-
-def _new_id(prefix: str) -> str:
-    return f"{prefix}_{uuid.uuid4().hex[:24]}"
-
-
-class _ClientError(Exception):
-    def __init__(self, message: str, *, code: str = "invalid_value", param: Optional[str] = None):
-        super().__init__(message)
-        self.code = code
-        self.param = param
 
 
 def _converter(audio_format: str) -> Optional[Callable[[bytes], bytes]]:
@@ -185,6 +189,7 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
         *,
         dialect: str = "ga",
         tokens_carry_spacing: bool = False,
+        conversation: Optional[Conversation] = None,
     ) -> None:
         super().__init__(
             _Relay(self._on_deepgram_message),
@@ -194,10 +199,13 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
         )
         self._send = send
         self.dialect = dialect
+        self._conversation = conversation
         self._current: Optional[_Item] = None
         self._committing: deque[_Item] = deque()
         self._previous_item_id: Optional[str] = None
         self._last_pause_start: Optional[float] = None
+        self._flushed_pause_start: Optional[float] = None
+        self.wants_flush = False
         self.buffer_start = 0.0
 
     def _result_message(self, words, *, transcript=None, **kwargs) -> dict:
@@ -214,6 +222,23 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
             self._last_pause_start = event.timestamp
         await super().process_stream_event(event)
 
+    async def _evaluate_pause(self, pause) -> None:
+        await super()._evaluate_pause(pause)
+        if pause.endpointed and self._conversation is not None and not self._committing:
+            if self._current is None or not self._current.transcript:
+                await self._conversation.noise_ended()
+        # A backend may hold the words of a short turn, e.g. until it knows the
+        # language. The turn is over: without them, it would only end at the next one.
+        if (
+            pause.transcription_ready
+            and not pause.endpointed
+            and self._pause_is_due(pause)
+            and self._latest_buffer.strip()
+            and self._flushed_pause_start != pause.start
+        ):
+            self._flushed_pause_start = pause.start
+            self.wants_flush = True
+
     def has_open_item(self) -> bool:
         return self._current is not None
 
@@ -224,6 +249,8 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
     async def _on_deepgram_message(self, message: dict) -> None:
         kind = message.get("type")
         if kind == "SpeechStarted":
+            if self._conversation is not None:
+                await self._conversation.speech_started()
             if self._current is None:
                 item = self._open_item()
                 await self._send(
@@ -285,8 +312,11 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
         }
 
     async def _announce_commit(self, item: _Item) -> None:
-        item.previous_id = self._previous_item_id
-        self._previous_item_id = item.id
+        if self._conversation is not None:
+            item.previous_id = self._conversation.add_speech(item.id)
+        else:
+            item.previous_id = self._previous_item_id
+            self._previous_item_id = item.id
         if self.dialect == "vllm":
             return
         await self._send(
@@ -319,6 +349,8 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
                 previous_item_id=item.previous_id,
                 item=self._item_payload(item, item.transcript),
             )
+        if self._conversation is not None:
+            await self._conversation.transcribed(item.id, item.transcript)
 
     async def _end_turn(self, message: dict) -> None:
         item, self._current = self._current, None
@@ -335,6 +367,8 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
         )
         await self._announce_commit(item)
         await self._complete(item)
+        if self._conversation is not None and has_words(item.transcript):
+            await self._conversation.turn_ended()
 
     async def commit(self, audio_time: float, *, discard: bool = False) -> int:
         """Close the open item at a client commit or clear; returns the flush reference.
@@ -375,6 +409,7 @@ class _RealtimeSession:
         self.settings = _Settings(turn_detection=dict(_SERVER_VAD_DEFAULTS) if self.vac else None)
         self.processor: Any = None
         self.adapter: Optional[RealtimeTranscriptAdapter] = None
+        self.conversation: Optional[Conversation] = None
         self.convert: Optional[Callable[[bytes], bytes]] = None
         self.appended_seconds = 0.0
         self.event_queue: asyncio.Queue = asyncio.Queue()
@@ -423,7 +458,7 @@ class _RealtimeSession:
                 "include": None,
                 "modalities": ["text"],
             }
-        return {
+        payload = {
             "type": "transcription",
             "object": "realtime.transcription_session",
             "id": self.session_id,
@@ -437,6 +472,17 @@ class _RealtimeSession:
             },
             "include": None,
         }
+        if self.conversation is not None:
+            payload.update(
+                type="realtime",
+                object="realtime.session",
+                model=self.conversation.model,
+                output_modalities=["text"],
+                instructions=self.conversation.instructions,
+                max_output_tokens=self.conversation.max_output_tokens or "inf",
+                tools=[],
+            )
+        return payload
 
     async def send_session(self, suffix: str) -> None:
         if self.beta:
@@ -524,11 +570,7 @@ class _RealtimeSession:
                     session["turn_detection"], "session.turn_detection"
                 ))
         else:
-            if session.get("type", "transcription") != "transcription":
-                raise _ClientError(
-                    'WhisperLiveKit only runs transcription sessions; set session.type to "transcription".',
-                    param="session.type",
-                )
+            conversation = self._conversation_for(session)
             audio = session.get("audio") or {}
             audio_input = audio.get("input") if isinstance(audio, dict) else None
             if not isinstance(audio_input, dict):
@@ -555,7 +597,71 @@ class _RealtimeSession:
                 settings = replace(settings, turn_detection=_parse_turn_detection(
                     audio_input["turn_detection"], "session.audio.input.turn_detection"
                 ))
+            if conversation is not None:
+                await self._update_conversation(conversation, session, settings)
+                return
         await self._apply(settings)
+        await self.send_session("updated")
+
+    def _conversation_for(self, session: dict) -> Optional[Conversation]:
+        """The conversation that a ``session.update`` configures, or None to only transcribe."""
+        current = "transcription" if self.conversation is None else "realtime"
+        kind = session.get("type", current)
+        if kind not in ("transcription", "realtime"):
+            raise _ClientError('session.type must be "transcription" or "realtime".', param="session.type")
+        if kind == "transcription" and self.conversation is None:
+            return None
+        if kind != current and (self.conversation is not None or self.adapter is not None):
+            raise _ClientError(
+                "session.type cannot change once the session has started.", param="session.type"
+            )
+        if self.conversation is not None:
+            return self.conversation
+        if self.beta:
+            raise _ClientError(
+                "Conversations use the GA protocol; connect without the OpenAI-Beta header.",
+                param="session.type",
+            )
+        if not getattr(self.config, "llm_model", None):
+            raise _ClientError(
+                "This server has no language model to answer with: start WhisperLiveKit with "
+                '--llm-model, or set session.type to "transcription".',
+                param="session.type",
+            )
+        if not origin_allowed(self.websocket, self.config):
+            raise _ClientError(
+                "Pages of this origin may not use the language model; add it to --cors-origins.",
+                code="origin_not_allowed",
+                param="session.type",
+            )
+        return Conversation(self.send, self.config)
+
+    async def _update_conversation(
+        self, conversation: Conversation, session: dict, settings: _Settings
+    ) -> None:
+        check_text_only(session, "session")
+        instructions, max_output_tokens = conversation.instructions, conversation.max_output_tokens
+        if session.get("instructions") is not None:
+            instructions = parse_instructions(session["instructions"], "session")
+        if "max_output_tokens" in session:
+            max_output_tokens = parse_max_output_tokens(session["max_output_tokens"], "session")
+        turn_detection = settings.turn_detection
+        if turn_detection is not None:
+            turn_detection = {"create_response": True, "interrupt_response": True, **turn_detection}
+            for name in ("create_response", "interrupt_response"):
+                if not isinstance(turn_detection[name], bool):
+                    raise _ClientError(
+                        f"{name} must be a boolean.", param=f"session.audio.input.turn_detection.{name}"
+                    )
+            conversation_flags = (turn_detection["create_response"], turn_detection["interrupt_response"])
+            settings = replace(settings, turn_detection=turn_detection)
+        else:
+            conversation_flags = (False, False)
+        await self._apply(settings)
+        conversation.instructions = instructions
+        conversation.max_output_tokens = max_output_tokens
+        conversation.answers_turns, conversation.interruptible = conversation_flags
+        self.conversation = conversation
         await self.send_session("updated")
 
     async def update_vllm_session(self, event: dict) -> None:
@@ -588,6 +694,7 @@ class _RealtimeSession:
             # Segment text is the plain concatenation of token text, so a backend
             # with an empty separator puts the word boundaries on its tokens.
             tokens_carry_spacing=getattr(self.processor, "sep", None) == "",
+            conversation=self.conversation,
         )
         self.convert = _converter(settings.audio_format)
         results = await self.processor.create_tasks()
@@ -626,10 +733,12 @@ class _RealtimeSession:
             logger.exception("Realtime ordered event consumer failed")
             await self.failures.put("Transcription event stream failed.")
 
-    async def _flush(self, ref: int) -> None:
-        if await self.processor.request_flush(ref=ref):
+    async def _flush(self, ref: int, *, turn_over: bool = False) -> None:
+        if await self.processor.request_flush(ref=ref, turn_over=turn_over):
             async def expire_later() -> None:
-                await asyncio.sleep(_FINALIZE_TIMEOUT_S)
+                await asyncio.sleep(
+                    _FINALIZE_TIMEOUT_S if self.conversation is None else _CONVERSATION_FLUSH_TIMEOUT_S
+                )
                 await self.event_queue.put(_FinalizeTimeout(ref))
 
             timer = asyncio.create_task(expire_later())
@@ -651,6 +760,11 @@ class _RealtimeSession:
         if pcm:
             self.appended_seconds += len(pcm) / _BYTES_PER_SECOND
             await self.processor.process_audio(pcm)
+            if self.adapter.wants_flush:
+                self.adapter.wants_flush = False
+                # The request comes from a late decode: someone may be speaking again.
+                if self.processor.current_silence:
+                    await self.processor.request_flush()
 
     async def commit(self) -> None:
         if self.adapter is None or self.appended_seconds <= self.adapter.buffer_start:
@@ -658,7 +772,11 @@ class _RealtimeSession:
                 "Error committing input audio buffer: the buffer is empty.",
                 code="input_audio_buffer_commit_empty",
             )
-        await self._flush(await self.adapter.commit(self.appended_seconds))
+        # Push-to-talk, or the end of a recording. Without a conversation, a client may
+        # also commit at regular intervals, in the middle of a sentence.
+        await self._flush(
+            await self.adapter.commit(self.appended_seconds), turn_over=self.conversation is not None
+        )
 
     async def clear(self) -> None:
         if self.adapter is not None and (
@@ -684,6 +802,14 @@ class _RealtimeSession:
                 await self.commit()
         elif kind == "input_audio_buffer.clear":
             await self.clear()
+        elif kind in _CONVERSATION_EVENTS and self.conversation is not None:
+            await self.conversation.handle(event)
+        elif kind in _CONVERSATION_EVENTS and getattr(self.config, "llm_model", None):
+            raise _ClientError(
+                f'{kind} needs a conversation: send session.update with session.type "realtime" first.',
+                code="unsupported_event",
+                param="type",
+            )
         elif isinstance(kind, str) and kind:
             raise _ClientError(
                 f"WhisperLiveKit realtime sessions only transcribe audio; {kind} is not supported.",
@@ -715,6 +841,8 @@ class _RealtimeSession:
                     await self.websocket.close(code=1011, reason="transcription failed")
                     return
                 if not done:
+                    if self.conversation is not None and self.conversation.active:
+                        continue
                     await self.send_error(
                         "No client event was received before the session idle timeout.",
                         code="session_idle_timeout",
@@ -765,6 +893,8 @@ class _RealtimeSession:
             for task in list(self.tasks):
                 task.cancel()
             await asyncio.gather(*self.tasks, return_exceptions=True)
+            if self.conversation is not None:
+                await self.conversation.close()
             if self.processor is not None:
                 await self.processor.cleanup()
             logger.info("OpenAI Realtime-compatible WebSocket cleaned up")

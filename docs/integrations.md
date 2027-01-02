@@ -1,8 +1,77 @@
+# Talk with a language model
+
+Give WhisperLiveKit a language model, and it answers what you say, in text:
+
+```bash
+ollama pull llama3.2
+wlk --model base --llm-model llama3.2
+```
+
+Open http://localhost:8000 and talk. The page shows your words as they are
+recognized and the answer as it is written. The model answers when you pause and
+stops when you speak again. A switch at the top goes back to plain transcription.
+With a local model, neither the audio nor the text leaves the machine.
+
+Any server with an OpenAI-compatible chat completions API works. Name it with
+`--llm-url`, and put its key, if it needs one, in `WLK_LLM_API_KEY`:
+
+| Server | `--llm-url` |
+|---|---|
+| Ollama | `http://localhost:11434/v1` (the default) |
+| vLLM | `http://localhost:8000/v1`, with WLK or vLLM on another `--port` |
+| llama.cpp | `http://localhost:8080/v1` |
+
+Some advice:
+
+- A model that thinks before it answers makes you wait. Turn it off with
+  `--llm-options`: `'{"reasoning_effort": "none"}'` on Ollama,
+  `'{"chat_template_kwargs": {"enable_thinking": false}}'` on vLLM for Qwen3.
+- Give `--language` when you know it. A language is hard to recognize in a short
+  first sentence.
+- `--llm-instructions` says what the assistant is for.
+
+Your own application gets the same conversation from `/v1/realtime`, with an
+OpenAI client:
+
+```python
+import asyncio
+import base64
+
+from openai import AsyncOpenAI  # pip install "openai[realtime]"
+
+
+async def talk(microphone) -> None:  # yields 24 kHz s16le mono chunks
+    client = AsyncOpenAI(base_url="http://localhost:8000/v1", api_key="unused")
+    async with client.realtime.connect(model="any") as conn:
+        await conn.session.update(session={
+            "type": "realtime",
+            "output_modalities": ["text"],
+            "instructions": "You help people choose a book.",
+        })
+
+        async def send() -> None:
+            async for chunk in microphone:
+                await conn.input_audio_buffer.append(audio=base64.b64encode(chunk).decode())
+
+        sending = asyncio.create_task(send())
+        async for event in conn:
+            if event.type == "conversation.item.input_audio_transcription.completed":
+                print("\nYou:", event.transcript)
+            elif event.type == "response.output_text.delta":
+                print(event.delta, end="", flush=True)
+            elif event.type == "response.done" and event.response.status == "cancelled":
+                print(" [interrupted]")
+        await sending
+```
+
+The events and the limits are in
+[API.md](API.md#conversations-with-a-language-model).
+
 # Voice-agent frameworks
 
 Pipecat and LiveKit Agents each ship a Deepgram speech-to-text plugin that
 accepts a custom base URL. Pointed at `/v1/listen`, the unmodified plugin uses
-WhisperLiveKit as the speech-to-text stage of a voice agent. WLK only
+WhisperLiveKit as the speech-to-text stage of a voice agent. There, WLK only
 transcribes: turn-taking, the LLM and speech synthesis stay with the framework.
 
 The protocol behind these plugins is described in

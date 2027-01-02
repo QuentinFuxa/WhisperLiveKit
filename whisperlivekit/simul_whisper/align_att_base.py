@@ -175,12 +175,19 @@ class AlignAttBase(ABC):
                 break
         logger.info(f"Context after trim: {self.state.context.text} (len: {l})")
 
-    def refresh_segment(self, complete=False):
-        logger.debug("Refreshing segment:")
+    def restart_decoding(self):
+        """Forget the decoded tokens, but not the audio."""
         self.init_tokens()
         self.state.last_attend_frame = -self.cfg.rewind_threshold
         self.state.cumulative_time_offset = 0.0
         self.init_context()
+        self.state.pending_incomplete_tokens = []
+        self.state.pending_incomplete_token_timestamps = []
+        self.state.pending_retries = 0
+
+    def refresh_segment(self, complete=False):
+        logger.debug("Refreshing segment:")
+        self.restart_decoding()
         logger.debug(f"Context: {self.state.context}")
         if not complete and len(self.state.segments) > 2:
             self.state.segments = self.state.segments[-2:]
@@ -188,9 +195,6 @@ class AlignAttBase(ABC):
             logger.debug("removing all segments.")
             self.state.segments = []
         self.state.log_segments += 1
-        self.state.pending_incomplete_tokens = []
-        self.state.pending_incomplete_token_timestamps = []
-        self.state.pending_retries = 0
         if complete and hasattr(self.state, "release_gpu_memory"):
             self.state.release_gpu_memory()
 

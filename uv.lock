@@ -12028,6 +12028,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "faster-whisper" },
+    { name = "httpx" },
     { name = "huggingface-hub", version = "0.36.2", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-14-whisperlivekit-qwen3-streaming' or extra == 'extra-14-whisperlivekit-qwen3-vllm' or (extra == 'extra-14-whisperlivekit-canary' or extra == 'extra-14-whisperlivekit-diarization-sortformer') and (extra == 'extra-14-whisperlivekit-qwen3-vllm-metal' or extra == 'extra-14-whisperlivekit-voxtral-hf') or extra == 'extra-14-whisperlivekit-cpu' and extra == 'extra-14-whisperlivekit-cu129' or extra == 'extra-14-whisperlivekit-cu129' and extra == 'extra-14-whisperlivekit-diarization-diart' or (extra == 'extra-14-whisperlivekit-diarization-diart' or extra == 'extra-14-whisperlivekit-diarization-mlx-sortformer' or extra == 'extra-14-whisperlivekit-mlx-llm-mt' or extra == 'extra-14-whisperlivekit-mlx-qwen3-asr' or extra == 'extra-14-whisperlivekit-nemotron-mlx-asr') and extra == 'extra-14-whisperlivekit-qwen3-vllm-metal' or extra == 'extra-14-whisperlivekit-qwen3-vllm-metal' and extra == 'extra-14-whisperlivekit-voxtral-hf'" },
     { name = "huggingface-hub", version = "2.7.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-14-whisperlivekit-cohere' or extra == 'extra-14-whisperlivekit-diarization-mlx-sortformer' or extra == 'extra-14-whisperlivekit-mlx-llm-mt' or extra == 'extra-14-whisperlivekit-mlx-qwen3-asr' or extra == 'extra-14-whisperlivekit-nemotron-mlx-asr' or extra == 'extra-14-whisperlivekit-qwen3-vllm-metal' or extra == 'extra-14-whisperlivekit-voxtral-hf' or extra == 'extra-14-whisperlivekit-cpu' and extra == 'extra-14-whisperlivekit-cu129' or extra == 'extra-14-whisperlivekit-cu129' and (extra == 'extra-14-whisperlivekit-diarization-diart' or extra == 'extra-14-whisperlivekit-qwen3-vllm') or extra == 'extra-14-whisperlivekit-diarization-diart' and extra == 'extra-14-whisperlivekit-qwen3-vllm' or extra != 'extra-14-whisperlivekit-qwen3-streaming' and extra != 'extra-14-whisperlivekit-qwen3-vllm'" },
     { name = "librosa" },
@@ -12192,6 +12193,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "faster-whisper", specifier = ">=1.2.0" },
     { name = "funasr", marker = "extra == 'funasr'", specifier = "~=1.4.1" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "huggingface-hub", specifier = ">=0.25.0" },
     { name = "kaldialign", marker = "extra == 'canary'", specifier = ">=0.12.0" },
     { name = "lhotse", marker = "python_full_version >= '3.12' and extra == 'canary'", specifier = ">=2.0.0a6" },

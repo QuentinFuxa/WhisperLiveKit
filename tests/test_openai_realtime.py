@@ -315,7 +315,7 @@ class FakeProcessor:
         assert data, "an empty frame would end the stream"
         self.processed.append(data)
 
-    async def request_flush(self, ref=None):
+    async def request_flush(self, ref=None, *, turn_over=False):
         await self.flushes.put(ref)
         return True
 

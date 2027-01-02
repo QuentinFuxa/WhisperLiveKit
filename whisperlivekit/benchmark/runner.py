@@ -222,7 +222,7 @@ class BenchmarkRunner:
                     result.startup_time_s = time.perf_counter() - startup
                     result.effective_config = {
                         key: value for key, value in vars(harness._processor.args).items()
-                        if key != "api_token"
+                        if key not in ("api_token", "llm_api_key")
                     }
                     # Drafting is a property of the MT backend the engine
                     # resolved, not of the flags the caller passed: the bench
