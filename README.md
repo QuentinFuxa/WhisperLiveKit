@@ -44,23 +44,24 @@ wlk --model base --language en
 Open http://localhost:8000, click the red button and talk. The first start downloads the
 model (about 300 MB). There is no API key, and the audio stays on your machine.
 
-The page needs ffmpeg (`brew install ffmpeg` or `sudo apt install ffmpeg`). To do without it,
-add `--pcm-input`.
+The page and most audio files need ffmpeg (`brew install ffmpeg` or `sudo apt install ffmpeg`).
+For the microphone alone, `--pcm-input` does without it.
 
 Then, depending on what you need:
 
 | To | Run |
 |---|---|
-| Get fewer errors than Whisper base without a GPU, in 25 European languages | `wlk --backend nemotron-onnx --language en` ¹ |
+| Get [fewer errors](benchmarks/RESULTS.md) than Whisper base without a GPU (25 European languages, measured in English and French) | `wlk --backend nemotron-onnx --language en` ¹ |
 | Use the GPU of a Mac | `pip install "whisperlivekit[mlx-whisper]"`<br>`wlk --model base --language en` picks it by itself |
 | Translate as people speak | `pip install "whisperlivekit[translation]"`<br>`wlk --model base --language en --target-language fr` |
-| Tell speakers apart | `pip install "whisperlivekit[diarization-sortformer]" "torch<2.16"` (Python 3.12 or 3.13)<br>`wlk --model base --language en --diarization` |
+| Tell speakers apart | `pip install "whisperlivekit[diarization-sortformer]" "torch<2.16"` ² (Python 3.12 or 3.13)<br>`wlk --model base --language en --diarization` |
 | Talk in the terminal, without a browser | `pip install "whisperlivekit[listen]"`<br>`wlk listen --model base --language en` |
 | Transcribe a file, or write its subtitles | `wlk transcribe meeting.wav`<br>`wlk transcribe --format srt podcast.mp3 -o podcast.srt` |
 
-¹ Nemotron Unified and the live vocabulary below are newer than the version on PyPI. Until the
-next release, install them with
-`pip install "whisperlivekit @ git+https://github.com/QuentinFuxa/WhisperLiveKit"`.
+¹ Nemotron Unified, TinyASR and the live vocabulary below are newer than the version on PyPI. Until
+the next release, add them to the installation above with
+`pip install --force-reinstall --no-deps "whisperlivekit @ git+https://github.com/QuentinFuxa/WhisperLiveKit"`.<br>
+² NeMo, which runs this model, does not start with torch 2.16.
 
 `wlk models` lists the models, and `wlk check` verifies the installation. If something does not
 work, see the [troubleshooting guide](docs/troubleshooting.md).
@@ -79,13 +80,14 @@ with open("meeting.wav", "rb") as audio:
 
 | You have | Point it to |
 |---|---|
-| An OpenAI client, for files | `http://localhost:8000/v1` |
-| An OpenAI Realtime client, for live transcription | `ws://localhost:8000/v1/realtime` |
-| A voice agent built with [Pipecat](docs/integrations.md#pipecat) or [LiveKit Agents](docs/integrations.md#livekit-agents), or any Deepgram client | `ws://localhost:8000/v1/listen` |
+| An OpenAI client, for audio files | `http://localhost:8000/v1` |
+| An [OpenAI Realtime client](docs/integrations.md#openai-realtime-clients), for live transcription | `http://localhost:8000/v1` |
+| A Deepgram client, or a voice agent built with [Pipecat](docs/integrations.md#pipecat) | `ws://localhost:8000` |
+| A voice agent built with [LiveKit Agents](docs/integrations.md#livekit-agents) | `http://localhost:8000/v1/listen` |
 | Claude Desktop, Claude Code, Cursor or another MCP client | [`wlk mcp`](docs/integrations.md#mcp-server-for-llm-agents) |
 | Home Assistant | [`wlk --wyoming-uri tcp://127.0.0.1:10300`](docs/integrations.md#home-assistant-wyoming) |
 | A browser tab to transcribe | The [Chrome extension](chrome-extension/README.md) |
-| Your own client | `ws://localhost:8000/asr`, the [native WebSocket](docs/API.md#websocket-streaming-api) |
+| Your own client | `ws://localhost:8000/asr`, the [native WebSocket](docs/API.md#websocket-streaming-api): WebM or another encoded format, or 16 kHz mono PCM with `--pcm-input` |
 
 These are subsets of the OpenAI and Deepgram APIs: [docs/API.md](docs/API.md) says what is
 supported. There is also a native [macOS app](macos/WhisperLiveKitMac).
@@ -122,6 +124,19 @@ Three sentences from earnings calls, heard by Nemotron Unified without and with 
 It does not catch every name. On 772 clips of such calls, the share of names recognized goes from
 47% to 72%. Send up to 2000 phrases, in any order: contacts, a product catalog, file names, the
 labels of a page. A new list does not encode any audio again, so it can change at every screen.
+
+A phrase can carry an identifier of yours, and the transcript then says which one was spoken. Your app
+or your agent gets the contact or the product itself, without searching for it in the text:
+
+```json
+{"type": "vocabulary", "phrases": [{"text": "Irina Axenova", "id": "contact-42"}]}
+```
+
+```json
+{"text": " I would now like to join the conference over to Irina Axenova, Investor Relations.",
+ "mentions": [{"phrase": "Irina Axenova", "ids": ["contact-42"], "start": 9.2, "end": 10.16}]}
+```
+
 It works with Whisper, Nemotron and TinyASR.
 [How it works, and all the measurements](docs/API.md#live-vocabulary).
 
@@ -132,12 +147,12 @@ It works with Whisper, Nemotron and TinyASR.
 | Whisper (default) | CPU, NVIDIA, Apple Silicon | 99 | Yes | `--model small` |
 | [Nemotron Unified](docs/backends.md#nemotron-unified) | Any CPU, Apple Silicon | 25, European | Yes | `--backend nemotron-onnx` |
 | [Parakeet TDT v3](docs/backends.md#mlx-audio-through-mlx) | Apple Silicon | 25, European | No | `--backend mlx-audio-asr --asr-model mlx-community/parakeet-tdt-0.6b-v3` |
-| [Qwen3-ASR](docs/backends.md#qwen3-asr-streaming-hf-transformers) | NVIDIA, Apple Silicon, CPU | 30 | No | `--backend qwen3-streaming` |
+| [Qwen3-ASR](docs/backends.md#qwen3-asr-streaming-hf-transformers) | NVIDIA, Apple Silicon, CPU | 30 | No | `--backend qwen3-streaming --language en` |
 | [Voxtral Mini 4B](docs/backends.md#voxtral-backend) | NVIDIA, Apple Silicon | 13 | No | `--backend voxtral` or `voxtral-mlx` |
 | [Cohere Transcribe 2](docs/backends.md#cohere-transcribe-2) | NVIDIA, Apple Silicon, CPU | 14 | No | `--backend cohere` |
 | [Canary 1B v2](docs/backends.md#canary-backend) | NVIDIA, CPU (slow) | 25, European | No | `--backend canary` |
 | [SenseVoiceSmall](docs/backends.md#funasr--sensevoicesmall) | NVIDIA, CPU | Chinese, Cantonese, English, Japanese, Korean | No | `--backend funasr` |
-| [TinyASR](docs/backends.md#tinyasr-experimental) (experimental) | CPU, 40 MB per language group | See its page | Yes | `--backend tinyasr` |
+| [TinyASR](docs/backends.md#tinyasr-experimental) (experimental) | CPU, 40 MB per language group | 73 | Yes | `--backend tinyasr` |
 
 Every model except Whisper and `nemotron-onnx` needs an [optional dependency](#optional-dependencies) or a
 build step, given on its page. [benchmarks/RESULTS.md](benchmarks/RESULTS.md) compares the errors and the
@@ -251,6 +266,7 @@ async def send_results(websocket: WebSocket, results):
 @app.websocket("/asr")
 async def transcribe(websocket: WebSocket):
     await websocket.accept()
+    await websocket.send_json({"type": "config", "useAudioWorklet": True})  # for the bundled page
     processor = AudioProcessor(transcription_engine=app.state.engine)
     sender = asyncio.create_task(send_results(websocket, await processor.create_tasks()))
     try:
