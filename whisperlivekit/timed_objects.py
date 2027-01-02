@@ -63,6 +63,8 @@ class ASRToken(TimedText):
     probability: Optional[float] = None
     # When the word was spoken, as long as start and end are the times the decoder attended to.
     spoken: Optional[tuple[float, float]] = None
+    # The listed phrases that end here, with their identifiers: see ``mentions``.
+    mentions: tuple = ()
 
     def with_offset(self, offset: float) -> "ASRToken":
         """Return a new token with the time offset added."""
@@ -270,6 +272,12 @@ class Segment(TimedText):
             from whisperlivekit.tokens_alignment import TokensAlignment
 
             _dict['words'] = TokensAlignment.word_dicts(self.tokens, word_sep)
+        if any(token.mentions for token in self.tokens or ()):
+            from whisperlivekit.mentions import mentions_of
+
+            mentions = mentions_of(self.tokens)
+            if mentions:
+                _dict['mentions'] = mentions
         return _dict
 
 
