@@ -281,6 +281,7 @@ class OnlineASRProcessor:
         current_audio_processed_upto = self.get_audio_buffer_end_time()
         res = self._transcribe_buffer(self._reminder() + self.prompt()[0])
         tokens = self.asr.ts_words(res)
+        heard_before = bool(self.transcript_buffer.buffer)
         self.transcript_buffer.insert(tokens, self.buffer_time_offset)
         committed_tokens = self.transcript_buffer.flush()
         self.committed.extend(committed_tokens)
@@ -302,6 +303,11 @@ class OnlineASRProcessor:
                 self.chunk_at(buffer_end - 1.0)
                 self.time_of_last_asr_output = buffer_end
 
+        if self.transcript_buffer.buffer and not committed_tokens and not heard_before:
+            # Heard for the first time: the next pass confirms these words, and needs their
+            # audio. A file, or a late machine, can bring more of it than the buffer keeps.
+            return [], current_audio_processed_upto
+
         buffer_duration = len(self.audio_buffer) / self.SAMPLING_RATE
         if not committed_tokens and buffer_duration > self.buffer_trimming_sec:
             time_since_last_output = self.get_audio_buffer_end_time() - self.time_of_last_asr_output
@@ -310,8 +316,10 @@ class OnlineASRProcessor:
                     f"No ASR output for {time_since_last_output:.2f}s. "
                     f"Resetting buffer to prevent freezing."
                 )
+                # Passes that never agree still heard something.
+                waiting = self.transcript_buffer.buffer
                 self.init(offset=self.get_audio_buffer_end_time())
-                return [], current_audio_processed_upto
+                return waiting, current_audio_processed_upto
 
         if committed_tokens and self.buffer_trimming_way == "sentence":
             if len(self.audio_buffer) / self.SAMPLING_RATE > self.buffer_trimming_sec:
