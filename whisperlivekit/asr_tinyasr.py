@@ -1,10 +1,7 @@
 """Experimental adapter for TinyASR, Telegram's int4 streaming models.
 
 TinyASR is a Rust library with a C API and no Python package, so it is loaded
-with ctypes. Build it from https://github.com/dkaraush/tinyasr::
-
-    cargo rustc --release --features c-api --crate-type cdylib
-
+with ctypes. Build it from https://github.com/dkaraush/tinyasr as docs/backends.md says,
 and point ``WLK_TINYASR_LIB`` at the resulting shared library. Model packs of 30
 to 40 MB come from the Hugging Face repository on first use, one per language
 group; ``WLK_TINYASR_MODELS`` names a directory of packs to use instead.
@@ -36,8 +33,9 @@ from whisperlivekit.vocabulary import Vocabulary
 TINYASR_REPO = "TelegramMessenger/TinyASR"
 TINYASR_REVISION = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239"
 
-# The C API this adapter was written against (tinyasr_version()).
+# The library this adapter was written against: its tinyasr_version(), and the last commit that has it.
 _API_VERSION = 10
+_SOURCE_REVISION = "82df8aaa266baacd80f54f80459028dd24e55b31"
 
 _PACKS = (
     "en-ru-uk", "am", "ar", "be", "bg-sr-hr-bs-sl-mk", "bn", "el", "en-es-it-pt", "fa", "fr-de",
@@ -73,7 +71,10 @@ def _load_library(path):
         function = getattr(lib, name)
         function.restype, function.argtypes = result, arguments
     if lib.tinyasr_version() != _API_VERSION:
-        raise RuntimeError(f"TinyASR API version {lib.tinyasr_version()} is not supported, expected {_API_VERSION}.")
+        raise RuntimeError(
+            f"TinyASR API version {lib.tinyasr_version()} is not supported, expected {_API_VERSION}. "
+            f"Build the library from commit {_SOURCE_REVISION} of https://github.com/dkaraush/tinyasr."
+        )
     return lib
 
 
@@ -109,7 +110,8 @@ class TinyASR:
         library = os.environ.get("WLK_TINYASR_LIB")
         if not library:
             raise RuntimeError(
-                "The tinyasr backend needs the TinyASR shared library. Build it with "
+                "The tinyasr backend needs the TinyASR shared library. Build it from commit "
+                f"{_SOURCE_REVISION} of https://github.com/dkaraush/tinyasr with "
                 "`cargo rustc --release --features c-api --crate-type cdylib` and set WLK_TINYASR_LIB to its path."
             )
         self.lib = _load_library(library)
