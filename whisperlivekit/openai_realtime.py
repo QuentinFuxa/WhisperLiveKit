@@ -852,7 +852,10 @@ class _RealtimeSession:
                     continue
                 try:
                     event = json.loads(text)
-                except json.JSONDecodeError:
+                    if "\\ud" in text.lower():
+                        # Half an emoji, from a text cut by its length, could not be sent back.
+                        event = json.loads(json.dumps(event, ensure_ascii=False).encode(errors="replace"))
+                except (ValueError, RecursionError):
                     await self.send_error("Client events must be valid JSON.", code="invalid_json")
                     continue
                 if not isinstance(event, dict):

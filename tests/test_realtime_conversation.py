@@ -70,7 +70,7 @@ class FakeLLM:
                 # Half an emoji only exists escaped.
                 delta = text if isinstance(text, dict) else {"content": text}
                 chunk = {"choices": [{"delta": delta, "finish_reason": None}]}
-                escaped = json.dumps(chunk, ensure_ascii="\ud83d" in str(text))
+                escaped = json.dumps(chunk, ensure_ascii="\\ud" in repr(text))
                 yield f"data: {escaped}\n\n"
             yield 'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n\n'
 
@@ -543,12 +543,13 @@ async def test_the_model_calls_tools_and_answers_with_their_results(fake_process
 
     assert shape(second) == [
         ("user", "Lights!", []), ("assistant", "One moment.", ["a", "b"]),
-        ("tool", "on", []), ("tool", "No result yet.", []), ("user", "Quick!", []),
+        ("tool", "on", []), ("tool", "No result yet.", []), ("assistant", "...", []), ("user", "Quick!", []),
     ]
     # The late result is where the model reads what is new.
     assert shape(third) == [
-        ("user", "Lights!", []), ("assistant", "One moment.", ["a"]), ("tool", "on", []), ("user", "Quick!", []),
-        ("assistant", "", [again["call_id"], "b"]), ("tool", "noon", []), ("tool", "on", []),
+        ("user", "Lights!", []), ("assistant", "One moment.", ["a"]), ("tool", "on", []),
+        ("assistant", "...", []), ("user", "Quick!", []),
+        ("assistant", "", [again["call_id"]]), ("tool", "noon", []), ("assistant", "", ["b"]), ("tool", "on", []),
     ]
 
 
@@ -556,7 +557,7 @@ async def test_the_model_calls_tools_and_answers_with_their_results(fake_process
 async def test_a_call_that_is_cut_or_broken_is_never_run():
     async with _llm() as llm:
         half = _call(0, '{"room": ', name="light", call_id="a")
-        llm.answers = [[half, None], [half], [_call(0, "{}")], ["Fine."]]
+        llm.answers = [[half, None], [half], [_call(0, "{}", name="delete_everything")], ["Fine."]]
         log = EventLog()
         conversation = Conversation(log, _config(llm.url))
         conversation.options = {**conversation.options, "tools": [_LIGHT]}
@@ -576,6 +577,39 @@ async def test_a_call_that_is_cut_or_broken_is_never_run():
     assert log.of("response.function_call_arguments.done") == []
     assert log.of("response.output_item.done")[0]["item"]["status"] == "incomplete"
     assert [message["role"] for message in llm.requests[-1]["messages"]] == ["system"]
+
+
+@pytest.mark.asyncio
+async def test_calls_without_ids_a_cut_emoji_and_a_silent_press(fake_processor, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(fake_processor, "words", ["", ""])
+    async with _llm() as llm:
+        llm.answers = [
+            [_call(None, '{"room": "\ud83d', name="light"), _call(None, '\ude00"}'), _call(None, "{}", name="light")],
+            ["Done."],
+        ]
+        async with _session(_config(llm.url)) as client:
+            client.ask({"type": "session.update", "session": {
+                **_REALTIME["session"], "tools": [_LIGHT], "tool_choice": "required",
+            }})
+            client.ask({"type": "response.create"})
+            output = (await client.until("response.done"))["response"]["output"]
+            assert [item["arguments"] for item in output] == ['{"room": "😀"}', "{}"]
+            for item in output:
+                # A client that cuts a long result can cut an emoji.
+                client.ask({"text": json.dumps({"type": "conversation.item.create", "item": {
+                    "type": "function_call_output", "call_id": item["call_id"], "output": "on \ud83d",
+                }})})
+            client.ask({"type": "conversation.item.create", "previous_item_id": "root", "item": {
+                "type": "function_call_output", "call_id": output[0]["call_id"], "output": "on",
+            }})
+            assert (await client.until("error"))["error"]["param"] == "previous_item_id"
+            client.ask(_append(b"\0\0" * 4800))
+            client.ask({"type": "input_audio_buffer.commit"})
+            # The answer does not need other tools.
+            client.ask({"type": "response.create", "response": {"tools": []}})
+            assert (await client.until("response.done"))["response"]["output"][0]["content"][0]["text"] == "Done."
+    assert [message["role"] for message in llm.requests[1]["messages"]] == ["system", "assistant", "tool", "tool"]
+    assert llm.requests[1]["messages"][2]["content"] == "on ?"
 
 
 @pytest.mark.asyncio

@@ -444,7 +444,8 @@ with `conversation.item.create`, then ask for the answer with `response.create`:
   without an `arguments.done`, and the model forgets them
 - A tool can take its time. If someone speaks before its result is there, the model
   answers and knows that the result is missing. `response.create` is refused while
-  an answer is in progress: wait for its `response.done`
+  an answer is in progress: wait for its `response.done`. A client that sends
+  nothing at all meanwhile, not even audio, is subject to `--session-idle-timeout`
 - Whether a tool is called at the right moment depends on the language model. Small
   ones often describe the call instead of making it. vLLM needs
   `--enable-auto-tool-choice` and a `--tool-call-parser`

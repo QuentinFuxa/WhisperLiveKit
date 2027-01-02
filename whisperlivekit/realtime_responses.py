@@ -117,7 +117,15 @@ class ChatClient:
         if options["max_output_tokens"] is not None:
             body["max_tokens"] = options["max_output_tokens"]
         finished = False
-        half = ""  # of a character that the server cut in two, such as an emoji
+        halves: dict[Any, str] = {}  # of characters that the server cut in two, such as emojis
+
+        def whole(text: str, key: Any) -> str:
+            text = halves.pop(key, "") + text
+            if "\ud800" <= text[-1:] <= "\udbff":
+                halves[key] = text[-1]
+                text = text[:-1]
+            return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
         try:
             async with self._connect().stream("POST", self._url, json=body) as response:
                 if response.status_code != 200:
@@ -138,11 +146,10 @@ class ChatClient:
                         finish_reason = choice.get("finish_reason")
                         finished = finished or finish_reason is not None
                         delta = choice.get("delta") or {}
-                        text = half + _text(delta.get("content"))
-                        half = text[-1:] if "\ud800" <= text[-1:] <= "\udbff" else ""
-                        text = text[: len(text) - len(half)]
-                        text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
-                        yield text, _call_pieces(delta.get("tool_calls")), finish_reason
+                        pieces = _call_pieces(delta.get("tool_calls"))
+                        for piece in pieces:
+                            piece["arguments"] = whole(piece["arguments"], piece["index"])
+                        yield whole(_text(delta.get("content")), "text"), pieces, finish_reason
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.error("The LLM server cannot be reached: %r", exc)
             raise LLMError("The language model server cannot be reached.") from exc
@@ -201,6 +208,7 @@ class _Message:
     text: Optional[str]  # None until the speech is transcribed; the arguments of a call
     call_id: str = ""
     name: str = ""
+    response_id: str = ""  # of a call
     previous_id: Optional[str] = None
 
 
@@ -258,10 +266,12 @@ def parse_options(options: dict, param: str, current: dict) -> dict:
     else:
         known = choice in ("auto", "none") or (choice == "required" and parsed["tools"])
     if not known:
-        raise ClientError(
-            "tool_choice must be auto, none, required or one of the function tools.",
-            param=f"{param}.tool_choice",
-        )
+        if options.get("tool_choice") is not None:
+            raise ClientError(
+                "tool_choice must be auto, none, required or one of the function tools.",
+                param=f"{param}.tool_choice",
+            )
+        parsed["tool_choice"] = "auto"  # the choice was made for other tools
     return parsed
 
 
@@ -305,7 +315,7 @@ def _tool_request(options: dict) -> dict:
 def _is_json_object(text: str) -> bool:
     try:
         return isinstance(json.loads(text), dict)
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
 
 
@@ -391,6 +401,10 @@ class Conversation:
         after = event.get("previous_item_id")
         if after is not None and not (isinstance(after, str) and after in known | {"root"}):
             raise ClientError("No item has this id.", code="item_not_found", param="previous_item_id")
+        if message.role == "output" and after is not None:
+            before = [other for other in self._messages if other.id == after or other.call_id == message.call_id]
+            if after == "root" or before[0].id == after != before[-1].id:
+                raise ClientError("A result comes after its call.", param="previous_item_id")
         previous = self._add(message, after)
         payload = _item(message, "completed")
         await self._send("conversation.item.added", previous_item_id=previous, item=payload)
@@ -447,12 +461,18 @@ class Conversation:
             elif message.text:
                 late |= waiting & outputs.keys()
         results: list[dict] = []  # of the calls that the last message makes
+        response_id = ""  # of these calls
 
         def add_call(call: _Message) -> None:
-            if not results:
+            nonlocal response_id
+            # Some models only know one call at a time: group only those that were made together.
+            if not results or call.call_id in late or call.response_id != response_id or not response_id:
+                prompt.extend(results)
+                results.clear()
                 if not prompt or prompt[-1]["role"] != "assistant":
                     prompt.append({"role": "assistant", "content": ""})
                 prompt[-1]["tool_calls"] = []
+                response_id = call.response_id
             prompt[-1]["tool_calls"].append({
                 "id": call.call_id,
                 "type": "function",
@@ -469,8 +489,8 @@ class Conversation:
                     add_call(message)
                 continue
             if message.role == "output" and message.call_id in late:
-                late.discard(message.call_id)
                 add_call(calls[message.call_id])
+                late.discard(message.call_id)
                 continue
             if message.role != "output" and not message.text:
                 continue
@@ -478,6 +498,9 @@ class Conversation:
             results.clear()
             if message.role == "output":
                 continue
+            if prompt and prompt[-1]["role"] == "tool" and message.role != "assistant":
+                # Someone spoke before the answer. Some chat templates require one.
+                prompt.append({"role": "assistant", "content": "..."})
             if prompt and prompt[-1]["role"] == message.role:
                 # Chat templates often require alternating roles, and a turn that
                 # resumes before its answer starts is one message anyway.
@@ -586,10 +609,17 @@ class Conversation:
         try:
             await self._send("response.created", response=response)
             prompt = await self._prompt(messages, options["instructions"])
-            # Nobody spoke between the two presses of a button: there is nothing to answer.
+            # Nobody spoke between the two presses of a button: there is nothing to answer,
+            # unless the result of a tool came before.
             silent = not again and bool(messages) and messages[-1].role == "user" and not messages[-1].text
+            for message in reversed(messages if silent else []):
+                if message.role == "output":
+                    silent = False
+                if message.role != "user" or message.text:
+                    break
             async with aclosing(_nothing() if silent else self._llm.stream(prompt, options)) as chunks:
-                finish_reason = await self._write(response_id, chunks, messages[-1:], written)
+                offered = {tool["function"]["name"] for tool in _tool_request(options).get("tools", [])}
+                finish_reason = await self._write(response_id, chunks, messages[-1:], written, offered)
             if finish_reason in ("length", "content_filter"):
                 status = "incomplete"
                 details = {
@@ -645,7 +675,8 @@ class Conversation:
             self._start(self.options)
 
     async def _write(
-        self, response_id: str, chunks: AsyncIterator, last: list[_Message], written: list[_Message]
+        self, response_id: str, chunks: AsyncIterator, last: list[_Message], written: list[_Message],
+        offered: set[str],
     ) -> Optional[str]:
         """Send an answer as it comes, collect its items in ``written`` and return why it ended."""
         answer: Optional[_Message] = None
@@ -680,12 +711,17 @@ class Conversation:
                 await self._send("response.output_text.delta", **place(answer), content_index=0, delta=text)
             for piece in pieces:
                 server_id, call = calls.get(piece["index"], ("", None))
-                if call is None or (piece["id"] and server_id and piece["id"] != server_id):
-                    if not piece["name"]:
+                if piece["id"] and server_id:
+                    new = piece["id"] != server_id
+                else:  # without ids, nor indexes maybe
+                    new = call is None or bool(piece["name"]) and _is_json_object(call.text)
+                if new:
+                    if piece["name"] not in offered:
+                        logger.error("The language model called %r, which is not one of its tools", piece["name"])
                         raise LLMError("The language model wrote an invalid tool call.")
                     used = {message.call_id for message in self._messages}
                     call_id = piece["id"] if piece["id"] and piece["id"] not in used else new_id("call")
-                    call = _Message(new_id("item"), "call", "", call_id, piece["name"])
+                    call = _Message(new_id("item"), "call", "", call_id, piece["name"], response_id)
                     calls[piece["index"]] = (piece["id"], call)
                     await add(call)
                 if piece["arguments"]:
