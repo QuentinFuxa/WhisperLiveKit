@@ -220,6 +220,8 @@ class MlxAudioProfile:
     # Imported before the weights load, when the family ships as a module of its
     # own that an older mlx-audio does not have.
     required_module: str = ""
+    # ``generate`` refuses a NumPy array.
+    takes_mlx_audio: bool = False
 
     def capabilities(self) -> AsrCapabilities:
         """What this family declares to the config, the display and the stats."""
@@ -276,6 +278,7 @@ PARAKEET_PROFILE = MlxAudioProfile(
     timestamp_source=TIMESTAMP_ENCODER_FRAME,
     emits_provisionals=True,
     generate_kwargs=_plain_generate_kwargs,
+    takes_mlx_audio=True,
 )
 
 GENERIC_PROFILE = MlxAudioProfile(
@@ -456,11 +459,13 @@ class MlxAudioASR:
         ).result()
 
     def _transcribe_on_model_thread(self, audio, language):
-        import mlx.core as mx
+        if self.profile.takes_mlx_audio:
+            import mlx.core as mx
 
+            audio = mx.array(audio)
         try:
             out = self.model.generate(
-                mx.array(audio), **self.profile.generate_kwargs(language)
+                audio, **self.profile.generate_kwargs(language)
             )
         except ValueError as exc:
             # The Viterbi word alignment has no feasible path for some windows —
