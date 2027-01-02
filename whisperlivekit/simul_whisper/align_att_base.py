@@ -2,9 +2,11 @@
 import logging
 from abc import ABC, abstractmethod
 from bisect import bisect_left
+from functools import lru_cache
 from itertools import accumulate
 
 from whisperlivekit.timed_objects import ASRToken
+from whisperlivekit.vocabulary import MAX_PHRASE_CHARS, PhraseTrie, piece_trie
 from whisperlivekit.whisper import DecodingOptions, tokenizer
 
 from .config import AlignAttConfig
@@ -15,6 +17,38 @@ DEC_PAD = 50257
 TOKEN_REACH_SECONDS = 0.5
 TOKEN_START_SHARE = 0.25
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=2)
+def _pieces(encoding):
+    """What each of Whisper's tokens writes, except the halves of a character."""
+    texts = {}
+    for token in range(encoding.eot_token if hasattr(encoding, "eot_token") else DEC_PAD - 1):
+        try:
+            texts[token] = encoding.decode_single_token_bytes(token).decode()
+        except (KeyError, UnicodeDecodeError):
+            pass
+    return piece_trie(texts)
+
+
+class _Favored:
+    """A list of phrases as bonuses on the tokens of the model."""
+
+    def __init__(self, phrases):
+        self._phrases, self._trie, self._kept = phrases, None, {}
+
+    def trie(self, encoding):
+        if self._trie is None:  # By the first token that needs it: a whole page takes a while.
+            self._trie = PhraseTrie(self._phrases, _pieces(encoding))
+        return self._trie
+
+    def bonuses(self, under_way, logits):
+        """Tokens and their bonuses. Most of the time no phrase is under way: kept on the GPU."""
+        if under_way not in self._kept:
+            bonuses = self._trie.bonuses(under_way)
+            self._kept[under_way] = (logits.new_tensor(list(bonuses), dtype=int),
+                                     logits.new_tensor(list(bonuses.values())))
+        return self._kept[under_way]
 
 
 class AttentionStats:
@@ -265,6 +299,7 @@ class AlignAttBase(ABC):
 
             logits = self._apply_token_suppression(logits)
             logits = self._apply_dry_penalty(logits, current_tokens)
+            logits = self._favor_phrases(logits, current_tokens)
             current_tokens, completed = self._update_tokens(
                 current_tokens, logits, sum_logprobs
             )
@@ -551,6 +586,28 @@ class AlignAttBase(ABC):
             self.state.pending_incomplete_tokens = []
             self.state.pending_incomplete_token_timestamps = []
             self.state.pending_retries = 0
+
+    # === Vocabulary ===
+
+    _favored = None
+
+    def set_vocabulary(self, phrases):
+        """Replace the phrases to expect, from the next token on. The cache stays as it is."""
+        self._favored = _Favored(phrases) if phrases else None
+
+    def _favor_phrases(self, logits, current_tokens):
+        """A bonus for the tokens that start or continue a phrase."""
+        favored = self._favored  # Another list can come while this one is used.
+        if favored is None:
+            return logits
+        trie = favored.trie(self.tokenizer.encoding)
+        for row, written in enumerate(current_tokens[:, -MAX_PHRASE_CHARS:].tolist()):
+            under_way = ()
+            for token in written:
+                under_way = trie.advance(under_way, token)
+            tokens, bonuses = favored.bonuses(under_way, logits)
+            logits[row] = logits[row].index_add(0, tokens, bonuses)
+        return logits
 
     # === Repetition penalty ===
 

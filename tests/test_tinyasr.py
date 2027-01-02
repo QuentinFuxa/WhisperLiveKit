@@ -156,7 +156,8 @@ def test_a_large_margin_waits_for_the_end_of_the_sentence(processor):
 
 def test_a_new_vocabulary_reaches_the_open_session_and_the_next_ones(processor):
     contexts = []
-    processor.asr.lib.tinyasr_session_set_context = lambda session, title, *rest: contexts.append(title)
+    processor.asr.lib.tinyasr_session_set_context = lambda session, likely, others, *rest: contexts.append(
+        (likely, others))
     processor.insert_audio_chunk(_speech(1), 1.0)
     processor.process_iter()
     assert contexts == []
@@ -165,11 +166,22 @@ def test_a_new_vocabulary_reaches_the_open_session_and_the_next_ones(processor):
     for end in (2.0, 3.0):
         processor.insert_audio_chunk(_speech(1), end)
         processor.process_iter()
-    assert contexts == [b"Tsunakawa Bank\nExport"]
+    assert contexts == [(None, b"Tsunakawa Bank\nExport")]
     processor.finish()
     processor.insert_audio_chunk(_speech(1), 4.0)
     processor.process_iter()
-    assert contexts == [b"Tsunakawa Bank\nExport"] * 2
+    assert contexts == [(None, b"Tsunakawa Bank\nExport")] * 2
+
+
+def test_the_open_sentence_chooses_the_phrases_that_go_first(processor):
+    contexts = []
+    script = _Script([_open("ask tunakawa bank")], [_open("ask Tsunakawa Bank")], [_open("ask Tsunakawa Bank to")],
+                     [_commit("ask Tsunakawa Bank to.")], [])
+    script.tinyasr_session_set_context = lambda session, likely, *rest: contexts.append(likely)
+    processor.set_vocabulary(["Tsunakawa Bank", "Export"])
+    _committed(processor, script)
+    # Kept while it is written right, or the next decode would lose it again.
+    assert contexts == [None, b"Tsunakawa Bank", None]
 
 
 class _Tongues:
