@@ -67,6 +67,11 @@ def bare(text):
     return "".join(filter(_spells, unicodedata.normalize("NFD", text.lower())))
 
 
+def signs_as_letters(text):
+    """The text with a letter in place of each vowel sign, which ``\\w`` does not match."""
+    return "".join("a" if _spells(char) and not char.isalnum() else char for char in text)
+
+
 # ---------------------------------------------------------------------------
 # Decoding
 # ---------------------------------------------------------------------------
@@ -278,4 +283,4 @@ class Vocabulary:
 def keeps_its_spelling(phrase):
     """Whether a phrase is written in a way speech does not tell: ``WhisperLiveKit``,
     ``README.md``, ``GIMP``. ``Settings`` or ``New York`` are not."""
-    return not re.fullmatch(r"[^\W\d_]?[^\W\d_A-Z]*(?: [^\W\d_]?[^\W\d_A-Z]*)*", phrase)
+    return not re.fullmatch(r"[^\W\d_]?[^\W\d_A-Z]*(?: [^\W\d_]?[^\W\d_A-Z]*)*", signs_as_letters(phrase))

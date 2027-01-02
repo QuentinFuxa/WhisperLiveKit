@@ -91,7 +91,7 @@ def test_vowel_signs_tell_words_apart_and_accents_do_not():
 
 def test_only_unusual_spellings_are_imposed():
     assert all(map(keeps_its_spelling, ("WhisperLiveKit", "README.md", "GIMP", "Q3 2026")))
-    assert not any(map(keeps_its_spelling, ("Settings", "New York", "save", "Élodie")))
+    assert not any(map(keeps_its_spelling, ("Settings", "New York", "save", "Élodie", "खेल", "บ้าน")))
 
 
 def test_a_backend_without_vocabulary_refuses_the_file_at_startup():
