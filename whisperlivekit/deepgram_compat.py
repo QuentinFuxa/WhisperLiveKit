@@ -17,7 +17,7 @@ import unicodedata
 import uuid
 from collections import Counter
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -29,6 +29,8 @@ from whisperlivekit.timed_objects import AudioStreamEvent, FrontData
 logger = logging.getLogger(__name__)
 
 _DEFAULT_ENDPOINTING_MS = 10
+# With --smart-turn, a pause this long ends a turn that does not sound finished.
+_SMART_TURN_MAX_PAUSE_MS = 1000
 _MIN_UTTERANCE_END_MS = 1000
 _MAX_UTTERANCE_END_MS = 5000
 _FINALIZE_TIMEOUT_S = 2.0
@@ -220,6 +222,8 @@ class _PauseState:
     end: Optional[float] = None
     transcription_ready: bool = False
     endpointed: bool = False
+    # The end-of-turn model heard a finished turn: no need to wait for the full pause.
+    turn_completed: bool = False
     resume_timestamp: Optional[float] = None
 
 
@@ -812,15 +816,10 @@ class DeepgramAdapter:
         return round(float(timestamp), 6)
 
     async def _evaluate_pause(self, pause: _PauseState) -> None:
-        endpointing_ms = self.options.endpointing_ms
-        if endpointing_ms is None or pause.endpointed or not pause.transcription_ready:
+        if pause.endpointed or not pause.transcription_ready:
             return
-        pause_end = pause.end if pause.end is not None else self._audio_time
-        endpoint_due = (
-            pause_end - pause.start + 1e-9 >= endpointing_ms / 1000.0
-        )
         if (
-            not endpoint_due
+            not self._pause_is_due(pause)
             or self._oldest_pending_pause() is not pause
             or self._latest_buffer.strip()
             or self._remaining_time_diarization > 0.0
@@ -837,6 +836,8 @@ class DeepgramAdapter:
     def _pause_is_due(self, pause: _PauseState) -> bool:
         if self.options.endpointing_ms is None:
             return False
+        if pause.turn_completed:
+            return True
         pause_end = pause.end if pause.end is not None else self._audio_time
         return (
             pause_end - pause.start + 1e-9
@@ -1061,6 +1062,10 @@ class DeepgramAdapter:
                 if pause is not None:
                     pause.transcription_ready = True
                     await self._complete_pause_if_ready(pause)
+            elif event.kind == "turn_completed":
+                pause = self._pauses.get(self._pause_key(event.timestamp))
+                if pause is not None:
+                    pause.turn_completed = True
             elif event.kind == "speech_started":
                 pause = None
                 if self._active_silence_start is not None:
@@ -1138,6 +1143,11 @@ async def handle_deepgram_websocket(
         logger.warning("Deepgram-compatible WebSocket rejected: %s", exc)
         return
 
+    smart_turn_max_pause = None
+    if getattr(transcription_engine, "smart_turn", None) and options.endpointing_ms is not None:
+        options = replace(options, endpointing_ms=_SMART_TURN_MAX_PAUSE_MS)
+        smart_turn_max_pause = _SMART_TURN_MAX_PAUSE_MS / 1000.0
+
     event_queue: asyncio.Queue[Any] = asyncio.Queue()
     try:
         audio_processor = AudioProcessor(
@@ -1147,6 +1157,7 @@ async def handle_deepgram_websocket(
             stream_event_queue=event_queue,
             pcm_input=options.pcm_input,
             context=options.context,
+            smart_turn_max_pause=smart_turn_max_pause,
         )
     except ValueError as exc:
         await _reject_connection(websocket, str(exc))

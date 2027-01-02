@@ -199,6 +199,9 @@ async with deepgram.listen.v1.connect(
 - `vad_events=true|false`: emit `SpeechStarted` on VAD speech transitions;
   defaults to `false`
 
+With `--smart-turn`, the [end-of-turn model](#end-of-turn-detection) replaces the
+`endpointing` duration; `endpointing=false` still disables pause endpoints.
+
 Numeric endpointing and `vad_events=true` require the server's VAC to be enabled.
 Endpointing uses submitted audio timestamps, not wall-clock time, and is
 independent from `--pause-segmentation-seconds`. A pause endpoint emits
@@ -297,8 +300,10 @@ transcription session. Authentication uses the WLK API token as
 - `audio.input.turn_detection`, `turn_detection`: `server_vad` (the default when
   the server's VAC is enabled) or `null`. `silence_duration_ms` (default 500) is
   the pause that ends a turn; `threshold` and `prefix_padding_ms` are reported
-  back but WLK's VAC decides speech. `semantic_vad` is accepted and behaves like
-  `server_vad` with a 500 ms pause. Turn detection requires the VAC
+  back but WLK's VAC decides speech. `semantic_vad` uses the
+  [end-of-turn model](#end-of-turn-detection) when the server runs with
+  `--smart-turn`, and otherwise behaves like `server_vad` with a 500 ms pause.
+  Turn detection requires the VAC
 - `noise_reduction`, `include` and other fields are accepted and ignored;
   `session.updated` reports them as `null`
 
@@ -362,6 +367,39 @@ streaming models; clients should key deltas by `item_id`.
   already delivered; the cleared item is never committed or completed
 - The session closes after `--session-idle-timeout` seconds without a client
   event, with an `error` event (`session_idle_timeout`) and close code 1001
+
+---
+
+## End-of-Turn Detection
+
+A fixed silence cuts people who pause to think, or makes everyone wait. With
+`--smart-turn`, [Smart Turn v3.2](https://huggingface.co/pipecat-ai/smart-turn-v3)
+listens to the last 8 seconds of the turn once the VAC has heard 200 ms of pause:
+
+- the turn sounds finished: it ends right away, once its words are transcribed;
+- it does not: it stays open until the pause lasts 1 second.
+
+The model is an 8 MB download, covers 23 languages and runs on CPU once per
+pause. It applies to `/v1/listen` sessions with endpointing enabled, and to
+`/v1/realtime` sessions that ask for `semantic_vad`. There, `eagerness` sets the
+longest pause: `high` 0.8 s, `medium` or `auto` 1 s, `low` 2 s. These are shorter
+than OpenAI's.
+
+Pauses are measured on the audio received, so clients must keep sending audio
+while nobody speaks. A `/v1/listen` stream that closes during an open pause
+delivers its last words with `speech_final=false`.
+
+Measured on recordings of real phone requests
+([MInDS-14](https://huggingface.co/datasets/PolyAI/minds14)) that were not used
+to choose the settings. "Cut" counts the pauses after which the caller went on
+but the turn had already ended; some of them follow a complete sentence. "Wait"
+is the mean pause, as the VAC measures it, before the last turn ends, without
+transcription time.
+
+| | 500 ms silence | `--smart-turn` |
+|---|---|---|
+| English, 313 calls | 140 cuts, 0.50 s wait | 70 cuts, 0.60 s wait |
+| French, 289 calls | 133 cuts, 0.50 s wait | 132 cuts, 0.43 s wait |
 
 ---
 

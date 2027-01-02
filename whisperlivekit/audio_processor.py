@@ -29,6 +29,7 @@ from whisperlivekit.processing_queue import (
     get_all_from_queue,
 )
 from whisperlivekit.silero_vad_iterator import FixedVADIterator, OnnxWrapper
+from whisperlivekit.smart_turn import TurnDetector
 from whisperlivekit.timed_objects import (
     ASRToken,
     AudioStreamEvent,
@@ -113,6 +114,8 @@ class AudioProcessor:
     # Whether every output line carries its words and their times.
     include_words: bool = False
 
+    turn_detector: Optional[TurnDetector] = None
+
     def __init__(self, **kwargs: Any) -> None:
         """Initialize the audio processor with configuration, models, and state."""
         # Extract per-session options before passing to TranscriptionEngine
@@ -123,6 +126,9 @@ class AudioProcessor:
             asyncio.Queue() if self.stream_event_queue is not None else None
         )
         session_pcm_input = kwargs.pop('pcm_input', None)
+        # Longest pause inside a turn, in seconds, for a session that wants the
+        # engine's end-of-turn model to close turns; None leaves it unused.
+        smart_turn_max_pause = kwargs.pop('smart_turn_max_pause', None)
         # Output mode of the session: "full" resends the whole transcript on
         # every update, so history must never be pruned away (issue #372);
         # "diff" clients keep their own copy and allow bounded server memory.
@@ -188,6 +194,8 @@ class AudioProcessor:
 
         if self.args.vac:
             self.vac = FixedVADIterator(OnnxWrapper(session=models.vac_session))
+        if smart_turn_max_pause is not None:
+            self.turn_detector = TurnDetector(models.smart_turn, smart_turn_max_pause)
         self.audio_input = AudioInput(
             pcm_input=self.is_pcm_input, sample_rate=self.sample_rate, channels=self.channels,
             chunk_bytes=self.bytes_per_sec, max_chunk_bytes=self.max_bytes_per_sec,
@@ -1311,6 +1319,10 @@ class AudioProcessor:
     async def handle_pcm_data(self) -> None:
         await self.audio_input.drain()
 
+    async def _detect_turn_end(self, until_sample: int) -> None:
+        if await self.turn_detector.turn_completed(until_sample) and self.current_silence:
+            await self._emit_stream_event("turn_completed", self.current_silence.start)
+
     async def _process_pcm_array(self, pcm_array: np.ndarray) -> None:
         """Apply VAC segmentation to one PCM array and advance stream time."""
         if pcm_array is None or pcm_array.size == 0:
@@ -1331,6 +1343,8 @@ class AudioProcessor:
         vad_events = []
         if self.args.vac:
             vad_events = self.vac(pcm_array) or []
+        if self.turn_detector:
+            self.turn_detector.append(pcm_array)
 
         # Iterate over events in chronological order and segment the PCM chunk:
         #   [last_offset, end_offset]   -> active audio (tail of speech)
@@ -1347,6 +1361,9 @@ class AudioProcessor:
                 # ensuring all active audio in the current chunk is captured.
                 start_sample_eff = max(chunk_sample_start, min(chunk_sample_end, start_sample))
                 start_offset = start_sample_eff - chunk_sample_start
+                if self.turn_detector:
+                    await self._detect_turn_end(start_sample_eff)
+                    self.turn_detector.speech_started(start_sample_eff)
                 await self._end_silence(
                     at_sample=start_sample_eff,
                     speech_resumed=True,
@@ -1364,10 +1381,14 @@ class AudioProcessor:
                 if end_offset > last_offset:
                     await self._enqueue_active_audio(pcm_array[last_offset:end_offset])
                 await self._begin_silence(at_sample=end_sample_eff)
+                if self.turn_detector:
+                    self.turn_detector.speech_stopped(end_sample_eff)
                 last_offset = end_offset
 
         if not self.current_silence and last_offset < num_samples:
             await self._enqueue_active_audio(pcm_array[last_offset:])
+        if self.turn_detector:
+            await self._detect_turn_end(chunk_sample_end)
 
         self.total_pcm_samples = chunk_sample_end
         await self._emit_stream_event(

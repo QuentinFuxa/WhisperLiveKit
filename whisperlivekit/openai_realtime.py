@@ -53,6 +53,8 @@ _GA_FORMAT_OBJECTS = {
     "g711_ulaw": {"type": "audio/pcmu"},
     "g711_alaw": {"type": "audio/pcma"},
 }
+# With --smart-turn, the pause that ends a turn that does not sound finished.
+_EAGERNESS_MAX_PAUSE_MS = {"low": 2000, "medium": 1000, "auto": 1000, "high": 800}
 _TRANSCRIPTION_FIELDS = ("model", "language", "languages", "prompt", "keywords", "delay")
 _BYTES_PER_SECOND = 16000 * 2
 _NOT_AN_ITEM_START = " \t\n.,;:!?…。，、！？"
@@ -87,11 +89,21 @@ class _Settings:
     audio_format: str = "pcm16"
     transcription: dict = field(default_factory=dict)
     turn_detection: Optional[dict] = None
+    smart_turn: bool = False
+
+    @property
+    def smart_turn_max_pause(self) -> Optional[float]:
+        """Seconds, or None when the session does not use the end-of-turn model."""
+        if not self.smart_turn or not self.turn_detection or self.turn_detection["type"] != "semantic_vad":
+            return None
+        return _EAGERNESS_MAX_PAUSE_MS[self.turn_detection.get("eagerness", "auto")] / 1000.0
 
     @property
     def endpointing_ms(self) -> Optional[int]:
         if self.turn_detection is None:
             return None
+        if self.smart_turn_max_pause is not None:
+            return int(self.smart_turn_max_pause * 1000)
         return self.turn_detection.get("silence_duration_ms") or _DEFAULT_SILENCE_MS
 
     def session_language(self, *, keep_region: bool) -> Optional[str]:
@@ -136,6 +148,13 @@ def _parse_turn_detection(value: Any, param: str) -> Optional[dict]:
     kind = value.get("type") or "server_vad"
     if kind not in {"server_vad", "semantic_vad"}:
         raise _ClientError("turn_detection.type must be server_vad or semantic_vad.", param=f"{param}.type")
+    eagerness = value.get("eagerness")
+    if kind == "semantic_vad" and eagerness is not None and not (
+        isinstance(eagerness, str) and eagerness in _EAGERNESS_MAX_PAUSE_MS
+    ):
+        raise _ClientError(
+            "turn_detection.eagerness must be low, medium, high or auto.", param=f"{param}.eagerness"
+        )
     parsed = dict(_SERVER_VAD_DEFAULTS) if kind == "server_vad" else {}
     parsed.update({key: item for key, item in value.items() if item is not None})
     parsed["type"] = kind
@@ -372,7 +391,10 @@ class _RealtimeSession:
         self.beta = "realtime=v1" in (websocket.headers.get("openai-beta") or "").lower()
         self.vllm = False
         self.session_id = _new_id("sess")
-        self.settings = _Settings(turn_detection=dict(_SERVER_VAD_DEFAULTS) if self.vac else None)
+        self.settings = _Settings(
+            turn_detection=dict(_SERVER_VAD_DEFAULTS) if self.vac else None,
+            smart_turn=getattr(transcription_engine, "smart_turn", None) is not None,
+        )
         self.processor: Any = None
         self.adapter: Optional[RealtimeTranscriptAdapter] = None
         self.convert: Optional[Callable[[bytes], bytes]] = None
@@ -467,12 +489,14 @@ class _RealtimeSession:
                 settings.session_language(keep_region=self._keep_region()),
                 settings.context,
                 settings.endpointing_ms,
+                settings.smart_turn_max_pause,
             )
             current = (
                 self.settings.audio_format,
                 self.settings.session_language(keep_region=self._keep_region()),
                 self.settings.context,
                 self.settings.endpointing_ms,
+                self.settings.smart_turn_max_pause,
             )
             if effective != current:
                 raise _ClientError(
@@ -498,6 +522,7 @@ class _RealtimeSession:
                 stream_event_queue=self.event_queue,
                 pcm_input=True,
                 context=settings.context,
+                smart_turn_max_pause=settings.smart_turn_max_pause,
             )
         except ValueError as exc:
             raise _ClientError(str(exc), param="transcription") from exc
@@ -561,12 +586,14 @@ class _RealtimeSession:
     async def update_vllm_session(self, event: dict) -> None:
         if not self.vllm and self.adapter is None:
             # These clients send 16 kHz audio even after a refused update.
-            self.settings = _Settings(audio_format="pcm16_16k")
+            self.settings = _Settings(audio_format="pcm16_16k", smart_turn=self.settings.smart_turn)
         self.vllm = True
         transcription = _parse_transcription(
             {name: event.get(name) for name in ("model", "language", "prompt")}, "session"
         )
-        await self._apply(_Settings(audio_format="pcm16_16k", transcription=transcription))
+        await self._apply(replace(
+            self.settings, audio_format="pcm16_16k", transcription=transcription, turn_detection=None
+        ))
 
     async def _start(self) -> None:
         if self.adapter is not None:
