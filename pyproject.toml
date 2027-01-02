@@ -115,9 +115,12 @@ cu129 = [
 # and it requires Python 3.12. On Python 3.11 the NeMo extras install no NeMo.
 # NeMo 3.1.0 pins lhotse==2.0.0a6; naming that pre-release here lets uv releases
 # older than 0.13 accept it.
+# It also decorates functions with torch.jit.script, which Torch 2.16 removed:
+# without the cap, a fresh pip install fails on `import nemo.collections.asr`.
 diarization-sortformer = [
     "nemo-toolkit[asr]>=3.1,<4; python_version >= '3.12'",
     "lhotse>=2.0.0a6; python_version >= '3.12'",
+    "torch<2.16; python_version >= '3.12'",
     "onnx>=1.22.0",
 ]
 # Same mlx-audio range as nemotron-mlx-asr so both extras install together.
@@ -127,6 +130,7 @@ diarization-mlx-sortformer = [
 canary = [
     "nemo-toolkit[asr]>=3.1,<4; python_version >= '3.12'",
     "lhotse>=2.0.0a6; python_version >= '3.12'",
+    "torch<2.16; python_version >= '3.12'",
     "kaldialign>=0.12.0",
     "onnx>=1.22.0",
 ]
