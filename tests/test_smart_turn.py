@@ -1,6 +1,7 @@
 """End-of-turn detection, from the audio to the closed turn."""
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -8,7 +9,13 @@ import soundfile as sf
 
 from whisperlivekit import AudioProcessor, TranscriptionEngine
 from whisperlivekit.deepgram_compat import DeepgramOptions
-from whisperlivekit.openai_realtime import RealtimeTranscriptAdapter, _ClientError, _parse_turn_detection, _Settings
+from whisperlivekit.openai_realtime import (
+    RealtimeTranscriptAdapter,
+    _ClientError,
+    _parse_turn_detection,
+    _RealtimeSession,
+    _Settings,
+)
 from whisperlivekit.smart_turn import WINDOW_SAMPLES, TurnDetector
 from whisperlivekit.timed_objects import ASRToken, AudioStreamEvent, FrontData, Segment
 
@@ -124,6 +131,19 @@ def test_only_semantic_vad_uses_the_model_and_eagerness_sets_its_longest_pause()
     assert pauses({"type": "server_vad", "silence_duration_ms": 300}) == (None, 300)
     with pytest.raises(_ClientError):
         pauses({"type": "semantic_vad", "eagerness": "extreme"})
+    with pytest.raises(_ClientError):
+        pauses({"type": "semantic_vad", "eagerness": ["low"]})
+
+
+@pytest.mark.asyncio
+async def test_switching_detection_at_the_same_pause_length_is_refused_once_audio_flows():
+    engine = SimpleNamespace(smart_turn=object())
+    session = _RealtimeSession(SimpleNamespace(headers={}), engine, SimpleNamespace(vac=True))
+    session.adapter = object()
+    session.settings = _Settings(turn_detection={"type": "semantic_vad"}, smart_turn=True)
+    fixed = {"type": "server_vad", "silence_duration_ms": 1000}
+    with pytest.raises(_ClientError, match="cannot change"):
+        await session._apply(_Settings(turn_detection=fixed, smart_turn=True))
 
 
 def test_smart_turn_needs_the_vac():

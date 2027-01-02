@@ -374,7 +374,7 @@ streaming models; clients should key deltas by `item_id`.
 
 A fixed silence cuts people who pause to think, or makes everyone wait. With
 `--smart-turn`, [Smart Turn v3.2](https://huggingface.co/pipecat-ai/smart-turn-v3)
-listens to the last 8 seconds of the turn 200 ms into each pause:
+listens to the last 8 seconds of the turn once the VAC has heard 200 ms of pause:
 
 - the turn sounds finished: it ends right away, once its words are transcribed;
 - it does not: it stays open until the pause lasts 1 second.
@@ -385,11 +385,16 @@ pause. It applies to `/v1/listen` sessions with endpointing enabled, and to
 longest pause: `high` 0.8 s, `medium` or `auto` 1 s, `low` 2 s. These are shorter
 than OpenAI's.
 
+Pauses are measured on the audio received, so clients must keep sending audio
+while nobody speaks. A `/v1/listen` stream that closes during an open pause
+delivers its last words with `speech_final=false`.
+
 Measured on recordings of real phone requests
 ([MInDS-14](https://huggingface.co/datasets/PolyAI/minds14)) that were not used
 to choose the settings. "Cut" counts the pauses after which the caller went on
 but the turn had already ended; some of them follow a complete sentence. "Wait"
-is the mean silence before the last turn ends, without transcription time.
+is the mean pause, as the VAC measures it, before the last turn ends, without
+transcription time.
 
 | | 500 ms silence | `--smart-turn` |
 |---|---|---|

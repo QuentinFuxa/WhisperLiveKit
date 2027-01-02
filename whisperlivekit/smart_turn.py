@@ -6,6 +6,7 @@ CPU, once per pause.
 """
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import numpy as np
@@ -20,6 +21,10 @@ LEAD_IN_SAMPLES = SAMPLE_RATE // 5
 # On real phone requests, 0.5 ends more turns too early than a plain 500 ms silence does
 # in French. With this threshold, a pause of about one second is enough for the others.
 THRESHOLD = 0.95
+
+# Not asyncio's default threads: under load, transcription keeps those busy, and the
+# session would wait for one before it reads more audio.
+_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="smart-turn")
 
 MODEL_REPO = "pipecat-ai/smart-turn-v3"
 MODEL_FILE = "smart-turn-v3.2-cpu.onnx"
@@ -100,7 +105,9 @@ class TurnDetector:
         offset = self._end - len(self._audio)
         audio = self._audio[max(0, self._turn_start - offset):end - offset]
         try:
-            self._complete = await asyncio.to_thread(self.model.is_complete, audio)
+            self._complete = await asyncio.get_running_loop().run_in_executor(
+                _EXECUTOR, self.model.is_complete, audio
+            )
         except Exception:
             # The pause then ends the turn by its length.
             logger.exception("End-of-turn detection failed")

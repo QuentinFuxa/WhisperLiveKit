@@ -148,7 +148,10 @@ def _parse_turn_detection(value: Any, param: str) -> Optional[dict]:
     kind = value.get("type") or "server_vad"
     if kind not in {"server_vad", "semantic_vad"}:
         raise _ClientError("turn_detection.type must be server_vad or semantic_vad.", param=f"{param}.type")
-    if kind == "semantic_vad" and (value.get("eagerness") or "auto") not in _EAGERNESS_MAX_PAUSE_MS:
+    eagerness = value.get("eagerness")
+    if kind == "semantic_vad" and eagerness is not None and not (
+        isinstance(eagerness, str) and eagerness in _EAGERNESS_MAX_PAUSE_MS
+    ):
         raise _ClientError(
             "turn_detection.eagerness must be low, medium, high or auto.", param=f"{param}.eagerness"
         )
@@ -486,12 +489,14 @@ class _RealtimeSession:
                 settings.session_language(keep_region=self._keep_region()),
                 settings.context,
                 settings.endpointing_ms,
+                settings.smart_turn_max_pause,
             )
             current = (
                 self.settings.audio_format,
                 self.settings.session_language(keep_region=self._keep_region()),
                 self.settings.context,
                 self.settings.endpointing_ms,
+                self.settings.smart_turn_max_pause,
             )
             if effective != current:
                 raise _ClientError(
