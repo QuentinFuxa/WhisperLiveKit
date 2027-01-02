@@ -803,6 +803,11 @@ def cmd_pull(spec: str):
 
     print(f"\n  Pulling model: {spec}\n")
 
+    # SimulStreaming uses faster-whisper for the encoder and Whisper for the decoder.
+    size = spec.partition(":")[2] or spec
+    if size in WHISPER_SIZES and any(backend == "faster-whisper" for backend, _, _ in targets):
+        targets.extend(_resolve_pull_target(f"whisper:{size}"))
+
     for backend_id, repo_id, label in targets:
         try:
             if backend_id == "whisper":
