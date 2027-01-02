@@ -4,7 +4,11 @@
     <img width="330" alt="WLK" src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/docs/images/logo.svg" />
   </picture>
 </p>
-<p align="center"><b>WLK: Ultra-low-latency, self-hosted speech-to-text pipeline</b></p>
+<p align="center"><b>The local speech engine for live apps and agents</b></p>
+<p align="center">
+Words appear while people are still talking, with who said them and a translation if you want one.<br>
+Everything runs on your machine, behind the APIs your code already speaks.
+</p>
 
 
 <p align="center">
@@ -30,104 +34,132 @@
 <a href="https://trendshift.io/repositories/14685?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-14685" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/14685" alt="QuentinFuxa%2FWhisperLiveKit | Trendshift" width="250" height="55"/></a>
 </p>
 
-### Powered by Leading Research:
-
-- Simul-[Whisper](https://arxiv.org/pdf/2406.10052)/[Streaming](https://arxiv.org/abs/2506.17077) (SOTA 2025) - Ultra-low latency transcription using [AlignAtt policy](https://arxiv.org/pdf/2305.11408). 
-- [NLLW](https://github.com/QuentinFuxa/NoLanguageLeftWaiting) (2025), based on [distilled](https://huggingface.co/entai2965/nllb-200-distilled-600M-ctranslate2) [NLLB](https://arxiv.org/abs/2207.04672) (2022, 2024) - Simulatenous translation from & to 200 languages.
-- [WhisperStreaming](https://github.com/ufal/whisper_streaming) (SOTA 2023) - Low latency transcription using [LocalAgreement policy](https://www.isca-archive.org/interspeech_2020/liu20s_interspeech.pdf)
-- [Streaming Sortformer](https://arxiv.org/abs/2507.18446) (SOTA 2025) - Advanced real-time speaker diarization
-- [Qwen3-ASR-causal](https://github.com/QuentinFuxa/Qwen3-ASR-causal) (2026) - Causal streaming audio encoder for Qwen3-ASR: each audio block is encoded exactly once, constant compute per audio second, append-only transcripts.
-- [AlignAtt4LLM](https://github.com/QuentinFuxa/Alignatt4LLM) ([IWSLT 2026](https://arxiv.org/abs/2606.03967)) - Simultaneous translation with decoder-only LLMs: attention-gated commits, append-only output.
-
-
-> **Why not just run a simple Whisper model on every audio batch?** Whisper is designed for complete utterances, not real-time chunks. Processing small segments loses context, cuts off words mid-syllable, and produces poor transcription. WhisperLiveKit uses state-of-the-art simultaneous speech research for intelligent buffering and incremental processing.
-
-
-### Architecture
-
-<img alt="Architecture" src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/architecture.png" />
-
-*The backend supports multiple concurrent users. Voice Activity Detection reduces overhead when no voice is detected.*
-
-### Installation & Quick Start
+## Quick start
 
 ```bash
 pip install whisperlivekit
-```
-
-#### Quick Start
-
-```bash
-
-# Start the server — open http://localhost:8000 and start talking
 wlk --model base --language en
-
-
-# Auto-pull model and start server
-wlk run whisper:tiny
-
-# Transcribe a file (no server needed)
-wlk transcribe meeting.wav
-
-# Generate subtitles
-wlk transcribe --format srt podcast.mp3 -o podcast.srt
-
-# Manage models
-wlk models                             # See what's installed
-wlk pull large-v3                      # Download a model
-wlk rm large-v3                        # Delete a model
-
-# Benchmark speed and accuracy
-wlk bench
 ```
 
-#### API Compatibility
+Open http://localhost:8000, click the red button and talk. The first start downloads the
+model (about 300 MB). There is no API key, and the audio stays on your machine.
 
-WhisperLiveKit exposes compatibility-oriented subsets of popular APIs:
+The page needs ffmpeg (`brew install ffmpeg` or `sudo apt install ffmpeg`). To do without it,
+add `--pcm-input`.
 
-```bash
-# OpenAI-compatible REST API
-curl http://localhost:8000/v1/audio/transcriptions -F file=@audio.wav
+Then, depending on what you need:
 
-# Works with the OpenAI Python SDK
+| To | Run |
+|---|---|
+| Get fewer errors than Whisper base without a GPU, in 25 European languages | `wlk --backend nemotron-onnx --language en` ¹ |
+| Use the GPU of a Mac | `pip install "whisperlivekit[mlx-whisper]"`<br>`wlk --model base --language en` picks it by itself |
+| Translate as people speak | `pip install "whisperlivekit[translation]"`<br>`wlk --model base --language en --target-language fr` |
+| Tell speakers apart | `pip install "whisperlivekit[diarization-sortformer]" "torch<2.16"` (Python 3.12 or 3.13)<br>`wlk --model base --language en --diarization` |
+| Talk in the terminal, without a browser | `pip install "whisperlivekit[listen]"`<br>`wlk listen --model base --language en` |
+| Transcribe a file, or write its subtitles | `wlk transcribe meeting.wav`<br>`wlk transcribe --format srt podcast.mp3 -o podcast.srt` |
+
+¹ Nemotron Unified and the live vocabulary below are newer than the version on PyPI. Until the
+next release, install them with
+`pip install "whisperlivekit @ git+https://github.com/QuentinFuxa/WhisperLiveKit"`.
+
+`wlk models` lists the models, and `wlk check` verifies the installation. If something does not
+work, see the [troubleshooting guide](docs/troubleshooting.md).
+
+## Connect your app
+
+Code written for a hosted speech API works by changing its address:
+
+```python
+from openai import OpenAI
+
 client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
-
-# Deepgram-compatible WebSocket, also used by Pipecat and LiveKit Agents
-# See docs/API.md for supported options and docs/integrations.md for agents
-
-# OpenAI Realtime transcription sessions (GA, beta and vLLM clients)
-ws://localhost:8000/v1/realtime
-
-# Wyoming speech-to-text for Home Assistant: wlk --wyoming-uri tcp://127.0.0.1:10300
-
-# Native WebSocket for real-time streaming
-ws://localhost:8000/asr
+with open("meeting.wav", "rb") as audio:
+    print(client.audio.transcriptions.create(model="whisper-1", file=audio).text)
 ```
 
-Per-session WebSocket query parameters:
+| You have | Point it to |
+|---|---|
+| An OpenAI client, for files | `http://localhost:8000/v1` |
+| An OpenAI Realtime client, for live transcription | `ws://localhost:8000/v1/realtime` |
+| A voice agent built with [Pipecat](docs/integrations.md#pipecat) or [LiveKit Agents](docs/integrations.md#livekit-agents), or any Deepgram client | `ws://localhost:8000/v1/listen` |
+| Claude Desktop, Claude Code, Cursor or another MCP client | [`wlk mcp`](docs/integrations.md#mcp-server-for-llm-agents) |
+| Home Assistant | [`wlk --wyoming-uri tcp://127.0.0.1:10300`](docs/integrations.md#home-assistant-wyoming) |
+| A browser tab to transcribe | The [Chrome extension](chrome-extension/README.md) |
+| Your own client | `ws://localhost:8000/asr`, the [native WebSocket](docs/API.md#websocket-streaming-api) |
 
-| param | example | effect |
+These are subsets of the OpenAI and Deepgram APIs: [docs/API.md](docs/API.md) says what is
+supported. There is also a native [macOS app](macos/WhisperLiveKitMac).
+
+One server handles several people at once, each with their own settings, given in the address of
+the native WebSocket:
+
+| Parameter | Example | Effect |
 |---|---|---|
-| `language` | `?language=fr` | transcription language for this session (one shared engine serves mixed-language sessions) |
-| `target_language` | `?target_language=de` | translation target for this session (server must run with `--target-language`) |
-| `context` | `?context=WhisperLiveKit%2C+Qwen3-ASR` | terminology, names, or phrase-list text used to condition this session; supported by Whisper-family and SimulStreaming backends |
-| `mode` | `?mode=diff` | incremental snapshot/diff protocol instead of resending the full state (experimental, for integrators building their own client, see `diff_protocol.py`); the bundled web UI uses `full` |
-| `token` | `?token=...` | API token when the server runs with `--api-token` (also accepted as an `Authorization: Bearer` header) |
+| `language` | `?language=fr` | Language spoken in this session |
+| `target_language` | `?target_language=de` | Language to translate to (the server must run with `--target-language`) |
+| `context` | `?context=WhisperLiveKit%2C+Qwen3-ASR` | Names and terms that condition the decoder for the whole session (Whisper models) |
+| `mode` | `?mode=diff` | Send only what changed instead of the full state (experimental) |
+| `token` | `?token=...` | API token, when the server runs with `--api-token` (an `Authorization: Bearer` header works too) |
 
-See [docs/API.md](docs/API.md) for the complete API reference, and
-[docs/integrations.md](docs/integrations.md) to use WhisperLiveKit as the
-speech-to-text stage of a Pipecat or LiveKit Agents voice agent.
-`wlk mcp` gives LLM agents (Claude Desktop, Claude Code, Cursor) local speech-to-text tools over MCP, see [docs/integrations.md](docs/integrations.md#mcp-server-for-llm-agents).
-For a native SwiftUI macOS client, see [macos/WhisperLiveKitMac](macos/WhisperLiveKitMac).
+## Tell it what people may say
 
-> - See [here](whisperlivekit/whisper/tokenizer.py) for the list of all available languages.
-> - Check the [troubleshooting guide](docs/troubleshooting.md) for step-by-step fixes collected from recent GPU setup/env issues.
-> - For HTTPS requirements, see the **Parameters** section for SSL configuration options.
+A speech model misspells the words that matter most: the names of people, products and files. Your
+app often knows them. It can send them on the native WebSocket at any moment, and replace them as the
+conversation moves on:
 
+```json
+{"type": "vocabulary", "phrases": ["Irina Axenova", "REDengine", "BraunAbility"]}
+```
 
+Three sentences from earnings calls, heard by Nemotron Unified without and with the names of the call:
 
+| Without | With |
+|---|---|
+| ...the conference over to Irena Axanova | ...the conference over to **Irina Axenova** |
+| ...a whole new version of the red engine | ...a whole new version of the **REDengine** |
+| Brownability | **BraunAbility** |
 
-#### Optional Dependencies
+It does not catch every name. On 772 clips of such calls, the share of names recognized goes from
+47% to 72%. Send up to 2000 phrases, in any order: contacts, a product catalog, file names, the
+labels of a page. A new list does not encode any audio again, so it can change at every screen.
+It works with Whisper, Nemotron and TinyASR.
+[How it works, and all the measurements](docs/API.md#live-vocabulary).
+
+## Choose a model
+
+| Model | Runs on | Languages | Live vocabulary | Start it with |
+|---|---|---|---|---|
+| Whisper (default) | CPU, NVIDIA, Apple Silicon | 99 | Yes | `--model small` |
+| [Nemotron Unified](docs/backends.md#nemotron-unified) | Any CPU, Apple Silicon | 25, European | Yes | `--backend nemotron-onnx` |
+| [Parakeet TDT v3](docs/backends.md#mlx-audio-through-mlx) | Apple Silicon | 25, European | No | `--backend mlx-audio-asr --asr-model mlx-community/parakeet-tdt-0.6b-v3` |
+| [Qwen3-ASR](docs/backends.md#qwen3-asr-streaming-hf-transformers) | NVIDIA, Apple Silicon, CPU | 30 | No | `--backend qwen3-streaming` |
+| [Voxtral Mini 4B](docs/backends.md#voxtral-backend) | NVIDIA, Apple Silicon | 13 | No | `--backend voxtral` or `voxtral-mlx` |
+| [Cohere Transcribe 2](docs/backends.md#cohere-transcribe-2) | NVIDIA, Apple Silicon, CPU | 14 | No | `--backend cohere` |
+| [Canary 1B v2](docs/backends.md#canary-backend) | NVIDIA, CPU (slow) | 25, European | No | `--backend canary` |
+| [SenseVoiceSmall](docs/backends.md#funasr--sensevoicesmall) | NVIDIA, CPU | Chinese, Cantonese, English, Japanese, Korean | No | `--backend funasr` |
+| [TinyASR](docs/backends.md#tinyasr-experimental) (experimental) | CPU, 40 MB per language group | See its page | Yes | `--backend tinyasr` |
+
+Every model except Whisper and `nemotron-onnx` needs an [optional dependency](#optional-dependencies) or a
+build step, given on its page. [benchmarks/RESULTS.md](benchmarks/RESULTS.md) compares the errors and the
+delays of Whisper, Nemotron, TinyASR, Qwen3-ASR and Voxtral on an Apple M5.
+
+## How it works
+
+Whisper was made for complete recordings. Run on each small piece of a live stream, it loses the
+context, cuts words in half and rewrites what it just said. WLK adds what a live stream needs around
+the model: it detects speech and pauses, decides when a word is certain enough to be shown for good,
+and keeps one shared model for all the sessions.
+
+<img alt="Architecture" src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/architecture.png" />
+
+It builds on published research:
+
+- **When to write a word:** [AlignAtt](https://arxiv.org/pdf/2305.11408) with [Simul-Whisper](https://arxiv.org/pdf/2406.10052) and [SimulStreaming](https://arxiv.org/abs/2506.17077), or [LocalAgreement](https://www.isca-archive.org/interspeech_2020/liu20s_interspeech.pdf) with [WhisperStreaming](https://github.com/ufal/whisper_streaming).
+- **Who is speaking:** [Streaming Sortformer](https://arxiv.org/abs/2507.18446).
+- **Translation while people speak:** [NLLW](https://github.com/QuentinFuxa/NoLanguageLeftWaiting), from and to 200 languages, based on [NLLB](https://arxiv.org/abs/2207.04672), and [AlignAtt4LLM](https://github.com/QuentinFuxa/Alignatt4LLM) ([IWSLT 2026](https://arxiv.org/abs/2606.03967)) for translation with an LLM.
+- **Encoding each block of audio once:** [Qwen3-ASR-causal](https://github.com/QuentinFuxa/Qwen3-ASR-causal), our streaming encoder for Qwen3-ASR.
+
+## Optional dependencies
 
 | Feature | `uv sync` | `pip install -e` |
 |-----------|-------------|-------------|
@@ -187,232 +219,58 @@ Go to `chrome-extension` for instructions.
 </p>
 
 
-### Voxtral Backend
+## Use it from Python
 
-WhisperLiveKit supports [Voxtral Mini](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602),
-a 4B-parameter speech model from Mistral AI that natively handles 100+ languages with automatic
-language detection. Whisper also supports auto-detection (`--language auto`), but Voxtral's per-chunk
-detection is more reliable and does not bias towards English.
-
-```bash
-# Apple Silicon (native MLX, recommended)
-pip install -e ".[voxtral-mlx]"
-wlk --backend voxtral-mlx
-
-# Linux/GPU (HuggingFace transformers)
-pip install transformers torch
-wlk --backend voxtral
-```
-
-Voxtral uses its own streaming policy and does not use LocalAgreement or SimulStreaming.
-See [benchmarks/README.md](benchmarks/README.md) for how to measure it on your hardware.
-
-### Cohere Transcribe 2
-
-Run the 2B model locally with the web interface, or transcribe a file with the 450M Nano model:
-
-```bash
-pip install -e ".[cohere]"
-wlk run cohere --language pl --pcm-input
-wlk transcribe --backend cohere --model nano --language pl recording.wav
-```
-
-Both models provide word timestamps and support automatic language detection with
-`--language auto`. See [Cohere backend setup](docs/backends.md#cohere-transcribe-2).
-
-### FunASR / SenseVoiceSmall
-
-Install the optional backend and run
-[SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) through
-WLK's existing LocalAgreement and VAC/VAD pipeline:
-
-```bash
-pip install "whisperlivekit[funasr]"
-wlk --backend funasr --language auto
-```
-
-Use a verified local model snapshot without executing remote model code:
-
-```bash
-wlk --backend funasr --model_dir /path/to/SenseVoiceSmall --language yue
-```
-
-The initial integration supports SenseVoiceSmall transcription in Mandarin
-(`zh`), Cantonese (`yue`), English (`en`), Japanese (`ja`), Korean (`ko`), and
-automatic detection. FunASR uses LocalAgreement only; selecting it with the
-default policy switches that policy automatically. It does not support
-`--direct-english-translation`, and WLK remains responsible for voice activity
-control rather than enabling FunASR's internal VAD. This compatibility contract
-does not cover arbitrary FunASR models. SenseVoiceSmall is distributed under
-its [model license](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE).
-
-### Qwen3-ASR streaming (HF Transformers)
-
-`qwen3-streaming` runs Qwen3-ASR through plain HF Transformers with a
-bounded-recompute audio cache: the pretrained audio tower only re-encodes a
-local window (default 12 s) per update, cached audio embeddings are
-append-only, and text is committed with a stable-prefix rule. Works on CUDA,
-Apple Silicon (MPS) and CPU, no vLLM required.
-
-```bash
-pip install -e ".[qwen3-streaming]"
-wlk --backend qwen3-streaming --language en
-```
-
-Notes:
-- An explicit `--language` is required (automatic detection switches language
-  mid-stream on accented audio).
-- Word timestamps are interpolated estimates (~1 s precision): good enough
-  for lines and diarization alignment. Use `--backend qwen3-vllm`
-  (ForcedAligner) when exact word timing matters.
-- Decode pacing self-adjusts to the hardware; on GPUs slower than real time
-  the update cadence grows instead of lagging. Plan one realtime session per
-  GPU.
-- Defaults encode the validated operating point (12 s left context, ~15 s
-  segments); see `--help` for the `--qwen3-streaming-*` knobs.
-
-**Causal mode (minimum compute per chunk).** The windowed default re-encodes
-up to 12 s of audio on every update. The causal mode runs an append-only
-causal-KV encoder instead: each ~2 s audio block is encoded exactly once,
-memory is bounded (15 s window + sentence-boundary segment resets), and
-per-chunk compute is constant in stream length:
-
-```bash
-wlk --backend qwen3-streaming --language en \
-    --qwen3-streaming-audio-backend causal \
-    --qwen3-streaming-tower-checkpoint qfuxa/qwen3-asr-0.6b-streaming
-```
-
-The fine-tuned tower ([qfuxa/qwen3-asr-0.6b-streaming](https://huggingface.co/qfuxa/qwen3-asr-0.6b-streaming))
-downloads automatically. The Qwen runtime, tests, experiments, benchmarks and
-figures now live in [Qwen3-ASR-causal](https://github.com/QuentinFuxa/Qwen3-ASR-causal),
-which is consumed here through `third_party/qwen3-asr-causal`. WhisperLiveKit
-keeps only the backend wiring and CLI flags.
-
-Use causal mode for many concurrent streams, energy-constrained serving or
-unbounded session lengths; keep the windowed default for best accuracy. English
-only for now. Detailed WER/RTF results are in the Qwen3-ASR-causal repository.
-
-**Experimental vLLM Metal causal mode.** On Apple Silicon, `qwen3-vllm-metal`
-can also load the same causal tower and keep a rolling MLX decoder KV over the
-`[prompt + audio]` prefix. New audio blocks are encoded once, and the decoder
-replays only the new audio embeddings, prompt tail, and previous-hypothesis
-draft:
-
-```bash
-wlk --backend qwen3-vllm-metal --language en \
-    --qwen3-vllm-metal-audio-backend causal \
-    --qwen3-vllm-metal-tower-checkpoint qfuxa/qwen3-asr-0.6b-streaming
-```
-
-This path has passed local short-form smoke tests and is useful for comparing
-the Metal decoder path against the HF/MPS causal backend. It is still
-experimental; use `qwen3-streaming` causal for the validated production stack.
-
-**Experimental vLLM CUDA causal mode.** On NVIDIA GPUs, `qwen3-vllm` can load
-the same causal tower, use vLLM for the text decoder, and keep vLLM
-ForcedAligner timestamps:
-
-```bash
-WLK_QWEN3_VLLM_LIVE_MULTIPROCESSING=1 \
-wlk --backend qwen3-vllm --language en \
-    --qwen3-vllm-audio-backend causal \
-    --qwen3-vllm-causal-decoder-backend vllm-live \
-    --qwen3-vllm-tower-checkpoint qfuxa/qwen3-asr-0.6b-streaming
-```
-
-The `vllm-text` backend is the conservative fallback when you do not want the
-live request-local append path; it still uses vLLM prefix caching but starts one
-text-decoder request per chunk. The `append-kv` and `rolling` names remain as
-compatibility aliases for the HF decoder path. Keep standard `qwen3-vllm` for
-best current accuracy until the causal quality gate is fixed.
-
-### Canary Backend
-
-WhisperLiveKit supports [NVIDIA Canary-1b-v2](https://huggingface.co/nvidia/canary-1b-v2)
-via [NeMo](https://github.com/NVIDIA/NeMo), a 1B-parameter model covering 25 European
-languages with native word-level timestamps. Automatic language detection uses NeMo's
-AmberNet language-ID model when `--language auto` is set; the detected language is locked
-in once enough audio has accumulated. Canary streams through the LocalAgreement policy.
-
-```bash
-pip install -e ".[canary]"
-wlk --backend canary --language auto
-```
-
-Notes:
-- Runs on CUDA and CPU. A GPU is strongly recommended: CPU works (see
-  `scripts/smoke_canary.py`) but is slow for a 1B-parameter model. On Apple
-  Silicon, NeMo's current restore path uses CPU; this backend does not enable
-  MPS device placement. NeMo is a heavy dependency (torch, Lightning, and
-  friends).
-- Requires Python 3.12 or 3.13. The `canary` extra selects
-  `nemo-toolkit[asr]>=3.1,<4`, and NeMo 3.1 does not support Python 3.11, where
-  the extra installs no NeMo.
-- Explicit `--language <code>` skips language detection entirely. Tune detection
-  with `--canary-lid-min-sec` (minimum audio before detecting) and
-  `--canary-lid-min-conf` (confidence threshold to lock in the detected language).
-- Canary-1b-v2 is distributed under CC-BY-4.0. The separate
-  [AmberNet language-ID model](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/langid_ambernet)
-  is downloaded from NVIDIA NGC; review its model-card terms for your deployment.
-
-### Usage Examples
-
-**Command-line Interface**: Start the transcription server with various options:
-
-```bash
-# Large model and translate from french to danish
-wlk --model large-v3 --language fr --target-language da
-
-# Diarization and server listening on */80
-wlk --host 0.0.0.0 --port 80 --model medium --diarization --language fr
-
-# Voxtral multilingual (auto-detects language)
-wlk --backend voxtral-mlx
-```
-
-
-**Python API Integration**: Check [basic_server](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/whisperlivekit/basic_server.py) for a more complete example of how to use the functions and classes.
+The server is a small FastAPI application. To put the engine in yours, share one `TranscriptionEngine`
+and create one `AudioProcessor` per connection:
 
 ```python
 import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
 
-from whisperlivekit import AudioProcessor, TranscriptionEngine, parse_args
+from whisperlivekit import AudioProcessor, TranscriptionEngine
 
-transcription_engine = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global transcription_engine
-    transcription_engine = TranscriptionEngine(model_size="medium", diarization=True, lan="en")
+    app.state.engine = TranscriptionEngine(model_size="base", lan="en", pcm_input=True)
     yield
+
 
 app = FastAPI(lifespan=lifespan)
 
-async def handle_websocket_results(websocket: WebSocket, results_generator):
-    async for response in results_generator:
-        await websocket.send_json(response)
+
+async def send_results(websocket: WebSocket, results):
+    async for result in results:
+        await websocket.send_json(result.to_dict())
     await websocket.send_json({"type": "ready_to_stop"})
 
-@app.websocket("/asr")
-async def websocket_endpoint(websocket: WebSocket):
-    global transcription_engine
 
-    # Create a new AudioProcessor for each connection, passing the shared engine
-    audio_processor = AudioProcessor(transcription_engine=transcription_engine)    
-    results_generator = await audio_processor.create_tasks()
-    results_task = asyncio.create_task(handle_websocket_results(websocket, results_generator))
+@app.websocket("/asr")
+async def transcribe(websocket: WebSocket):
     await websocket.accept()
-    while True:
-        message = await websocket.receive_bytes()
-        await audio_processor.process_audio(message)        
+    processor = AudioProcessor(transcription_engine=app.state.engine)
+    sender = asyncio.create_task(send_results(websocket, await processor.create_tasks()))
+    try:
+        while True:  # 16 kHz mono PCM, 16 bits; an empty message ends the audio
+            audio = await websocket.receive_bytes()
+            await processor.process_audio(audio)
+            if not audio:
+                await sender
+                break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        sender.cancel()
+        await processor.cleanup()
 ```
 
-**Frontend Implementation**: The package includes an HTML/JavaScript implementation [here](https://github.com/QuentinFuxa/WhisperLiveKit/blob/main/whisperlivekit/web/live_transcription.html). You can also import it using `from whisperlivekit import get_inline_ui_html` & `page = get_inline_ui_html()`
+[basic_server.py](whisperlivekit/basic_server.py) is the complete version.
+
+The web page is [live_transcription.html](whisperlivekit/web/live_transcription.html). To serve it
+from your application, `from whisperlivekit import get_inline_ui_html` gives it as a single file.
 
 
 ## Parameters & Configuration
@@ -520,32 +378,10 @@ installs alongside `mlx-qwen3-asr` and the NeMo extras.
 
 > For diarization using Diart, you need to accept user conditions [here](https://huggingface.co/pyannote/segmentation) for the `pyannote/segmentation` model, [here](https://huggingface.co/pyannote/segmentation-3.0) for the `pyannote/segmentation-3.0` model and [here](https://huggingface.co/pyannote/embedding) for the `pyannote/embedding` model. **Then**, login to HuggingFace: `huggingface-cli login`
 
-### 🚀 Deployment Guide
+## Deployment
 
-To deploy WhisperLiveKit in production:
- 
-1. **Server Setup**: Install production ASGI server & launch with multiple workers
-   ```bash
-   pip install uvicorn gunicorn
-   gunicorn -k uvicorn.workers.UvicornWorker -w 4 your_app:app
-   ```
-
-2. **Frontend**: Host your customized version of the `html` example & ensure WebSocket connection points correctly
-
-3. **Nginx Configuration** (recommended for production):
-    ```nginx    
-   server {
-       listen 80;
-       server_name your-domain.com;
-        location / {
-            proxy_pass http://localhost:8000;
-            proxy_set_header Upgrade $http_upgrade;
-            proxy_set_header Connection "upgrade";
-            proxy_set_header Host $host;
-    }}
-    ```
-
-4. **HTTPS Support**: For secure deployments, use "wss://" instead of "ws://" in WebSocket URL
+[docs/deployment.md](docs/deployment.md) covers HTTPS, reverse proxies, API tokens, session limits and
+several workers. Each worker loads its own copy of the model, so start with one.
 
 ## 🐋 Docker
 
