@@ -145,6 +145,7 @@ class OnlineASRProcessor:
     def init(self, offset: Optional[float] = None):
         """Initialize or reset the processing buffers."""
         self.audio_buffer = np.array([], dtype=np.float32)
+        self._last_decode = None
         self.transcript_buffer = HypothesisBuffer(logfile=self.logfile, confidence_validation=self.confidence_validation)
         self.buffer_time_offset = offset if offset is not None else 0.0
         self.transcript_buffer.last_committed_time = self.buffer_time_offset
@@ -216,6 +217,29 @@ class OnlineASRProcessor:
         return self.concatenate_tokens(self.transcript_buffer.buffer)
 
 
+    def _transcribe_buffer(self, prompt_text: str):
+        """Transcribe the audio buffer, or return the last result if it would repeat.
+
+        A pause asks for a second pass to confirm the last words, usually right
+        after a pass over the same audio. ``audio_buffer`` is replaced, never
+        modified in place: the same object means the same audio.
+        """
+        audio = self.audio_buffer
+        if self._last_decode is not None:
+            last_audio, last_prompt, res = self._last_decode
+            if audio is last_audio and prompt_text == last_prompt:
+                return res
+        logger.debug(
+            f"Transcribing {len(audio)/self.SAMPLING_RATE:.2f} seconds from {self.buffer_time_offset:.2f}"
+        )
+        res = self.asr.transcribe(audio, init_prompt=prompt_text)
+        is_repeatable = getattr(self.asr, "is_repeatable", None)
+        if is_repeatable is not None and is_repeatable(res):
+            self._last_decode = (audio, prompt_text, res)
+        else:
+            self._last_decode = None
+        return res
+
     def process_iter(self) -> Tuple[List[ASRToken], float]:
         """
         Processes the current audio buffer.
@@ -224,10 +248,7 @@ class OnlineASRProcessor:
         """
         current_audio_processed_upto = self.get_audio_buffer_end_time()
         prompt_text, _ = self.prompt()
-        logger.debug(
-            f"Transcribing {len(self.audio_buffer)/self.SAMPLING_RATE:.2f} seconds from {self.buffer_time_offset:.2f}"
-        )
-        res = self.asr.transcribe(self.audio_buffer, init_prompt=prompt_text)
+        res = self._transcribe_buffer(prompt_text)
         tokens = self.asr.ts_words(res)
         self.transcript_buffer.insert(tokens, self.buffer_time_offset)
         committed_tokens = self.transcript_buffer.flush()
@@ -289,7 +310,11 @@ class OnlineASRProcessor:
             return
 
         logger.debug("COMPLETED SENTENCE: " + " ".join(token.text for token in self.committed))
-        sentences = self.words_to_sentences(self.committed)
+        # A sentence that ended before the buffer cannot be trimmed, and splitting
+        # the whole session on every pass gets slow.
+        sentences = self.words_to_sentences(
+            [token for token in self.committed if token.end > self.buffer_time_offset]
+        )
         for sentence in sentences:
             logger.debug(f"\tSentence: {sentence.text}")
 
@@ -298,9 +323,11 @@ class OnlineASRProcessor:
             while len(sentences) > 2:
                 sentences.pop(0)
             chunk_time = sentences[-2].end
-            logger.debug(f"--- Sentence chunked at {chunk_time:.2f}")
-            self.chunk_at(chunk_time)
-            chunk_done = True
+            # The last complete sentence can already be out of the buffer.
+            if chunk_time > self.buffer_time_offset:
+                logger.debug(f"--- Sentence chunked at {chunk_time:.2f}")
+                self.chunk_at(chunk_time)
+                chunk_done = True
 
         if not chunk_done and buffer_duration > self.buffer_trimming_sec:
             last_committed_time = self.committed[-1].end
@@ -349,6 +376,8 @@ class OnlineASRProcessor:
         """
         Trim both the hypothesis and audio buffer at the given time.
         """
+        if time <= self.buffer_time_offset:
+            return  # a negative cut would keep only the newest audio and turn the clock back
         logger.debug(f"Chunking at {time:.2f}s")
         logger.debug(
             f"Audio buffer length before chunking: {len(self.audio_buffer)/self.SAMPLING_RATE:.2f}s"
@@ -390,11 +419,13 @@ class OnlineASRProcessor:
             if not sent_text:
                 continue
             sent_tokens = []
-            accumulated = ""
-            # Accumulate tokens until roughly matching the length of the sentence text.
-            while token_index < len(tokens) and len(accumulated) < len(sent_text):
+            # Accumulate tokens until matching the length of the sentence text. Spaces
+            # don't count: tokens may carry their own, and tokenizers collapse them.
+            sent_len = len("".join(sent_text.split()))
+            accumulated = 0
+            while token_index < len(tokens) and accumulated < sent_len:
                 token = tokens[token_index]
-                accumulated = (accumulated + " " + token.text).strip() if accumulated else token.text
+                accumulated += len("".join(token.text.split()))
                 sent_tokens.append(token)
                 token_index += 1
             if sent_tokens:

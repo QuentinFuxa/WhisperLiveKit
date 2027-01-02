@@ -1,4 +1,5 @@
 import logging
+import sys
 import threading
 from argparse import Namespace
 from dataclasses import asdict
@@ -6,9 +7,8 @@ from dataclasses import asdict
 from whisperlivekit.asr_capabilities import canonical_backend
 from whisperlivekit.config import WhisperLiveKitConfig
 from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
-from whisperlivekit.local_agreement.whisper_online import backend_factory
-from whisperlivekit.simul_whisper import SimulStreamingASR
-from whisperlivekit.timed_objects import ASRToken, TimedText
+from whisperlivekit.timed_objects import ASRToken, TimedText, spaced_word
+from whisperlivekit.vocabulary import read_vocabulary
 
 logger = logging.getLogger(__name__)
 
@@ -109,21 +109,14 @@ class TranscriptionEngine:
         self.args = Namespace(**asdict(config))
 
         self.asr = None
+        self.vocabulary = read_vocabulary(config.vocabulary) if config.vocabulary else ()
         self.tokenizer = None
         self.diarization = None
         self.vac_session = None
 
         if config.vac:
-            from whisperlivekit.silero_vad_iterator import is_onnx_available
-
-            if is_onnx_available():
-                from whisperlivekit.silero_vad_iterator import load_onnx_session
-                self.vac_session = load_onnx_session()
-            else:
-                logger.warning(
-                    "onnxruntime not installed. VAC will use JIT model which is loaded per-session. "
-                    "For multi-user scenarios, install onnxruntime: pip install onnxruntime"
-                )
+            from whisperlivekit.silero_vad_iterator import load_onnx_session
+            self.vac_session = load_onnx_session()
 
         transcription_common_params = {
             "warmup_file": config.warmup_file,
@@ -187,6 +180,11 @@ class TranscriptionEngine:
                     **transcription_common_params, **qwen3_streaming_params
                 )
                 logger.info("Using Qwen3-ASR streaming (HF Transformers) backend")
+            elif config.backend == "tinyasr":
+                from whisperlivekit.asr_tinyasr import TinyASR
+                self.tokenizer = None
+                self.asr = TinyASR(lan=config.lan, commit_margin=config.tinyasr_commit_margin)
+                logger.info("Using TinyASR backend (experimental)")
             elif config.backend == "mlx-qwen3-asr":
                 from whisperlivekit.asr_mlx_qwen3 import MlxQwen3ASR
                 self.tokenizer = None
@@ -304,6 +302,8 @@ class TranscriptionEngine:
                 }
 
                 self.tokenizer = None
+                from whisperlivekit.simul_whisper import SimulStreamingASR
+
                 self.asr = SimulStreamingASR(
                     **transcription_common_params,
                     **simulstreaming_params,
@@ -321,6 +321,8 @@ class TranscriptionEngine:
                     # With the VAC on, only pauses under 5 s reach the model, as zeros.
                     "vad": config.vad and not config.vac,
                 }
+
+                from whisperlivekit.local_agreement.whisper_online import backend_factory
 
                 self.asr = backend_factory(
                     backend=config.backend,
@@ -416,7 +418,7 @@ def _to_wlk_token(tok):
     return ASRToken(
         start=tok.start,
         end=tok.end,
-        text=tok.text or "",
+        text=spaced_word(tok.text or ""),
         speaker=getattr(tok, "speaker", -1),
         detected_language=getattr(tok, "detected_language", None),
         probability=getattr(tok, "probability", None),
@@ -463,6 +465,12 @@ class _ASRTokenNormalizer:
                 return self._convert(attr(*args, **kwargs))
             return wrapped
         return attr
+
+def _is_simulstreaming(asr):
+    # Its module imports torch. An instance cannot exist unless that is done.
+    module = sys.modules.get("whisperlivekit.simul_whisper.backend")
+    return module is not None and isinstance(asr, module.SimulStreamingASR)
+
 
 def online_factory(args, asr, language=None, context=None):
     """Create an online ASR processor for a session.
@@ -520,7 +528,7 @@ def online_factory(args, asr, language=None, context=None):
             asr,
             language,
             context=context,
-            simulstreaming=isinstance(asr, SimulStreamingASR),
+            simulstreaming=_is_simulstreaming(asr),
         )
         if backend == "cohere" and asr.buffer_trimming == "sentence" and language != args.lan:
             from whisperlivekit.local_agreement.whisper_online import create_tokenizer
@@ -530,6 +538,9 @@ def online_factory(args, asr, language=None, context=None):
     if backend == "qwen3-streaming":
         from whisperlivekit.qwen3_streaming import Qwen3StreamingOnlineProcessor
         return _ASRTokenNormalizer(Qwen3StreamingOnlineProcessor(asr))
+    if backend == "tinyasr":
+        from whisperlivekit.asr_tinyasr import TinyASROnlineProcessor
+        return TinyASROnlineProcessor(asr)
     if backend == "mlx-qwen3-asr":
         from whisperlivekit.asr_mlx_qwen3 import MlxQwen3AsrOnlineProcessor
         return MlxQwen3AsrOnlineProcessor(asr)

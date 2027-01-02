@@ -25,7 +25,7 @@ from whisperlivekit.processing_queue import (
     ProcessingQueue,
     get_all_from_queue,
 )
-from whisperlivekit.silero_vad_iterator import FixedVADIterator, OnnxWrapper, load_jit_vad
+from whisperlivekit.silero_vad_iterator import FixedVADIterator, OnnxWrapper
 from whisperlivekit.timed_objects import (
     ASRToken,
     AudioStreamEvent,
@@ -40,6 +40,7 @@ from whisperlivekit.timed_objects import (
 )
 from whisperlivekit.tokens_alignment import TokensAlignment, resolve_retention_seconds
 from whisperlivekit.translation_processor import close_translation, run_translation
+from whisperlivekit.vocabulary import normalize_phrases
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,9 @@ class AudioProcessor:
     # real tap.
     event_tap: EventTap = EventTap()
 
+    # Whether every output line carries its words and their times.
+    include_words: bool = False
+
     def __init__(self, **kwargs: Any) -> None:
         """Initialize the audio processor with configuration, models, and state."""
         # Extract per-session options before passing to TranscriptionEngine
@@ -117,6 +121,7 @@ class AudioProcessor:
         # "diff" clients keep their own copy and allow bounded server memory.
         session_mode = kwargs.pop('mode', 'full')
         session_target_language = kwargs.pop('target_language', None)
+        self.include_words = kwargs.pop('words', False)
         # The display model is a consumer of the caption event stream: a caller
         # that wants to render captions passes its own CaptionDisplay here and
         # the event tap feeds it (see the tap construction below). No consumer,
@@ -175,11 +180,7 @@ class AudioProcessor:
         self.vac: Optional[FixedVADIterator] = None
 
         if self.args.vac:
-            if models.vac_session is not None:
-                vac_model = OnnxWrapper(session=models.vac_session)
-                self.vac = FixedVADIterator(vac_model)
-            else:
-                self.vac = FixedVADIterator(load_jit_vad())
+            self.vac = FixedVADIterator(OnnxWrapper(session=models.vac_session))
         self.audio_input = AudioInput(
             pcm_input=self.is_pcm_input, sample_rate=self.sample_rate, channels=self.channels,
             chunk_bytes=self.bytes_per_sec, max_chunk_bytes=self.max_bytes_per_sec,
@@ -226,6 +227,9 @@ class AudioProcessor:
                 context=session_context,
             )
             self.sep = self.transcription.asr.sep
+            self._server_vocabulary = getattr(models, "vocabulary", ())
+            if self._server_vocabulary:
+                self.transcription.set_vocabulary(self._server_vocabulary)
         if self.args.diarization:
             self.diarization = online_diarization_factory(self.args, models.diarization_model)
         if models.translation_model:
@@ -1049,7 +1053,8 @@ class AudioProcessor:
                     remaining_time_transcription_processing=state.remaining_time_transcription_processing,
                     remaining_time_transcription_policy=state.remaining_time_transcription_policy,
                     remaining_time_diarization=state.remaining_time_diarization if self.args.diarization else 0,
-                    translation_error=getattr(self.translation, "error", "")
+                    translation_error=getattr(self.translation, "error", ""),
+                    word_sep=self.sep if self.include_words else None,
                 )
 
                 deferred_events = []
@@ -1236,6 +1241,18 @@ class AudioProcessor:
             if getattr(self, "processing_error", None):
                 raise RuntimeError(self.processing_error) from None
             raise
+
+    def set_vocabulary(self, phrases: List[str]) -> tuple[int, int]:
+        """Replace the phrases this session expects, on top of the server's.
+
+        Takes effect on the audio not transcribed yet, at any time in the session.
+        Returns how many phrases were kept, and how many were ignored.
+        """
+        if not hasattr(self.transcription, "set_vocabulary"):
+            raise ValueError("This server's backend takes no vocabulary.")
+        kept, ignored = normalize_phrases(phrases)
+        self.transcription.set_vocabulary(self._server_vocabulary + kept)
+        return len(kept), ignored
 
     async def request_flush(self, ref: Optional[int] = None) -> bool:
         """Commit the pending ASR hypothesis without ending the session.

@@ -93,7 +93,7 @@ def test_create_tokenizer_rejects_unknown_language_with_value_error():
             "The tribal chief called for 50 pieces.",
             ["The", "tribal", "chief", "called", "for", "5", "0", "pieces"],
             [
-                "The",
+                " The",
                 " tribal",
                 " chief",
                 " called",
@@ -116,7 +116,7 @@ def test_create_tokenizer_rejects_unknown_language_with_value_error():
         (
             "조금만 생각을 하면서 살면 편할 거야.",
             ["조금만", "생각을", "하면서", "살면", "편할", "거야"],
-            ["조금만", " 생각을", " 하면서", " 살면", " 편할", " 거야."],
+            [" 조금만", " 생각을", " 하면서", " 살면", " 편할", " 거야."],
         ),
     ],
 )
@@ -132,7 +132,8 @@ def test_funasr_tokens_reconstruct_postprocessed_text_exactly(
     tokens = asr.ts_words(result)
 
     assert [token.text for token in tokens] == expected_parts
-    assert "".join(token.text for token in tokens) == text
+    # The text opens with a space too: it may follow a trimmed buffer in its line.
+    assert "".join(token.text for token in tokens).lstrip() == text
     assert [(token.start, token.end) for token in tokens] == [
         (index / 10, (index + 1) / 10) for index in range(len(words))
     ]
@@ -257,6 +258,31 @@ def test_funasr_empty_result_stays_empty(result):
     asr = _adapter_for_tokens("")
     assert asr.ts_words(result) == []
     assert asr.segments_end_ts(result) == []
+
+
+def test_funasr_filtered_partial_has_no_tokens_or_segment_end():
+    # FunASR returns timestamps for "The." before its postprocessor removes it.
+    asr = _adapter_for_tokens("")
+    result = [
+        {
+            "text": "<|en|><|EMO_UNKNOWN|><|Speech|><|withitn|>The.",
+            "words": ["The", "."],
+            "timestamp": [[870, 930], [1170, 1230]],
+        }
+    ]
+
+    assert asr.ts_words(result) == []
+    assert asr.segments_end_ts(result) == []
+
+
+def test_funasr_filtered_partial_still_validates_alignment():
+    asr = _adapter_for_tokens("")
+    with pytest.raises(ValueError, match="word index"):
+        asr.ts_words([{"text": "The.", "words": ["other"], "timestamp": [[0, 100]]}])
+    with pytest.raises(ValueError, match="unassigned"):
+        asr.ts_words([{"text": "lost<|en|>The.", "words": ["The"], "timestamp": [[0, 100]]}])
+    with pytest.raises(ValueError, match="length"):
+        asr.ts_words([{"text": "The.", "words": ["The"], "timestamp": []}])
 
 
 def test_funasr_decoration_only_output_stays_empty():

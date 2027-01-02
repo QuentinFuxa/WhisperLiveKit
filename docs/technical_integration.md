@@ -1,6 +1,6 @@
 # Python integration
 
-Create a `TranscriptionEngine` once at startup, then an `AudioProcessor` per audio stream. `process_audio()` accepts incoming bytes; `create_tasks()` returns an async generator of `FrontData` objects. Serialize each update with `to_dict()`.
+Create a `TranscriptionEngine` once at startup, then an `AudioProcessor` per audio stream. `process_audio()` accepts incoming bytes; `create_tasks()` returns an async generator of `FrontData` objects. Serialize each update with `to_dict()`. Pass `words=True` to `AudioProcessor` to add the [words and their times](API.md#word-times) to every speech line.
 
 | Component | Responsibility |
 |---|---|

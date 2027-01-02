@@ -17,6 +17,8 @@ pytest.importorskip('mlx_audio')
 from whisperlivekit.asr_mlx_audio import (  # noqa: E402
     NEMOTRON_PROFILE,
     MlxAudioRnnOnlineProcessor,
+    _model_pieces,
+    _rnnt_context,
 )
 from whisperlivekit.core import online_factory  # noqa: E402
 
@@ -42,8 +44,10 @@ def shared(monkeypatch):
             return mx.array(emitted).reshape(1, frames, 1)
 
     class Encoder:
+        opened = 0
+
         def __init__(self, encoder, **kwargs):
-            pass
+            Encoder.opened += 1
 
         def push(self, mel, *, final):
             return [mel] if mel.shape[1] else []
@@ -52,6 +56,7 @@ def shared(monkeypatch):
             mx.eval(*arrays)
 
     class Model:
+        buffered = False
         thread_ids = set()
         encoder = None
         encoder_config = SimpleNamespace(subsampling_factor=8)
@@ -79,9 +84,21 @@ def shared(monkeypatch):
     monkeypatch.setattr(streaming, 'ConformerStreamingState', Encoder)
     profile = NEMOTRON_PROFILE
     yield SimpleNamespace(model=Model(), original_language='fr-FR', att_context=[56, 6],
-                          backend_choice='mlx-audio-asr', profile=profile,
+                          encoder=Encoder, backend_choice='mlx-audio-asr', profile=profile,
                           capabilities=profile.capabilities())
     mx.set_default_device(previous_device)
+
+
+def _script(model):
+    """A list of the symbols to emit, one per joint call over non-silent audio."""
+    scripted = []
+
+    def joint(feature, decoded):
+        prediction = scripted.pop(0) if feature.item() else model.blank_id
+        return mx.array([int(i == prediction) for i in range(model.blank_id + 1)])
+
+    model.joint = joint
+    return scripted
 
 
 def test_stream_drains_partial_frame_at_pause_and_eof_without_repeating_words(shared):
@@ -101,6 +118,93 @@ def test_stream_drains_partial_frame_at_pause_and_eof_without_repeating_words(sh
                                [(0, 0.08), (0.08, 0.12), (1.12, 1.17)])
     assert online.get_buffer().text == ''
     assert online.finish()[0] == []
+
+
+def test_pauses_keep_the_model_state_and_the_session_clock(shared):
+    # WLK cuts at every 100 ms pause. Starting the model over there loses the
+    # sentence and its language, so it hears a fixed length of silence instead,
+    # while the words keep the times of the session.
+    shared.model.vocabulary = ['<unk>', '▁un', '▁deux', '▁trois']
+    shared.model.blank_id = 4
+    online = MlxAudioRnnOnlineProcessor(shared)
+    assert online.start_silence()[0] == []  # A session that opens on silence.
+    online.end_silence(2.0, 0.0)
+    assert online._encoder is None
+    tokens = []
+    for value, end, pause, opened in ((1, 2.08, 0.1, 1), (2, 2.26, 30.0, 1), (3, 32.34, 0.1, 2)):
+        online.insert_audio_chunk(np.full(1280, value), end)
+        tokens += online.process_iter()[0]
+        assert shared.encoder.opened == opened  # Only the long pause starts over.
+        tokens += online.start_silence()[0]
+        tokens += online.end_silence(pause, end)
+    assert [t.text for t in tokens] == [' un', ' deux', ' trois']
+    np.testing.assert_allclose([(t.start, t.end) for t in tokens],
+                               [(2.0, 2.08), (2.18, 2.26), (32.26, 32.34)])
+    online.finish()
+    online.insert_audio_chunk(np.full(1280, 1), 40.08)
+    assert [(t.start, t.text) for t in online.finish()[0]] == [(pytest.approx(40.0), ' un')]
+
+
+def test_a_word_emitted_in_the_silence_of_a_pause_stays_before_the_next_speech(shared):
+    # The pause lasts 0.1 s in the session and longer for the model. A symbol that
+    # comes out late, in that silence, must not be timed after the next words.
+    shared.model.vocabulary = ['<unk>', '▁un', '.', '▁deux']
+    shared.model.blank_id = 4
+    online = MlxAudioRnnOnlineProcessor(shared)
+    online.insert_audio_chunk(np.full(1280, 1), 0.08)
+    online._append(np.zeros(1280 * 4, dtype=np.float32))
+    online._append(np.full(1280, 2, dtype=np.float32))  # The late symbol.
+    online.insert_audio_chunk(np.full(1280, 3), 0.26)
+    tokens, _ = online.finish()
+    assert [t.text for t in tokens] == [' un', '.', ' deux']
+    np.testing.assert_allclose([(t.start, t.end) for t in tokens],
+                               [(0, 0.08), (0.18, 0.18), (0.18, 0.26)])
+
+
+def test_the_loaded_model_decides_what_its_attention_context_means():
+    cached, buffered = SimpleNamespace(buffered=False), SimpleNamespace(buffered=True)
+    assert _rnnt_context(cached, None) == [56, 6]
+    assert _rnnt_context(buffered, None) == [70, 7, 7]
+    assert _rnnt_context(buffered, [70, 2, 5]) == [70, 2, 5]
+    for model, context in ((cached, [70, 7, 7]), (buffered, [56, 6]),
+                           (buffered, [70, 0, 7]), (cached, [56, -1])):
+        with pytest.raises(ValueError, match='attention context'):
+            _rnnt_context(model, context)
+
+
+@pytest.fixture
+def unified(shared, monkeypatch):
+    """The real buffered encoder state over a stand-in for the network."""
+    from mlx_audio.stt.models.nemotron_asr import buffered
+
+    model = shared.model
+    model.buffered = True
+    model.compute_dtype = mx.float32
+    # One value per 10 ms hop, then one per 80 ms frame.
+    monkeypatch.setattr(buffered, 'log_mel_spectrogram',
+                        lambda samples, config: samples[::160].reshape(1, -1, 1))
+    model.encoder = lambda mel, lengths, att_context_size: (mel[:, ::8], (lengths + 7) // 8)
+    shared.att_context = [70, 7, 7]
+    return shared
+
+
+def test_unified_commits_after_its_right_context_and_flushes_at_a_pause(unified):
+    unified.model.vocabulary = ['<unk>', '▁un', '▁deux', '▁trois']
+    unified.model.blank_id = 4
+    online = MlxAudioRnnOnlineProcessor(unified)
+    online.insert_audio_chunk(np.full(1280, 1), 0.08)
+    assert online.process_iter()[0] == []  # Chunk and right context: 1.12 s.
+    online.insert_audio_chunk(np.zeros(1280 * 14), 1.20)
+    assert [t.text for t in online.process_iter()[0]] == [' un']
+    online.insert_audio_chunk(np.full(1280, 2), 1.28)
+    assert online.process_iter()[0] == []
+    second, _ = online.start_silence()
+    online.end_silence(0.1, 1.28)
+    online.insert_audio_chunk(np.full(1280, 3), 1.46)
+    third, _ = online.finish()
+    assert [t.text for t in second + third] == [' deux', ' trois']
+    np.testing.assert_allclose([(t.start, t.end) for t in second + third],
+                               [(1.20, 1.28), (1.38, 1.46)])
 
 
 def test_token_starts_are_populated_and_monotonic_before_finish(shared):
@@ -170,24 +274,18 @@ def test_space_only_final_chunk_does_not_glue_the_next_utterance(shared):
     # lines into 'WeWe.'.
     shared.model.vocabulary = ['<unk>', '▁', 'We', '.']
     shared.model.blank_id = 4
-    scripted = []
-
-    def joint(feature, decoded):
-        prediction = scripted.pop(0)
-        return mx.array([int(i == prediction) for i in range(shared.model.blank_id + 1)])
-
-    shared.model.joint = joint
+    scripted = _script(shared.model)
     online = MlxAudioRnnOnlineProcessor(shared)
     scripted.extend(value for piece in [2] for value in (piece, shared.model.blank_id))
-    online.insert_audio_chunk(np.zeros(1280, dtype=np.float32), 0.16)
+    online.insert_audio_chunk(np.ones(1280, dtype=np.float32), 0.16)
     head, _ = online.process_iter()
     scripted.extend(value for piece in [1] for value in (piece, shared.model.blank_id))
-    online.insert_audio_chunk(np.zeros(1280, dtype=np.float32), 0.32)
+    online.insert_audio_chunk(np.ones(1280, dtype=np.float32), 0.32)
     tail, _ = online.finish()
     assert [t.text for t in head] == ['We']
     assert tail == []  # Only the closing space token arrived, and it was trimmed.
     scripted.extend(value for piece in [1, 2, 3] for value in (piece, shared.model.blank_id))
-    online.insert_audio_chunk(np.zeros(1280 * 3, dtype=np.float32), 0.80)
+    online.insert_audio_chunk(np.ones(1280 * 3, dtype=np.float32), 0.80)
     second, _ = online.finish()
     joined = ''.join(t.text for t in head + tail + second)
     assert joined == 'We We.'
@@ -201,19 +299,13 @@ def test_utterance_start_collapses_repeated_space_tokens(shared):
     # 'We.  We'. The separator space must survive as exactly one.
     shared.model.vocabulary = ['<unk>', '▁', 'We', '.']
     shared.model.blank_id = 4
-    scripted = []
-
-    def joint(feature, decoded):
-        prediction = scripted.pop(0)
-        return mx.array([int(i == prediction) for i in range(shared.model.blank_id + 1)])
-
-    shared.model.joint = joint
+    scripted = _script(shared.model)
     online = MlxAudioRnnOnlineProcessor(shared)
     utterances = []
     for pieces in ([2, 3], [1, 1, 2, 3], [1, 1, 2, 3]):
         # One mel frame per scripted piece, plus a blank frame to advance past it.
         scripted.extend(value for piece in pieces for value in (piece, shared.model.blank_id))
-        online.insert_audio_chunk(np.zeros(1280 * len(pieces), dtype=np.float32), 0.16 * len(pieces))
+        online.insert_audio_chunk(np.ones(1280 * len(pieces), dtype=np.float32), 0.16 * len(pieces))
         utterances.append(online.finish()[0])
     first, second, third = utterances
     assert [t.text for t in first] == ['We', '.']
@@ -231,17 +323,11 @@ def test_intra_utterance_space_run_collapses_before_the_next_word(shared):
     # rule never reaches. The run collapses to one space; the word keeps its letters.
     shared.model.vocabulary = ['<unk>', '▁', 'We', '.', '▁The']
     shared.model.blank_id = 5
-    scripted = []
-
-    def joint(feature, decoded):
-        prediction = scripted.pop(0)
-        return mx.array([int(i == prediction) for i in range(shared.model.blank_id + 1)])
-
-    shared.model.joint = joint
+    scripted = _script(shared.model)
     online = MlxAudioRnnOnlineProcessor(shared)
     pieces = [2, 3, 1, 4]
     scripted.extend(value for piece in pieces for value in (piece, shared.model.blank_id))
-    online.insert_audio_chunk(np.zeros(1280 * len(pieces), dtype=np.float32), 0.16 * len(pieces))
+    online.insert_audio_chunk(np.ones(1280 * len(pieces), dtype=np.float32), 0.16 * len(pieces))
     tokens, _ = online.process_iter()
     assert online._encoder is not None  # One decode batch, nothing finalised.
     assert [t.text for t in tokens] == ['We', '.', ' ', 'The']
@@ -256,20 +342,14 @@ def test_space_run_across_decode_batches_collapses(shared):
     # utterance-flush trim never sees. Joined verbatim that read 'We.  The'.
     shared.model.vocabulary = ['<unk>', '▁', 'We', '.', '▁The']
     shared.model.blank_id = 5
-    scripted = []
-
-    def joint(feature, decoded):
-        prediction = scripted.pop(0)
-        return mx.array([int(i == prediction) for i in range(shared.model.blank_id + 1)])
-
-    shared.model.joint = joint
+    scripted = _script(shared.model)
     online = MlxAudioRnnOnlineProcessor(shared)
     scripted.extend(value for piece in [2, 3, 1] for value in (piece, shared.model.blank_id))
-    online.insert_audio_chunk(np.zeros(1280 * 3, dtype=np.float32), 0.48)
+    online.insert_audio_chunk(np.ones(1280 * 3, dtype=np.float32), 0.48)
     head, _ = online.process_iter()
     assert ''.join(t.text for t in head) == 'We. '
     scripted.extend(value for piece in [1, 4] for value in (piece, shared.model.blank_id))
-    online.insert_audio_chunk(np.zeros(1280 * 2, dtype=np.float32), 0.80)
+    online.insert_audio_chunk(np.ones(1280 * 2, dtype=np.float32), 0.80)
     tail, _ = online.finish()
     assert ''.join(t.text for t in tail) == 'The'
     joined = ''.join(t.text for t in head + tail)
@@ -305,3 +385,84 @@ def test_interleaved_sessions_have_separate_decoder_state_and_language(shared):
         online_factory(args, shared, language='not-a-language')
     with pytest.raises(ValueError, match='context'):
         online_factory(args, shared, context='unsupported terminology prompt')
+
+
+@pytest.fixture
+def listening(shared):
+    """A transducer whose joint network reads a table: heard sound, last symbol."""
+    pieces = ['<unk>', '▁Tu', '▁Tsu', 'na', 'kawa', '▁Bank', '.', '▁Ban']
+    model, blank = shared.model, len(pieces)
+    model.vocabulary, model.blank_id = pieces, blank
+    # Sound 1 is "Tu", or less likely "Tsu"; the others are clear. A sound just
+    # written leaves nothing more to write.
+    table = np.full((6, blank + 1, blank + 1), -10.0, dtype=np.float32)
+    table[..., blank] = 0.0
+    for sound, heard in {1: {1: 5.0, 2: 3.0}, 2: {3: 5.0}, 3: {4: 5.0}, 4: {5: 5.0}, 5: {6: 5.0}}.items():
+        for symbol, logit in heard.items():
+            table[sound, :, symbol] = logit
+        table[sound, list(heard), :blank] = -10.0
+    table = mx.array(table)
+
+    def joint(feature, decoded):
+        sounds, last = feature[0, :, 0].astype(mx.int32), decoded[0, :, 0].astype(mx.int32)
+        return table[sounds][:, last][None]
+
+    model.joint = joint
+    shared.pieces = lambda: _model_pieces(model)
+    spelled = {'Tsunakawa': [2, 3, 4], 'Tunakawa': [1, 3, 4], 'Tsunakawa Bank': [2, 3, 4, 5],
+               'Tanagawa': [7, 3, 4]}
+    shared.encode_text = lambda text: spelled[text.rstrip('.')] + [6] * text.endswith('.')
+
+    def hear(online, *sounds):
+        online.insert_audio_chunk(
+            np.concatenate([np.full(1280, sound) for sound in sounds]),
+            online._audio_end + 0.08 * len(sounds))
+        return online.process_iter()[0]
+
+    return SimpleNamespace(asr=shared, hear=hear)
+
+
+def _written(tokens):
+    return ''.join(token.text for token in tokens)
+
+
+def test_a_listed_name_replaces_what_sounds_like_it(listening):
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    assert _written(listening.hear(online, 1, 2, 3, 0, 0, 0, 0)) == ' Tunakawa'
+    online.finish()
+
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    online.set_vocabulary(['Tsunakawa'])
+    assert listening.hear(online, 1, 2, 3) == []  # The word may go on.
+    assert online.get_buffer().text == ' Tunakawa'  # Shown meanwhile.
+    tokens = listening.hear(online, 0, 0, 0, 0)
+    assert _written(tokens) == ' Tsunakawa'
+    assert (tokens[0].start, tokens[0].end) == (pytest.approx(0.0), pytest.approx(0.24))
+    assert online.get_buffer().text == ''
+    listening.hear(online, 1, 2, 3)
+    assert _written(online.start_silence()[0]) == ' Tsunakawa'  # A pause settles it.
+
+
+def test_a_listed_name_that_the_audio_contradicts_is_not_written(listening):
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    online.set_vocabulary(['Tanagawa'])
+    assert _written(listening.hear(online, 1, 2, 3, 5, 0, 0, 0, 0)) == ' Tunakawa.'
+
+
+def test_the_start_of_a_longer_phrase_waits_for_the_next_word(listening):
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    online.set_vocabulary(['Tsunakawa Bank'])
+    assert listening.hear(online, 1, 2, 3, 0, 0, 0, 0) == []
+    assert _written(listening.hear(online, 4, 5, 0, 0, 0, 0)) == ' Tsunakawa Bank.'
+
+
+def test_a_new_list_applies_at_once_and_loses_no_word(listening):
+    online = MlxAudioRnnOnlineProcessor(listening.asr)
+    online.set_vocabulary(['Export'])
+    assert listening.hear(online, 1, 2) == []
+    online.set_vocabulary(['Tsunakawa'])  # In the middle of the word.
+    assert _written(listening.hear(online, 3, 0, 0, 0, 0)) == ' Tsunakawa'
+    listening.hear(online, 1, 2, 3)
+    online.set_vocabulary([])
+    assert _written(listening.hear(online, 0, 0, 0, 0)) == ' Tunakawa'
+    assert _written(listening.hear(online, 1)) == ' Tu'  # Nothing waits any more.

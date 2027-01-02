@@ -38,6 +38,21 @@ def print_report(report: BenchmarkReport, out: TextIO = sys.stderr) -> None:
     out.write(f"Successful samples: weighted WER {_number(report.weighted_wer * 100 if report.weighted_wer is not None else None)}%; ASR RTF {_number(report.overall_rtf, 3)}\n")
     if report.weighted_cer is not None:
         out.write(f"Chinese/Japanese character error rate: {report.weighted_cer * 100:.2f}%\n")
+    groups = report.by_category
+    if len({key.split("/")[1] for key in groups}) > 1:
+        out.write(f"\n{'Language/category':<22} {'Rows':>5} {'WER/CER%':>9} {'Subst.':>7} {'Added':>6} {'Lost':>6}\n")
+        for key, group in groups.items():
+            rate = group["error_rate"]
+            out.write(f"{key:<22} {group['n_rows']:>5} {_number(rate * 100 if rate is not None else None):>9} "
+                      f"{group['substitutions']:>7} {group['insertions']:>6} {group['deletions']:>6}\n")
+    if report.invented_words is not None:
+        out.write(f"Words invented on audio without speech: {report.invented_words}\n")
+    if report.rewritten_words is not None:
+        def delay(field):
+            return " / ".join(f"{_number(report.word_delay(field, quantile))} s" for quantile in (.5, .95))
+        out.write(f"After a word is said (median / p95): shown for good {delay('word_shown_delays_s')}, "
+                  f"committed {delay('word_commit_delays_s')}; "
+                  f"{report.rewritten_words:.0%} of the words were rewritten on screen\n")
     translation = report.translation
     if translation.get("target_language"):
         producer = " ".join(part for part in (translation.get("backend"), translation.get("model")) if part)

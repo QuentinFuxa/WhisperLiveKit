@@ -46,6 +46,13 @@ class SampleResult:
     timing_monotonic: bool = True
     hypothesis: str = ""
     reference: str = ""
+    # Words (characters for Chinese and Japanese) transcribed from audio without speech.
+    invented_words: Optional[int] = None
+    # Real-time runs over samples with word times; seconds after the end of each word.
+    word_shown_delays_s: List[float] = field(default_factory=list)
+    word_commit_delays_s: List[float] = field(default_factory=list)
+    # Words shown and later changed or withdrawn, per word of the final text.
+    rewritten_words: Optional[float] = None
     # Translation half of an audio-to-translation run; empty without a target language.
     target_language: str = ""
     translation: str = ""
@@ -64,6 +71,15 @@ class SampleResult:
         result["asr_call_mean_ms"] = result.pop("avg_latency_ms")
         result["asr_call_p95_ms"] = result.pop("p95_latency_ms")
         return result
+
+
+def _percentile(values, quantile):
+    if not values:
+        return None
+    values = sorted(values)
+    index = (len(values) - 1) * quantile
+    lower = int(index)
+    return values[lower] + (values[min(lower+1, len(values)-1)] - values[lower]) * (index-lower)
 
 
 @dataclass
@@ -121,6 +137,31 @@ class BenchmarkReport:
         return errors / chars if chars else None
 
     @property
+    def invented_words(self) -> Optional[int]:
+        values = [r.invented_words for r in self.successful_results if r.invented_words is not None]
+        return sum(values) if values else None
+
+    @property
+    def by_category(self) -> Dict[str, Dict[str, Any]]:
+        """Edit counts per language and category, so one weak scenario stays visible."""
+        groups: Dict[str, Dict[str, Any]] = {}
+        for r in self.successful_results:
+            group = groups.setdefault(f"{r.language}/{r.category}", {
+                "n_rows": 0, "reference_units": 0, "substitutions": 0, "insertions": 0,
+                "deletions": 0, "invented_words": None})
+            group["n_rows"] += 1
+            if r.invented_words is not None:
+                group["invented_words"] = (group["invented_words"] or 0) + r.invented_words
+            details = r.wer_details or r.cer_details
+            group["reference_units"] += details.get("ref_words", details.get("ref_chars", 0))
+            for key in ("substitutions", "insertions", "deletions"):
+                group[key] += details.get(key, 0)
+        for group in groups.values():
+            errors = group["substitutions"] + group["insertions"] + group["deletions"]
+            group["error_rate"] = errors / group["reference_units"] if group["reference_units"] else None
+        return groups
+
+    @property
     def overall_rtf(self) -> Optional[float]:
         return self.total_processing_s / self.total_audio_s if self.total_audio_s else None
 
@@ -175,17 +216,22 @@ class BenchmarkReport:
         return pairs
 
     def percentile(self, field_name, quantile=.95):
-        values = sorted(value for r in self.successful_results
-                        if (value := getattr(r, field_name)) is not None)
-        if not values:
-            return None
-        index = (len(values) - 1) * quantile
-        lower = int(index)
-        return values[lower] + (values[min(lower+1, len(values)-1)] - values[lower]) * (index-lower)
+        return _percentile([value for r in self.successful_results
+                            if (value := getattr(r, field_name)) is not None], quantile)
+
+    def word_delay(self, field_name, quantile):
+        """A percentile over the words of every sample, not over samples."""
+        return _percentile([delay for r in self.successful_results
+                            for delay in getattr(r, field_name)], quantile)
+
+    @property
+    def rewritten_words(self) -> Optional[float]:
+        rows = [r for r in self.successful_results if r.rewritten_words is not None]
+        return sum(r.rewritten_words for r in rows) / len(rows) if rows else None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            "benchmark_version": "3.3",
+            "benchmark_version": "3.5",
             "timestamp": self.timestamp,
             "system_info": self.system_info,
             "config": {"asr": describe_asr_config(self.backend, self.model_size),
@@ -202,7 +248,12 @@ class BenchmarkReport:
                 "source_end_lag_s": "EOF completion minus nominal source duration / feed speed; includes feed backlog",
                 "rss_peak_bytes": "largest process RSS sampled every 50 ms, including startup; not an exact high-water mark",
                 "mlx_peak_bytes": "MLX allocator peak since per-sample reset; separate from RSS, do not add them",
-                "quality": "NFC, lowercase, punctuation-normalized WER with ASCII apostrophes and U+2019 kept as ASCII apostrophes only inside words; Chinese uses CER with whitespace removed",
+                "quality": "NFC, lowercase, punctuation-normalized WER preserving attached combining marks, with ASCII apostrophes and U+2019 kept as ASCII apostrophes only inside words; Chinese uses CER with whitespace removed",
+                "invented_words": "words, or characters for Chinese and Japanese, transcribed from nonspeech samples",
+                "word_shown_delay": "from the end of a correctly recognized word, timed by a forced aligner, to the moment the shown text, provisional included, holds it for good; speed 1 only",
+                "word_commit_delay": "the same, in the committed text",
+                "rewritten_words": "words shown and later changed or withdrawn, per word of the final text; a word still growing does not count",
+                "by_category": "edit counts per language/category; reference_units are words, or characters where CER applies",
                 "chrf": "per-row chrF: sacrebleu's CHRF(char_order=6, word_order=0, beta=2) for the translation against the same sentence_id's reference in the target language, whitespace removed and case and punctuation kept; a reference with an empty translation is a 0% measurement, and null means the row was not scored at all (no reference for the target language, or the row already speaks it)",
                 "corpus_chrf_by_pair": "the report's chrF, keyed by source->target language: character n-gram counts summed over that pair's scored rows, scored once as sacrebleu scores a corpus; n_rows counts the rows that entered, n_unscored the rows with that target language that contributed nothing",
                 "avg_chrf": "unweighted mean of the per-row chrf values, kept for inspection only; it overweights short rows and mixes source languages, and is not corpus chrF",
@@ -225,6 +276,13 @@ class BenchmarkReport:
                 "avg_wer": self.avg_wer,
                 "weighted_wer": self.weighted_wer,
                 "weighted_cer": self.weighted_cer,
+                "invented_words": self.invented_words,
+                "word_shown_delay_p50_s": self.word_delay("word_shown_delays_s", .5),
+                "word_shown_delay_p95_s": self.word_delay("word_shown_delays_s", .95),
+                "word_commit_delay_p50_s": self.word_delay("word_commit_delays_s", .5),
+                "word_commit_delay_p95_s": self.word_delay("word_commit_delays_s", .95),
+                "rewritten_words": self.rewritten_words,
+                "by_category": self.by_category,
                 "corpus_chrf_by_pair": self.corpus_chrf_by_pair,
                 "avg_chrf": self.avg_chrf,
                 "first_translation_p95_s": self.percentile("first_translation_time_s"),
@@ -312,6 +370,11 @@ def get_system_info() -> Dict[str, Any]:
         except PackageNotFoundError:
             pass
     info["backend_versions"] = versions
+    import os
+    library = Path(os.environ.get("WLK_TINYASR_LIB", ""))
+    if library.is_file():
+        import hashlib
+        info["tinyasr_library_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
     return info
 
 

@@ -39,6 +39,10 @@ class TimedText(Timed):
     def has_punctuation(self) -> bool:
         return any(char in PUNCTUATION_MARKS for char in self.text.strip())
 
+    def ends_sentence(self) -> bool:
+        """True when the text ends with a sentence mark, also one before a closing quote or bracket."""
+        return self.text.rstrip(" \"'’”»)]」』）】")[-1:] in PUNCTUATION_MARKS
+
     def is_within(self, other: 'TimedText') -> bool:
         return other.contains_timespan(self)
 
@@ -57,10 +61,13 @@ class TimedText(Timed):
 @dataclass()
 class ASRToken(TimedText):
     probability: Optional[float] = None
+    # When the word was spoken, as long as start and end are the times the decoder attended to.
+    spoken: Optional[tuple[float, float]] = None
 
     def with_offset(self, offset: float) -> "ASRToken":
         """Return a new token with the time offset added."""
-        return ASRToken(self.start + offset, self.end + offset, self.text, self.speaker, detected_language=self.detected_language, probability=self.probability)
+        spoken = self.spoken and (self.spoken[0] + offset, self.spoken[1] + offset)
+        return ASRToken(self.start + offset, self.end + offset, self.text, self.speaker, detected_language=self.detected_language, probability=self.probability, spoken=spoken)
 
     def is_silence(self) -> bool:
         return False
@@ -133,6 +140,18 @@ def is_spaceless_char(char: str) -> bool:
 
 # Punctuation that follows the previous word without a space.
 _CLOSING_PUNCTUATION = frozenset(".,!?;:%)]}'’”»…。、！？，：；）」』】")
+
+
+def spaced_word(word: str) -> str:
+    """A word with the space before it, unless its script or its mark takes none.
+
+    Lines join the texts of their tokens as they are, so every word has to carry its
+    own space. That includes the first word a backend writes after a pause or a
+    buffer trim: it follows the last word of the same line.
+    """
+    if not word or word[0].isspace() or is_spaceless_char(word[0]) or word[0] in _CLOSING_PUNCTUATION:
+        return word
+    return " " + word
 
 
 def join_texts(parts: Iterable[Optional[str]]) -> str:
@@ -231,8 +250,12 @@ class Segment(TimedText):
         """True when this segment represents a silence gap."""
         return self.speaker == -2
 
-    def to_dict(self) -> Dict[str, Any]:
-        """Serialize the segment for frontend consumption."""
+    def to_dict(self, word_sep: Optional[str] = None) -> Dict[str, Any]:
+        """Serialize the segment for frontend consumption.
+
+        ``word_sep`` is the separator of the backend's tokens
+        (``AudioProcessor.sep``). When given, speech lines carry their words.
+        """
         _dict: Dict[str, Any] = {
             'speaker': int(self.speaker) if self.speaker != -1 else 1,
             'text': self.text,
@@ -243,6 +266,10 @@ class Segment(TimedText):
             _dict['translation'] = self.translation
         if self.detected_language:
             _dict['detected_language'] = self.detected_language
+        if word_sep is not None and not self.is_silence():
+            from whisperlivekit.tokens_alignment import TokensAlignment
+
+            _dict['words'] = TokensAlignment.word_dicts(self.tokens, word_sep)
         return _dict
 
 
@@ -270,12 +297,14 @@ class FrontData():
     remaining_time_transcription_policy: float = 0.
     remaining_time_diarization: float = 0.
     translation_error: str = ''
+    # Separator of the backend's tokens, set when the session asked for words.
+    word_sep: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the front-end data payload."""
         _dict: Dict[str, Any] = {
             'status': self.status,
-            'lines': [line.to_dict() for line in self.lines if (line.text or line.speaker == -2)],
+            'lines': [line.to_dict(self.word_sep) for line in self.lines if (line.text or line.speaker == -2)],
             'buffer_transcription': self.buffer_transcription,
             'buffer_diarization': self.buffer_diarization,
             'buffer_translation': self.buffer_translation,

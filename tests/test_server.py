@@ -42,8 +42,8 @@ async def test_native_websocket_passes_context_and_advertises_capability(monkeyp
         async def send_json(self, message):
             self.sent.append(message)
 
-        async def receive_bytes(self):
-            raise WebSocketDisconnect()
+        async def receive(self):
+            return {"type": "websocket.disconnect", "code": 1000}
 
         async def close(self, code, **kwargs):
             self.closed = code
@@ -387,6 +387,76 @@ def test_openai_rest_keeps_buffered_words_in_the_last_cue_when_no_time_remains(
     )
 
     assert basic_server._format_openai_response(front_data, fmt, "en", duration) == expected
+
+
+@pytest.mark.parametrize(
+    ("fmt", "expected"),
+    [
+        (
+            "srt",
+            "1\n00:00:00,000 --> 00:00:01,500\nHow are you?\n\n"
+            "2\n00:00:01,500 --> 00:00:02,500\nFine, thanks.\n",
+        ),
+        (
+            "vtt",
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nHow are you?\n\n"
+            "00:00:01.500 --> 00:00:02.500\nFine, thanks.\n",
+        ),
+    ],
+)
+def test_subtitles_have_one_cue_per_sentence(monkeypatch, fmt, expected):
+    """A line runs until a pause or a speaker change, which can take minutes."""
+    from whisperlivekit.cli import _format_subtitle
+    from whisperlivekit.test_harness import TestState
+    from whisperlivekit.timed_objects import ASRToken, FrontData, Segment
+
+    basic_server = _import_basic_server(monkeypatch)
+    words = [" How", " are", " you?", " Fine,", " thanks."]
+    tokens = [ASRToken(start=i / 2, end=(i + 1) / 2, text=word) for i, word in enumerate(words)]
+    front_data = FrontData(lines=[Segment.from_tokens(tokens)])
+
+    assert basic_server._format_openai_response(front_data, fmt, "en", 2.5) == expected
+    assert _format_subtitle(TestState.from_front_data(front_data), fmt, duration=2.5) == expected
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        # A sentence of less than a second shares its cue with the next one.
+        (
+            [(0, " Yes."), (0.5, " We"), (1, " can."), (1.5, " (Now"), (2, " go.)"), (2.5, " Good.")],
+            [(0, 1.5, "Yes. We can."), (1.5, 2.5, "(Now go.)"), (2.5, 3, "Good.")],
+        ),
+        # A pause too short to end the line. A cue shows for at least a second.
+        ([(0, " Wait"), (4, " here")], [(0, 1, "Wait"), (4, 4.5, "here")]),
+        # Punctuation that is a word of its own stays with the word before it.
+        (
+            [(0, " Ça"), (0.5, " va"), (1, " ?"), (3, " Oui"), (3.5, ".")],
+            [(0, 1, "Ça va ?"), (3, 4, "Oui.")],
+        ),
+        (
+            [(0, "元気"), (0.5, "です"), (1, "か"), (1.5, "。"), (2, "はい"), (2.5, "。")],
+            [(0, 1.5, "元気ですか。"), (2, 3, "はい。")],
+        ),
+        # 20 seconds and 200 characters without a sentence mark.
+        (
+            [(i / 2, " word") for i in range(40)],
+            [
+                (0, 6.5, " ".join(["word"] * 13)),
+                (6.5, 13, " ".join(["word"] * 13)),
+                (13, 20, " ".join(["word"] * 14)),
+            ],
+        ),
+    ],
+)
+def test_subtitle_cues_of_one_line(words, expected):
+    from whisperlivekit.timed_objects import ASRToken, Segment
+    from whisperlivekit.tokens_alignment import TokensAlignment
+
+    line = Segment.from_tokens([ASRToken(start=start, end=start + 0.5, text=text) for start, text in words])
+    cues = TokensAlignment.subtitle_cues(line.start, line.end, line.text, line.tokens)
+
+    assert [(cue.start, cue.end, cue.text) for cue in cues] == expected
 
 
 @pytest.mark.parametrize(

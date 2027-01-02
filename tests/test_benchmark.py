@@ -177,6 +177,11 @@ async def test_pcm_pacing_uses_chunk_end_deadlines_without_an_eof_delay(monkeypa
     ("a b c d e", "a c f e", (1, 0, 1)),
     ("你 好 世 界", "你 世 界", (0, 0, 1)),  # Character-spaced input used for CER.
     ("go now", "", (0, 0, 2)),
+    ("दिन", "दीन", (1, 0, 0)),  # The vowel signs are part of each word.
+    ("কাল", "কুল", (1, 0, 0)),
+    ("شَعْر", "شِعْر", (1, 0, 0)),
+    ("किताब ली", "किताब", (0, 0, 1)),
+    ("1\ufe0f\u20e3 2\u20e3", "1 2", (0, 0, 0)),  # Keycap styling does not change digits.
 ])
 def test_wer_preserves_edit_breakdown(reference, hypothesis, edits):
     from whisperlivekit.metrics import compute_wer
@@ -193,6 +198,8 @@ def test_wer_preserves_edit_breakdown(reference, hypothesis, edits):
     ("'Bonjour' Paul", "Bonjour Paul"),
     ("'I'm' here", "‘I’m’ here"),
     ("hello ' world", "hello world"),
+    ("‘कला’ यहाँ", "कला यहाँ"),
+    ("İ’yi yaz", "İ'yi yaz"),
 ])
 def test_wer_keeps_contractions_together_without_changing_quoted_words(reference, hypothesis):
     from whisperlivekit.metrics import compute_wer
@@ -354,7 +361,7 @@ async def test_translated_rows_carry_chrf_and_derived_translation_latency(tmp_pa
     report = BenchmarkReport("whisper", "tiny", results=[result],
                              translation=describe_translation_config(config, ["en"]))
     data = report.to_dict()
-    assert data["benchmark_version"] == "3.3"
+    assert data["benchmark_version"] == "3.5"
     # Both halves of the run are named: the recognizer and the translator.
     assert data["config"]["asr"] == {"backend": "whisper", "model": "tiny"}
     assert data["config"]["translation"] == {"source_languages": ["en"], "target_language": "zh",

@@ -541,16 +541,12 @@ def format_transcript(front: Any, fmt: str, duration: float, language: Optional[
         return "\n".join(rows + ([tail] if tail else []))
     segments = []
     for line in lines:
-        words = [
-            {"word": word.text, "start": round(word.start, 2), "end": round(word.end, 2)}
-            for word in TokensAlignment.words(line.tokens or [], sep)
-        ]
         segments.append({
             "start": round(line.start, 2),
             "end": round(line.end, 2),
             "speaker": _speaker(line),
             "text": line.text.strip(),
-            "words": words,
+            "words": TokensAlignment.word_dicts(line.tokens, sep),
         })
     text = join_texts([line.text for line in lines] + [tail])
     return json.dumps(
