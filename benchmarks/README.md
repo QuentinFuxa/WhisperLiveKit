@@ -64,6 +64,24 @@ concatenated from its clips, with exact component boundaries. Use
 may be truncated, so these streams have no aggregate quality score. Their
 component references remain available for inspection.
 
+## Spontaneous speech
+
+FLEURS is read aloud by one person near a microphone, which flatters every backend.
+[spontaneous-180.json](corpora/spontaneous-180.json) holds 22 minutes of people who
+hesitate and have accents: 40 French and 40 English clips of the European Parliament
+([VoxPopuli](https://huggingface.co/datasets/facebook/voxpopuli), CC0), and 50 utterances
+of English meetings ([AMI](https://huggingface.co/datasets/edinburghcstr/ami), CC BY 4.0),
+each heard by a close microphone and by one on the table.
+
+```bash
+python scripts/prepare_spontaneous_benchmark.py   # 2.4 GB, once
+wlk bench --backend nemotron-onnx --languages en,fr \
+  --manifest benchmarks/corpora/spontaneous-180.json --speed 0 --json spontaneous.json
+```
+
+Parliament transcripts are edited: they leave out some hesitations and correct some
+sentences, so no backend can reach 0%. Compare backends, not absolute figures.
+
 ## Stress corpus
 
 Clean clips hide what live audio does to a pipeline. The
