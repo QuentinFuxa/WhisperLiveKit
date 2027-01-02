@@ -230,6 +230,45 @@ async def test_flush_request_commits_once_and_later_audio_is_still_transcribed()
     _assert_asr_metrics(processor, calls=4, tokens=2)
 
 
+class _ReadAheadBackend:
+    """Shows what it reads ahead, and finds at the end that the last word was not one."""
+
+    SAMPLING_RATE = 16_000
+    exact_buffer = True
+
+    def __init__(self):
+        self.end, self.buffer = 0.0, Transcript()
+
+    def insert_audio_chunk(self, audio, audio_stream_end_time):
+        self.end = audio_stream_end_time
+
+    def process_iter(self):
+        self.buffer = Transcript(self.end, self.end, " and then")
+        return [ASRToken(0.0, self.end, " a")], self.end
+
+    def finish(self):
+        return [], self.end
+
+    def get_buffer(self):
+        return self.buffer
+
+
+@pytest.mark.asyncio
+async def test_text_read_ahead_is_shown_whole_and_never_committed():
+    processor = _processor_for(_ReadAheadBackend())
+    processor.sep = ""
+    processor.args.asr_coalesce_min_s = 0
+    running = asyncio.create_task(processor.transcription_processor())
+    await processor.transcription_queue.put(np.zeros(3_200, dtype=np.float32))
+    while not processor.state.tokens:
+        await asyncio.sleep(0)
+    # " a" is the start of " and", not a repeat of it.
+    assert processor.state.buffer_transcription.text == " and then"
+    await processor.transcription_queue.put(SENTINEL)
+    await running
+    assert [token.text for token in processor.state.tokens] == [" a"]
+
+
 @pytest.mark.asyncio
 async def test_final_drain_and_finish_tokens_are_each_counted_once():
     processor = _processor_for(_FinalDrainBackend())

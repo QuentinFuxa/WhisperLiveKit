@@ -174,7 +174,7 @@ async with deepgram.listen.v1.connect(
 
 - `language`: per-session source language. A region-tagged value such as
   `en-US` or `pt_BR` selects its language (`en`, `pt`); the region is kept
-  only for backends that resolve it themselves (`nemotron-mlx-asr`).
+  only for backends that resolve it themselves (`nemotron-mlx-asr`, `nemotron-onnx`).
   `multi` selects automatic language detection, and results then carry
   `languages` when the backend reports the language it detected. A malformed
   tag is rejected when the connection opens
@@ -982,17 +982,16 @@ The `language` query parameter creates an isolated language context for the sess
 
 ## Live Vocabulary
 
-With a Nemotron model (`--backend mlx-audio-asr`), a session can be told which
-phrases to expect: names, product words, or the labels of the page on screen. The
-list can change at every page. Nothing is encoded again: the decoder favors the
-phrases, and words that look like one are compared with it on the audio that is
-already encoded.
+With a Nemotron model (`--backend nemotron-onnx` or `mlx-audio-asr`), a session can
+be told which phrases to expect: names, product words, or the labels of the page on
+screen. The list can change at every page. Nothing is encoded again: the decoder
+favors the phrases, and words that look like one are compared with it on the audio
+that is already encoded.
 
 Phrases given to every session come from a file, one per line:
 
 ```bash
-wlk --backend mlx-audio-asr --asr-model mlx-community/nemotron-labs-unified-asr-0.6b-bf16 \
-  --language en --pcm-input --vocabulary names.txt
+wlk --backend nemotron-onnx --language en --pcm-input --vocabulary names.txt
 ```
 
 A client adds its own with the [`vocabulary` message](#vocabulary), on top of them.

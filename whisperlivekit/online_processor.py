@@ -58,6 +58,12 @@ class OnlineProcessor(Protocol):
 
     # Optional, looked up by name.
     #
+    # exact_buffer = True
+    #     ``get_buffer`` never repeats committed text, and ``finish`` returns all that
+    #     is left: what was shown and is not in it was withdrawn. Without it, the
+    #     pipeline removes committed text from the start of the buffer, and commits the
+    #     last buffer when ``finish`` returns nothing.
+    #
     # flush_utterance() -> Committed
     #     The client asks for what was said so far, without a pause.
     #     ``start_silence`` is called when it is missing.
