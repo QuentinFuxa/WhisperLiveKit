@@ -511,8 +511,8 @@ wlk pull voxtral                   # Voxtral HF model
 wlk pull qwen3-vllm-metal:0.6b    # Qwen3-ASR vLLM Metal 0.6B
 ```
 
-For standard Whisper sizes, a pull that includes faster-whisper also downloads
-the matching Whisper `.pt` checkpoint. The default SimulStreaming policy needs
+For standard Whisper sizes, a pull that includes faster-whisper or mlx-whisper also
+downloads the matching Whisper `.pt` checkpoint. The default SimulStreaming policy needs
 it for decoding. The checkpoint takes extra disk space and is shared with the
 Whisper backend. Use `wlk rm whisper:<size>` to remove it separately.
 

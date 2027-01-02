@@ -1456,7 +1456,7 @@ def test_wlk_pull_requests_what_each_whisper_runtime_loads(tmp_path, monkeypatch
     from faster_whisper.utils import download_model
 
     import whisperlivekit.whisper as whisper
-    from whisperlivekit.cli import WHISPER_SIZES, cmd_pull
+    from whisperlivekit.cli import MLX_WHISPER_REPOS, WHISPER_SIZES, cmd_pull
 
     class CheckpointReached(Exception):
         pass
@@ -1486,6 +1486,11 @@ def test_wlk_pull_requests_what_each_whisper_runtime_loads(tmp_path, monkeypatch
         requests.clear()
         assert cmd_pull(f"faster-whisper:{size}") == 0
         assert requests == [runtime_repo, runtime_checkpoint], size
+
+        if size in MLX_WHISPER_REPOS:
+            requests.clear()
+            assert cmd_pull(f"mlx-whisper:{size}") == 0
+            assert requests == [MLX_WHISPER_REPOS[size], runtime_checkpoint], size
 
         requests.clear()
         with pytest.raises(CheckpointReached):
