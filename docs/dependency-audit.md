@@ -24,11 +24,16 @@ the 57 advisories open on 2026-12-22 no longer match it: Hydra (2), Lightning
   field from the streaming state.
 - Outside the NeMo extras, the only version change per extra and platform is
   pytorch-lightning 2.6.1 to 2.6.6 in the Diart graph on Python 3.12.
+- Both extras cap Torch below 2.16. NeMo 3.1.0 uses `torch.jit.script` at import,
+  and Torch 2.16 removed it. The lock holds older versions, so only a pip install
+  was affected.
 
-Validated on macOS arm64 CPU only. NeMo 3.0.0 and 3.1.0 give the same Sortformer
+Validated on CPU only, first on macOS arm64. NeMo 3.0.0 and 3.1.0 give the same Sortformer
 speaker decisions on 65 seconds of two-speaker audio (v2 and v2.1 checkpoints),
 the same AmberNet language, and the same Canary text and word timestamps on two
-short clips. Nothing was run on Linux or NVIDIA.
+short clips. On Linux x86-64, a pip install from the built wheel (Torch 2.15.0)
+separates two speakers with Sortformer on Python 3.12 and 3.13, and transcribes a
+French clip with Canary on Python 3.12. Nothing was run on NVIDIA.
 
 ## Late November 2026 refresh
 
