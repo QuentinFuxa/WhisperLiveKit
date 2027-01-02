@@ -116,6 +116,25 @@ async def test_words_transcribed_late_still_end_their_turn_at_the_pause():
 
 
 @pytest.mark.asyncio
+async def test_a_word_that_follows_the_draft_replaces_it_once():
+    call = Call()
+    await call.event("speech_started", 0.0)
+    await call.say("Fifteen thousand", 0.1)
+    await call.pause(0.8, probability=0.9, until=1.2)
+    await call.say("euros", 0.6)
+    for step in range(25, 40):
+        await call.event("audio_advanced", step / 20)
+
+    assert call.turns() == [
+        ("StartOfTurn", 0, "Fifteen thousand"),
+        ("EagerEndOfTurn", 0, "Fifteen thousand"),
+        ("TurnResumed", 0, "Fifteen thousand euros"),
+        ("EagerEndOfTurn", 0, "Fifteen thousand euros"),
+        ("EndOfTurn", 0, "Fifteen thousand euros"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_turn_times_out_when_the_microphone_hears_no_more_words():
     call = Call(FluxOptions(eot_timeout_ms=500))
     await call.event("speech_started", 0.0)
