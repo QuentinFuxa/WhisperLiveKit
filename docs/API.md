@@ -441,7 +441,8 @@ with `conversation.item.create`, then ask for the answer with `response.create`:
 - `tool_choice` is `auto`, `none`, `required` or `{"type": "function", "name": ...}`.
   Some servers ignore the last two, Ollama among them
 - The answer that someone interrupts calls nothing: its calls are `incomplete`,
-  without an `arguments.done`, and the model forgets them
+  without an `arguments.done`, and the model forgets them. In the same way, an
+  answer that calls an unknown function is `failed` as a whole
 - A tool can take its time. If someone speaks before its result is there, the model
   answers and knows that the result is missing. `response.create` is refused while
   an answer is in progress: wait for its `response.done`. A client that sends

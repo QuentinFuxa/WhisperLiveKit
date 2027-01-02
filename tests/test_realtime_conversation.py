@@ -542,8 +542,8 @@ async def test_the_model_calls_tools_and_answers_with_their_results(fake_process
         return [(m["role"], m["content"], [c["id"] for c in m.get("tool_calls", [])]) for m in request["messages"][1:]]
 
     assert shape(second) == [
-        ("user", "Lights!", []), ("assistant", "One moment.", ["a", "b"]),
-        ("tool", "on", []), ("tool", "No result yet.", []), ("assistant", "...", []), ("user", "Quick!", []),
+        ("user", "Lights!", []), ("assistant", "One moment.", ["a"]), ("tool", "on", []),
+        ("assistant", "", ["b"]), ("tool", "No result yet.", []), ("assistant", "...", []), ("user", "Quick!", []),
     ]
     # The late result is where the model reads what is new.
     assert shape(third) == [
@@ -584,16 +584,18 @@ async def test_calls_without_ids_a_cut_emoji_and_a_silent_press(fake_processor, 
     monkeypatch.setattr(fake_processor, "words", ["", ""])
     async with _llm() as llm:
         llm.answers = [
-            [_call(None, '{"room": "\ud83d', name="light"), _call(None, '\ude00"}'), _call(None, "{}", name="light")],
+            [_call(None, '{"room": "\ud83d', name="light"), _call(None, '\ude00"}', name="light"),
+             _call(None, "", name="light"), _call(None, "{}", name="light"), _call(None, "", name="time")],
             ["Done."],
         ]
         async with _session(_config(llm.url)) as client:
             client.ask({"type": "session.update", "session": {
-                **_REALTIME["session"], "tools": [_LIGHT], "tool_choice": "required",
+                **_REALTIME["session"], "tools": [_LIGHT, {"type": "function", "name": "time"}],
+                "tool_choice": "required",
             }})
             client.ask({"type": "response.create"})
             output = (await client.until("response.done"))["response"]["output"]
-            assert [item["arguments"] for item in output] == ['{"room": "😀"}', "{}"]
+            assert [item["arguments"] for item in output] == ['{"room": "😀"}', "{}", "{}"]
             for item in output:
                 # A client that cuts a long result can cut an emoji.
                 client.ask({"text": json.dumps({"type": "conversation.item.create", "item": {
@@ -608,8 +610,10 @@ async def test_calls_without_ids_a_cut_emoji_and_a_silent_press(fake_processor, 
             # The answer does not need other tools.
             client.ask({"type": "response.create", "response": {"tools": []}})
             assert (await client.until("response.done"))["response"]["output"][0]["content"][0]["text"] == "Done."
-    assert [message["role"] for message in llm.requests[1]["messages"]] == ["system", "assistant", "tool", "tool"]
-    assert llm.requests[1]["messages"][2]["content"] == "on ?"
+    assert [message["role"] for message in llm.requests[1]["messages"]] == [
+        "system", "user", *["assistant", "tool"] * 3,
+    ]
+    assert llm.requests[1]["messages"][3]["content"] == "on ?"
 
 
 @pytest.mark.asyncio

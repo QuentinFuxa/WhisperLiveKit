@@ -208,7 +208,6 @@ class _Message:
     text: Optional[str]  # None until the speech is transcribed; the arguments of a call
     call_id: str = ""
     name: str = ""
-    response_id: str = ""  # of a call
     previous_id: Optional[str] = None
 
 
@@ -402,8 +401,9 @@ class Conversation:
         if after is not None and not (isinstance(after, str) and after in known | {"root"}):
             raise ClientError("No item has this id.", code="item_not_found", param="previous_item_id")
         if message.role == "output" and after is not None:
-            before = [other for other in self._messages if other.id == after or other.call_id == message.call_id]
-            if after == "root" or before[0].id == after != before[-1].id:
+            order = [other.id for other in self._messages]
+            call = next(m.id for m in self._messages if m.role == "call" and m.call_id == message.call_id)
+            if after == "root" or order.index(after) < order.index(call):
                 raise ClientError("A result comes after its call.", param="previous_item_id")
         previous = self._add(message, after)
         payload = _item(message, "completed")
@@ -460,27 +460,20 @@ class Conversation:
                 waiting.discard(message.call_id)
             elif message.text:
                 late |= waiting & outputs.keys()
-        results: list[dict] = []  # of the calls that the last message makes
-        response_id = ""  # of these calls
 
+        # Chat templates are strict. They want a result after each call, one call at a time
+        # for some models, and the user and the assistant in turns, the user first.
         def add_call(call: _Message) -> None:
-            nonlocal response_id
-            # Some models only know one call at a time: group only those that were made together.
-            if not results or call.call_id in late or call.response_id != response_id or not response_id:
-                prompt.extend(results)
-                results.clear()
-                if not prompt or prompt[-1]["role"] != "assistant":
-                    prompt.append({"role": "assistant", "content": ""})
-                prompt[-1]["tool_calls"] = []
-                response_id = call.response_id
-            prompt[-1]["tool_calls"].append({
+            if not prompt or prompt[-1]["role"] != "assistant":
+                prompt.append({"role": "assistant", "content": ""})
+            prompt[-1]["tool_calls"] = [{
                 "id": call.call_id,
                 "type": "function",
                 "function": {"name": call.name, "arguments": call.text},
-            })
-            # Every call must be followed by a result, and someone may speak before it is known.
+            }]
+            # Someone may speak before the result is known.
             result = outputs.get(call.call_id, "No result yet.")
-            results.append({"role": "tool", "tool_call_id": call.call_id, "content": result})
+            prompt.append({"role": "tool", "tool_call_id": call.call_id, "content": result})
 
         for message in messages:
             if message.role == "call":
@@ -488,26 +481,24 @@ class Conversation:
                 if message.call_id not in late:
                     add_call(message)
                 continue
-            if message.role == "output" and message.call_id in late:
-                add_call(calls[message.call_id])
-                late.discard(message.call_id)
-                continue
-            if message.role != "output" and not message.text:
-                continue
-            prompt += results
-            results.clear()
             if message.role == "output":
+                if message.call_id in late:
+                    add_call(calls[message.call_id])
+                    late.discard(message.call_id)
                 continue
-            if prompt and prompt[-1]["role"] == "tool" and message.role != "assistant":
-                # Someone spoke before the answer. Some chat templates require one.
-                prompt.append({"role": "assistant", "content": "..."})
+            if not message.text:
+                continue
+            if message.role == "user" and prompt and prompt[-1]["role"] == "tool":
+                prompt.append({"role": "assistant", "content": "..."})  # someone spoke before the answer
             if prompt and prompt[-1]["role"] == message.role:
-                # Chat templates often require alternating roles, and a turn that
-                # resumes before its answer starts is one message anyway.
+                # A turn that resumes before its answer starts is one message.
                 prompt[-1]["content"] += "\n" + message.text
             else:
                 prompt.append({"role": message.role, "content": message.text})
-        return prompt + results
+        first = next((i for i, message in enumerate(prompt) if message["role"] != "system"), None)
+        if first is not None and prompt[first]["role"] != "user":
+            prompt.insert(first, {"role": "user", "content": "..."})
+        return prompt
 
     # Turns
 
@@ -713,15 +704,19 @@ class Conversation:
                 server_id, call = calls.get(piece["index"], ("", None))
                 if piece["id"] and server_id:
                     new = piece["id"] != server_id
-                else:  # without ids, nor indexes maybe
-                    new = call is None or bool(piece["name"]) and _is_json_object(call.text)
+                else:
+                    # Without ids, and maybe without indexes. Some servers repeat the name in each piece.
+                    new = call is None or bool(piece["name"]) and (
+                        piece["name"] != call.name
+                        or bool(piece["arguments"].strip()) and _is_json_object(call.text)
+                    )
                 if new:
                     if piece["name"] not in offered:
                         logger.error("The language model called %r, which is not one of its tools", piece["name"])
                         raise LLMError("The language model wrote an invalid tool call.")
                     used = {message.call_id for message in self._messages}
                     call_id = piece["id"] if piece["id"] and piece["id"] not in used else new_id("call")
-                    call = _Message(new_id("item"), "call", "", call_id, piece["name"], response_id)
+                    call = _Message(new_id("item"), "call", "", call_id, piece["name"])
                     calls[piece["index"]] = (piece["id"], call)
                     await add(call)
                 if piece["arguments"]:
