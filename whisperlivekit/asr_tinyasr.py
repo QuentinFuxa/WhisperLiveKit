@@ -282,12 +282,27 @@ class TinyASROnlineProcessor:
         ready = 0
         while ready < len(self._words) and self._sent - self._words[ready]["end"] >= self.asr.commit_margin:
             ready += 1
-        words = self._words[_covered(self._early, self._words):ready]
-        if words and ready == len(self._words):
+        covered = _covered(self._early, self._words)
+        words = self._words[covered:ready]
+        if not words:
+            return []
+        if ready == len(self._words):
             # Whether the sentence stops here is not decided yet.
             words = words[:-1] + [{**words[-1], "text": words[-1]["text"].rstrip(_END_MARKS)}]
+        # It is once other words follow.
+        mark = self._missing_mark(self._early[-1], self._words[covered - 1]) if covered else []
+        if mark:
+            self._early[-1] = {**self._early[-1], "text": self._early[-1]["text"] + mark[0]["text"]}
         self._early = self._early + words
-        return words
+        return mark + words
+
+    @staticmethod
+    def _missing_mark(committed, word):
+        """The end mark of a word that was committed without it, as a word to join to it."""
+        mark = word["text"][len(word["text"].rstrip(_END_MARKS)):]
+        if not mark or committed["text"][-1] in _END_MARKS:
+            return []
+        return [{**word, "start": word["end"], "text": mark, "join": True}]
 
     def _rest_of(self, sentence):
         """What a finished sentence adds to its words committed early."""
@@ -296,11 +311,9 @@ class TinyASROnlineProcessor:
         self._early = self._early[len(done):]
         covered = _covered(done, sentence)
         rest = sentence[covered:]
-        if covered:
-            last = sentence[covered - 1]
-            mark = last["text"][len(last["text"].rstrip(_END_MARKS)):]
-            if mark and not done[-1]["text"].endswith(mark):
-                rest = [{**last, "start": last["end"], "text": mark, "join": True}] + rest
+        # Words of the next sentence can be out already: the mark would follow them.
+        if covered and not self._early:
+            rest = self._missing_mark(done[-1], sentence[covered - 1]) + rest
         return rest
 
     def process_iter(self, is_last=False):

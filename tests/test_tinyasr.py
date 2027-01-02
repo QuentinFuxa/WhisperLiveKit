@@ -148,6 +148,17 @@ def test_early_words_of_the_next_sentence_survive_the_end_of_the_previous_one(pr
     assert processor.get_buffer().text == " five"
 
 
+def test_a_late_end_mark_is_not_put_after_words_of_the_next_sentence(processor):
+    script = _Script([_open("one two three four")], [], [], [_commit("one two."),
+                     {"type": "partial", "open": _words("three four", 1.0), "tail": []}])
+    assert "".join(_committed(processor, script)) == " one two three four"
+
+
+def test_an_end_mark_held_back_comes_before_the_next_sentence(processor):
+    script = _Script([_open("one two.")], [], [], [_open("one two. three four")], [_commit("one two.")])
+    assert _committed(processor, script) == ["", " one", " two", ". three four", ""]
+
+
 def test_a_large_margin_waits_for_the_end_of_the_sentence(processor):
     processor.asr.commit_margin = 1000
     script = _Script([_open("ask not what")], [], [], [_commit("ask not what.")])
