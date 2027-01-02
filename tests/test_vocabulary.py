@@ -79,6 +79,16 @@ def test_what_was_just_heard_tells_which_phrases_matter():
     assert index.likely([]) == ()
 
 
+def test_vowel_signs_tell_words_apart_and_accents_do_not():
+    # Hindi "game" and "open", Thai "house" and "bloom": only their marks differ.
+    index = PhraseIndex(["खेल", "खोल", "บ้าน", "บาน", "côté", "اُردُو"])
+    for word in ("खेल", "खोल", "บ้าน", "บาน"):
+        assert index.likely([word]) == (word,)
+    assert index.likely(["दिन"]) == ()
+    assert index.likely(["cote"]) == index.likely(["co\u0302te\u0301"]) == ("côté",)
+    assert index.likely(["اردو"]) == ("اُردُو",)
+
+
 def test_only_unusual_spellings_are_imposed():
     assert all(map(keeps_its_spelling, ("WhisperLiveKit", "README.md", "GIMP", "Q3 2026")))
     assert not any(map(keeps_its_spelling, ("Settings", "New York", "save", "Élodie")))

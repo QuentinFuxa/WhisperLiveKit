@@ -107,10 +107,9 @@ class DictatedNames:
             if len(key) < 3 or not _NAME.search(phrase) or " " in phrase and not _extension(phrase):
                 continue
             self.names.setdefault(key, phrase)
-            start, parts = "", _PARTS.findall(phrase)
-            for part in parts:
-                start += bare(part)
-                self._starts.add(start)
+            parts = [part.start() for part in _PARTS.finditer(phrase)]
+            # Up to the next part: a vowel sign belongs to the letter before it.
+            self._starts.update(bare(phrase[:end]) for end in (*parts[1:], len(phrase)))
             marks = sum(not char.isalnum() for char in phrase)
             self._longest = max(self._longest, len(parts) + 2 * marks)
 
