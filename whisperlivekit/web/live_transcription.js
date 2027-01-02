@@ -292,6 +292,7 @@ function setupWebSocket() {
         statusText.textContent = serverUseAudioWorklet
           ? "Connected. Using AudioWorklet (PCM)."
           : "Connected. Using MediaRecorder (WebM).";
+        if (isExtension && data.vocabulary?.supported) followPage(websocket);
         if (configReadyResolve) configReadyResolve();
         return;
       }
@@ -300,6 +301,13 @@ function setupWebSocket() {
       // These are only sent when a client explicitly opts in via ?mode=diff.
       if (data.type === "diff" || data.type === "snapshot") {
         console.warn("Received diff-protocol message but frontend is in full mode; ignoring.", data.type);
+        return;
+      }
+
+      // The answers to the page's phrases carry no transcript.
+      if (data.type === "vocabulary") return;
+      if (data.type === "error") {
+        console.warn("The server refused a message:", data.error);
         return;
       }
 
@@ -633,6 +641,33 @@ function drawWaveform() {
   waveCtx.stroke();
 
   animationFrame = requestAnimationFrame(drawWaveform);
+}
+
+// Tell the server the words of the page on screen, which are those a user is likely to
+// say, and again each time they change.
+async function followPage(socket) {
+  let last = JSON.stringify({ type: "vocabulary", phrases: [] });
+  while (socket.readyState === WebSocket.OPEN) {
+    let phrases = [];
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ["web/page_phrases.js"],
+      });
+      phrases = result || [];
+    } catch (error) {
+      // Another site than the one where the icon was clicked, chrome:// pages, the web store:
+      // the words of the previous page are no longer on screen.
+      console.debug("This page cannot be read:", error.message);
+    }
+    const message = JSON.stringify({ type: "vocabulary", phrases });
+    if (message !== last && socket.readyState === WebSocket.OPEN) {
+      socket.send(message);
+      last = message;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
 }
 
 async function startRecording() {

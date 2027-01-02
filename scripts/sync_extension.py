@@ -35,8 +35,8 @@ def sync_extension_files():
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_path, dest_path)
 
-    # PCM mode loads these URLs from /web in both the page and extension.
-    for filename in ("pcm_worklet.js", "recorder_worker.js"):
+    # PCM mode loads the first two from /web in both the page and extension.
+    for filename in ("pcm_worklet.js", "recorder_worker.js", "page_phrases.js"):
         dest_path = extension_dir / "web" / filename
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(web_dir / filename, dest_path)
