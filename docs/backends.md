@@ -291,6 +291,14 @@ whether there is a provisional tail, whether token times are word-accurate, and
 whether a commit is a symbol or a window. An unrecognised mlx-audio family gets
 the windowed profile.
 
+Parakeet TDT 0.6B v3 has a profile too: 25 European languages, which it tells apart by
+itself. It is an offline model, so each step decodes the last seconds again and commits
+what two steps agree on:
+
+```bash
+wlk --backend mlx-audio-asr --asr-model mlx-community/parakeet-tdt-0.6b-v3
+```
+
 `nemotron-mlx-asr` and `cohere-mlx` are kept as aliases: they select this
 backend with their own model flag (`--nemotron-mlx-asr-model`,
 `--cohere-mlx-model`), which still works.

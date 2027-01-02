@@ -220,6 +220,8 @@ class MlxAudioProfile:
     # Imported before the weights load, when the family ships as a module of its
     # own that an older mlx-audio does not have.
     required_module: str = ""
+    # ``generate`` refuses a NumPy array.
+    takes_mlx_audio: bool = False
 
     def capabilities(self) -> AsrCapabilities:
         """What this family declares to the config, the display and the stats."""
@@ -266,6 +268,19 @@ COHERE_PROFILE = MlxAudioProfile(
     required_module="mlx_audio.stt.models.cohere_asr_v2",
 )
 
+# NVIDIA's offline transducer, 25 European languages. It finds the language by itself and
+# cannot be told. Its symbols come with the encoder frame that wrote them.
+PARAKEET_PROFILE = MlxAudioProfile(
+    name="parakeet",
+    streaming_shape=WINDOWED,
+    language_prompt=_passthrough_prompt,
+    word_separator=_word_separator,
+    timestamp_source=TIMESTAMP_ENCODER_FRAME,
+    emits_provisionals=True,
+    generate_kwargs=_plain_generate_kwargs,
+    takes_mlx_audio=True,
+)
+
 GENERIC_PROFILE = MlxAudioProfile(
     name="generic",
     streaming_shape=WINDOWED,
@@ -280,14 +295,14 @@ GENERIC_PROFILE = MlxAudioProfile(
 
 PROFILES: Mapping[str, MlxAudioProfile] = {
     profile.name: profile
-    for profile in (NEMOTRON_PROFILE, UNIFIED_PROFILE, COHERE_PROFILE, GENERIC_PROFILE)
+    for profile in (NEMOTRON_PROFILE, UNIFIED_PROFILE, COHERE_PROFILE, PARAKEET_PROFILE, GENERIC_PROFILE)
 }
 
 # The repository-leaf marker that selects a family. The quant suffix varies per
 # repository (``...-0.6b``, ``...-0.6b-8bit``) and a local path's last component
 # is the same name, so the leaf is matched, not the whole id.
 _FAMILY_MARKERS = (("unified-asr", UNIFIED_PROFILE), ("nemotron", NEMOTRON_PROFILE),
-                   ("cohere", COHERE_PROFILE))
+                   ("cohere", COHERE_PROFILE), ("parakeet", PARAKEET_PROFILE))
 
 
 def profile_for(model_id) -> MlxAudioProfile:
@@ -307,6 +322,25 @@ def profile_for(model_id) -> MlxAudioProfile:
 # ---------------------------------------------------------------------------
 # The shared model
 # ---------------------------------------------------------------------------
+
+def _segments(result):
+    """The segments of a result, each with its words when the family times them."""
+    if getattr(result, "segments", None):
+        return list(result.segments)
+    segments = []
+    for sentence in getattr(result, "sentences", None) or []:
+        words = []
+        for token in sentence.tokens:
+            if token.text[:1].isspace() or not words:
+                words.append({"word": token.text.strip(), "start": token.start, "end": token.end})
+            else:
+                words[-1].update(word=words[-1]["word"] + token.text.rstrip(), end=token.end)
+        words = [word for word in words if word["word"]]
+        if words:
+            segments.append({"text": sentence.text, "start": words[0]["start"], "end": words[-1]["end"],
+                             "words": words})
+    return segments
+
 
 class _Window:
     """One decode's segments and the language they were decoded in.
@@ -425,6 +459,10 @@ class MlxAudioASR:
         ).result()
 
     def _transcribe_on_model_thread(self, audio, language):
+        if self.profile.takes_mlx_audio:
+            import mlx.core as mx
+
+            audio = mx.array(audio)
         try:
             out = self.model.generate(
                 audio, **self.profile.generate_kwargs(language)
@@ -436,7 +474,7 @@ class MlxAudioASR:
             logger.warning("%s: no word alignment for this window: %s",
                            self.profile.name, exc)
             return _Window([], language)
-        return _Window(list(out.segments or []), language)
+        return _Window(_segments(out), language)
 
     def ts_words(self, window):
         """One token per word — the timestamp heads' own granularity."""
