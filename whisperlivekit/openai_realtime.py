@@ -559,11 +559,14 @@ class _RealtimeSession:
         await self.send_session("updated")
 
     async def update_vllm_session(self, event: dict) -> None:
+        if not self.vllm and self.adapter is None:
+            # These clients send 16 kHz audio even after a refused update.
+            self.settings = _Settings(audio_format="pcm16_16k")
+        self.vllm = True
         transcription = _parse_transcription(
             {name: event.get(name) for name in ("model", "language", "prompt")}, "session"
         )
         await self._apply(_Settings(audio_format="pcm16_16k", transcription=transcription))
-        self.vllm = True
 
     async def _start(self) -> None:
         if self.adapter is not None:
@@ -668,10 +671,10 @@ class _RealtimeSession:
         kind = event.get("type")
         if kind == "input_audio_buffer.append":
             await self.append(event)
-        elif kind == "session.update" and "session" not in event:
+        elif kind == "session.update" and "session" not in event and "model" in event:
             await self.update_vllm_session(event)
         elif kind == "session.update":
-            await self.update_session(event["session"], beta=False)
+            await self.update_session(event.get("session"), beta=False)
         elif kind == "transcription_session.update":
             self.beta = True
             await self.update_session(event.get("session"), beta=True)
