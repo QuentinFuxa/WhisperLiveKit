@@ -4,7 +4,7 @@ import math
 import re
 import traceback
 from time import perf_counter, time
-from typing import Any, AsyncGenerator, List, Optional, Union
+from typing import Any, AsyncGenerator, Dict, List, Optional, Union
 
 import numpy as np
 
@@ -19,6 +19,7 @@ from whisperlivekit.core import (
     online_translation_factory,
 )
 from whisperlivekit.dictation import DictationProcessor
+from whisperlivekit.mentions import MentionFinder
 from whisperlivekit.metrics_collector import SessionMetrics
 from whisperlivekit.processing_queue import (
     SENTINEL,
@@ -43,7 +44,7 @@ from whisperlivekit.timed_objects import (
 )
 from whisperlivekit.tokens_alignment import TokensAlignment, resolve_retention_seconds
 from whisperlivekit.translation_processor import close_translation, run_translation
-from whisperlivekit.vocabulary import normalize_phrases
+from whisperlivekit.vocabulary import normalize_vocabulary
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +108,8 @@ class AudioProcessor:
     # every guarded emission site skips. __init__ replaces it with the session's
     # real tap.
     event_tap: EventTap = EventTap()
+    # The same for this one: without a list, it reads nothing.
+    _mentions: MentionFinder = MentionFinder()
 
     # Whether every output line carries its words and their times.
     include_words: bool = False
@@ -239,6 +242,7 @@ class AudioProcessor:
                 context=session_context,
             )
             self.sep = self.transcription.asr.sep
+            self._mentions = MentionFinder()
             self._server_vocabulary = getattr(models, "vocabulary", ())
             if self._server_vocabulary:
                 self._apply_vocabulary(self._server_vocabulary)
@@ -685,6 +689,7 @@ class AudioProcessor:
                 # Synthetic buffer recovery did not come from a counted backend
                 # call, but it still creates output tokens exposed to consumers.
                 self.metrics.n_tokens_produced += synthetic_token_count
+                self._mentions.read(final_tokens, self.sep)
                 async with self.lock:
                     self.state.tokens.extend(final_tokens)
                     self.state.buffer_transcription = _buffer_transcript
@@ -872,6 +877,9 @@ class AudioProcessor:
 
                 candidate_end_times.append(current_audio_processed_upto)
 
+                self._mentions.read(new_tokens, self.sep)
+                if segmentation_silence is not None or isinstance(item, (ChangeSpeaker, FlushRequest)):
+                    self._mentions.end()
                 async with self.lock:
                     self.state.tokens.extend(new_tokens)
                     self.state.buffer_transcription = _buffer_transcript
@@ -1265,8 +1273,11 @@ class AudioProcessor:
                 raise RuntimeError(self.processing_error) from None
             raise
 
-    def set_vocabulary(self, phrases: List[str]) -> tuple[int, int]:
+    def set_vocabulary(self, phrases: List[Union[str, Dict[str, Any]]]) -> tuple[int, int]:
         """Replace the phrases this session expects, on top of the server's.
+
+        A phrase is a string, or ``{"text": ..., "id": ...}`` to be told when it is said:
+        the line then has it in its ``mentions``, with that identifier.
 
         Takes effect on the audio not transcribed yet, at any time in the session.
         Returns how many phrases were kept, and how many were ignored.
@@ -1274,8 +1285,9 @@ class AudioProcessor:
         capabilities = declared_capabilities(self.args.backend, getattr(self.args, "asr_model", ""))
         if not self.transcription or not capabilities.takes_vocabulary:
             raise ValueError("This server's backend takes no vocabulary.")
-        kept, ignored = normalize_phrases(phrases)
+        kept, ids, ignored = normalize_vocabulary(phrases)
         self._apply_vocabulary(self._server_vocabulary + kept)
+        self._mentions.set_phrases(self._server_vocabulary + kept, ids)
         return len(kept), ignored
 
     def _apply_vocabulary(self, phrases) -> None:

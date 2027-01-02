@@ -15,26 +15,65 @@ from os.path import commonprefix
 
 MAX_PHRASES = 2000
 MAX_PHRASE_CHARS = 100
+MAX_ID_CHARS = 100
+# They all come back each time the phrase is said.
+MAX_IDS_PER_PHRASE = 50
 # Longer phrases still guide the decoder; they are only not looked up by likeness.
 MAX_WORDS = 5
 
 
-def normalize_phrases(phrases):
-    """A client's list, cleaned: ``(phrases kept, number ignored)``.
+def _valid(text):
+    """Without the half characters that JavaScript leaves when it cuts an emoji: they can
+    neither be given to a model nor sent back."""
+    return text.encode("utf-8", "ignore").decode("utf-8")
+
+
+def _entry(entry):
+    """``(text, identifier or None)`` of an entry of a client's list."""
+    if isinstance(entry, str):
+        return _valid(entry), None
+    if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+        raise ValueError('vocabulary must be a list of strings, or of {"text": ..., "id": ...} objects.')
+    identifier = entry.get("id")
+    if not (identifier is None or isinstance(identifier, str) and len(identifier) <= MAX_ID_CHARS
+            # Beyond that, JavaScript clients would get another number back.
+            or type(identifier) is int and abs(identifier) < 2**53):
+        raise ValueError(
+            f"The id of a phrase must be a string of at most {MAX_ID_CHARS} characters, or an integer below 2^53.")
+    if isinstance(identifier, str) and _valid(identifier) != identifier:
+        raise ValueError("The id of a phrase has half of a character, such as an emoji cut in two.")
+    return _valid(entry["text"]), identifier
+
+
+def normalize_vocabulary(entries):
+    """A client's list, cleaned: ``(phrases kept, {phrase: identifiers}, number ignored)``.
 
     A page has labels that are whole paragraphs, and some pages never end. What does
-    not fit is ignored, and counted, so that it does not cost the user the rest.
+    not fit is ignored, and counted, so that it does not cost the user the rest. Two
+    contacts called Ada Martin are one phrase with two identifiers.
     """
-    if not isinstance(phrases, (list, tuple)) or not all(isinstance(p, str) for p in phrases):
+    if not isinstance(entries, (list, tuple)):
         raise ValueError("vocabulary must be a list of strings.")
     kept, ignored = {}, 0
-    for phrase in phrases:
-        phrase = " ".join(phrase.split())
+    for text, identifier in map(_entry, entries):
+        phrase = " ".join(text.split())
         if len(phrase) <= MAX_PHRASE_CHARS and any(char.isalnum() for char in phrase):
-            kept[phrase] = None
+            identifiers = kept.setdefault(phrase, {})
+            if identifier is not None:
+                identifiers[identifier] = None
         else:
             ignored += 1
-    return tuple(kept)[:MAX_PHRASES], ignored + max(0, len(kept) - MAX_PHRASES)
+    phrases = tuple(kept)[:MAX_PHRASES]
+    ignored += len(kept) - len(phrases)
+    ids = {phrase: tuple(kept[phrase])[:MAX_IDS_PER_PHRASE] for phrase in phrases if kept[phrase]}
+    ignored += sum(len(kept[phrase]) - len(found) for phrase, found in ids.items())
+    return phrases, ids, ignored
+
+
+def normalize_phrases(phrases):
+    """The same for a list without identifiers: ``(phrases kept, number ignored)``."""
+    kept, _, ignored = normalize_vocabulary(phrases)
+    return kept, ignored
 
 
 def read_vocabulary(path):

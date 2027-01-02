@@ -688,7 +688,8 @@ Sent once, immediately after the connection is accepted.
   },
   "vocabulary": {
     "supported": false,
-    "maxPhrases": 2000
+    "maxPhrases": 2000,
+    "phraseIds": true
   }
 }
 ```
@@ -700,7 +701,7 @@ Sent once, immediately after the connection is accepted.
 | `mode`            | string | `"full"` or `"diff"`, echoing the requested mode. |
 | `context`         | object | Decoder-context capability for the configured backend. |
 | `words`           | bool   | `true` when the session asked for `words=true`; absent otherwise. |
-| `vocabulary`      | object | Whether the backend takes a [live vocabulary](#live-vocabulary), and how many phrases. |
+| `vocabulary`      | object | Whether the backend takes a [live vocabulary](#live-vocabulary), how many phrases, and that they can have [identifiers](#phrase-identifiers). |
 
 ### Transcription Update (full mode)
 
@@ -766,6 +767,7 @@ Each element in `lines` has the following shape:
 | `translation`       | string | Conditional | Present only when translation is enabled and available for this line. |
 | `detected_language` | string | Conditional | Present only when language detection produced a result for this line (e.g. `"en"`). |
 | `words`             | array  | Conditional | Present on speech lines when the session asked for `words=true`. See [Word times](#word-times). |
+| `mentions`          | array  | Conditional | Present when the line says a phrase that the client listed with an `id`. See [Phrase identifiers](#phrase-identifiers). |
 
 #### Word times
 
@@ -916,6 +918,19 @@ longer than 100 characters or without a letter or digit, and those after the fir
 ```json
 {"type": "vocabulary", "phrases": 3, "ignored": 0}
 ```
+
+An entry can also be an object with an identifier of the client's own, which the server
+gives back when the phrase is said: see [Phrase identifiers](#phrase-identifiers). Both
+kinds can be in the same list.
+
+```json
+{"type": "vocabulary", "phrases": ["README.md", {"text": "Quentin Fuxa", "id": "contact-42"}]}
+```
+
+An `id` is a string of at most 100 characters, or an integer below 2^53. A
+list with another one, or with one that holds half of an emoji, is refused. Entries with the
+same text count as one phrase, which keeps its first 50 identifiers; the others are counted
+in `ignored`.
 
 Each message replaces the previous one; an empty list clears it. See
 [Live Vocabulary](#live-vocabulary). A message the server cannot apply is answered
@@ -1088,6 +1103,67 @@ Nemotron Unified on other recordings, each with its own list:
 
 On an M5 MacBook, a new list of 1000 phrases takes 15 ms to read. With it, Nemotron
 computes for 20 ms per second of speech after its encoder, instead of 6 ms.
+
+### Phrase Identifiers
+
+A client knows what its phrases stand for: a contact, a product, a file, a command, a
+button. It can give each one an identifier of its own in the
+[`vocabulary` message](#vocabulary), and does not have to search the transcript for it:
+
+```json
+{"type": "vocabulary", "phrases": [
+  {"text": "Ada Martin", "id": "contact-7"},
+  {"text": "Ada Martin", "id": "contact-31"},
+  {"text": "Atlas", "id": "product-2"},
+  {"text": "Atlas Pro", "id": "product-3"}
+]}
+```
+
+The lines that say one of them then have its identifier, in the order of the text:
+
+```json
+{
+  "speaker": 1,
+  "text": " Send the atlas pro quote to Ada Martin.",
+  "start": "0:00:00.40",
+  "end": "0:00:02.90",
+  "mentions": [
+    {"phrase": "Atlas Pro", "ids": ["product-3"], "start": 0.82, "end": 1.44},
+    {"phrase": "Ada Martin", "ids": ["contact-7", "contact-31"], "start": 2.1, "end": 2.8}
+  ]
+}
+```
+
+- Several `ids` mean that several entries have this name. The server does not choose:
+  only the client can tell, or ask.
+- The longest phrase wins: "atlas pro" does not name `Atlas`, even if `Atlas Pro` is in the
+  list without an `id`.
+- Case does not matter, nor does a space inside of a name: "whisper live kit" names
+  `WhisperLiveKit`, "l'atlas" names `Atlas`. What makes another name does: `C`, `C++` and
+  `C#`, or `1.5`, `1 5` and `15`, so "10 000" does not name `10000`. A Latin accent more or less is accepted when no phrase is
+  written the same way: "Jose" names `José`, unless `Jose` is in the list too.
+- A name does not go on after a comma or the end of a sentence, unless the phrase has one
+  there: "ask Ada, Martin is away" does not name `Ada Martin`. List both spellings of a name
+  that is often written with a comma, such as `Washington, D.C.` Words joined by a slash or a
+  hyphen are one word: "Atlas-based" does not name `Atlas`.
+- Nothing is guessed from a word that looks like a phrase: what the model misheard, and the
+  vocabulary did not correct, names nothing. Neither does a number written in another way,
+  such as "version two" for `Version 2`.
+- Chinese, Japanese and Thai do not mark their words, so a short name is also found inside of
+  a longer word: 京都 in 東京都, unless 東京都 is in the list.
+- A mention says that the phrase was said, not what the user wants of it: "not Atlas, Atlas
+  Pro" mentions both.
+- With diarization, a phrase split between two speakers is on neither line.
+- Only confirmed text has mentions. While a phrase may go on, its mention can change:
+  `Atlas` becomes `Atlas Pro`. It no longer does after the end of the sentence, or once
+  2 seconds without speech separate it from the next words.
+- A phrase is looked up in the list in effect when its first word was confirmed. A later list
+  does not change the mentions already sent.
+- `start` and `end` are seconds from the start of the stream, as in [Word times](#word-times).
+
+One thing can have several phrases with the same `id`, such as a full name and a nickname.
+An `id` can be a database key, a path, or what finds a button again in a page. In Python,
+`AudioProcessor.set_vocabulary` takes the same objects.
 
 ## Per-Session Decoder Context
 

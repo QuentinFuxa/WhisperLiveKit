@@ -226,6 +226,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     getattr(transcription_engine.args, "asr_model", ""),
                 ).takes_vocabulary,
                 "maxPhrases": MAX_PHRASES,
+                "phraseIds": True,
             },
         })
         results_generator = await audio_processor.create_tasks()
