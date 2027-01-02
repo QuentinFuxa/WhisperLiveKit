@@ -65,7 +65,7 @@ def backend_supports_language(backend: str, language: str, engine_kwargs: Option
         raise ValueError(f"Unknown benchmark backend: {backend}")
     langs = BACKEND_LANGUAGES[backend]
     if langs is None:
-        from whisperlivekit.whisper.tokenizer import LANGUAGES
+        from whisperlivekit.languages import LANGUAGES
         return language in LANGUAGES
     return language in langs
 

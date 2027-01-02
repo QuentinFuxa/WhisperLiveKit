@@ -41,10 +41,10 @@ Usage::
 import asyncio
 import logging
 import math
-import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from whisperlivekit.audio_formats import load_audio_pcm
 from whisperlivekit.timed_objects import ASRToken, FrontData, join_texts
 
 logger = logging.getLogger(__name__)
@@ -65,53 +65,6 @@ def _parse_time(time_str: str) -> float:
     if len(parts) == 2:
         return int(parts[0]) * 60 + float(parts[1])
     return float(parts[0])
-
-
-def _load_audio_pcm_soundfile(audio_path: str, sample_rate: int) -> Optional[bytes]:
-    """Decode via soundfile when the file already matches the target format.
-
-    Returns None when the file cannot be decoded or needs resampling or
-    downmixing; those stay ffmpeg's job.
-    """
-    try:
-        import numpy as np
-        import soundfile as sf
-    except ImportError:
-        return None
-    try:
-        data, sr = sf.read(str(audio_path), dtype="float32", always_2d=True)
-    except Exception:
-        return None
-    if sr != sample_rate or data.shape[1] != 1:
-        return None
-    # libsndfile does not scale floating-point WAV data when reading int16;
-    # normalized recordings would otherwise become almost entirely silence.
-    return np.clip(np.rint(data[:, 0] * 32768), -32768, 32767).astype("<i2").tobytes()
-
-
-def load_audio_pcm(audio_path: str, sample_rate: int = SAMPLE_RATE) -> bytes:
-    """Load any audio file and convert to PCM s16le mono.
-
-    Files soundfile can decode at the target rate and channel count need no
-    external executable, which keeps the standard test samples usable on
-    runners without ffmpeg; everything else is converted via ffmpeg.
-    """
-    pcm = _load_audio_pcm_soundfile(audio_path, sample_rate)
-    if pcm is not None:
-        return pcm
-    cmd = [
-        "ffmpeg", "-i", str(audio_path),
-        "-f", "s16le", "-acodec", "pcm_s16le",
-        "-ar", str(sample_rate), "-ac", "1",
-        "-loglevel", "error",
-        "pipe:1",
-    ]
-    proc = subprocess.run(cmd, capture_output=True)
-    if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg conversion failed: {proc.stderr.decode().strip()}")
-    if not proc.stdout:
-        raise RuntimeError(f"ffmpeg produced no output for {audio_path}")
-    return proc.stdout
 
 
 # ---------------------------------------------------------------------------

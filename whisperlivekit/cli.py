@@ -827,8 +827,9 @@ def cmd_pull(spec: str):
     print(f"\n  Pulling model: {spec}\n")
 
     # SimulStreaming runs one of these for the encoder and Whisper for the decoder.
+    # Without PyTorch, LocalAgreement runs the first alone.
     size = spec.partition(":")[2] or spec
-    if size in WHISPER_SIZES and any(backend in ("faster-whisper", "mlx-whisper") for backend, _, _ in targets):
+    if size in WHISPER_SIZES and _module_available("torch") and any(backend in ("faster-whisper", "mlx-whisper") for backend, _, _ in targets):
         targets.extend(_resolve_pull_target(f"whisper:{size}"))
 
     for backend_id, repo_id, label in targets:
@@ -1611,8 +1612,6 @@ def cmd_check():
     checks = [
         ("Python >= 3.11", sys.version_info >= (3, 11)),
         ("ffmpeg", _check_ffmpeg()),
-        ("torch", _module_available("torch")),
-        ("torchaudio", _module_available("torchaudio")),
         ("faster-whisper", _module_available("faster_whisper")),
         ("uvicorn", _module_available("uvicorn")),
         ("fastapi", _module_available("fastapi")),
@@ -1624,6 +1623,10 @@ def cmd_check():
         print(f"  {icon}  {name}")
         if not ok:
             all_ok = False
+    if _module_available("torch"):
+        print("  \033[32m OK\033[0m  torch")
+    else:
+        print("  \033[90m  -\033[0m  torch is not installed: Whisper runs with LocalAgreement, not SimulStreaming")
 
     print()
     if all_ok:

@@ -2,6 +2,34 @@
 
 Choose a backend for the hardware and languages you need. Installation extras are declared in [pyproject.toml](../pyproject.toml).
 
+## Without PyTorch
+
+`pip install whisperlivekit` includes PyTorch, which Whisper needs for SimulStreaming, its default policy.
+On Linux x86_64 PyTorch also brings the CUDA libraries, which are of no use without an NVIDIA GPU. uv can
+leave it out (version 0.9.10 or later):
+
+```bash
+echo torch | uv tool install whisperlivekit --excludes -
+wlk --backend nemotron-onnx --language fr    # 25 European languages, on any CPU
+```
+
+| Installed size, Python 3.12, January 2027 | With PyTorch | Without |
+|---|---|---|
+| Linux x86_64 | 5.9 GB | 0.4 GB |
+| macOS, Apple Silicon | 0.8 GB | 0.2 GB |
+
+Model weights come on top, at first use.
+
+- [Nemotron Unified](#nemotron-unified) and [TinyASR](#tinyasr-experimental) never use PyTorch.
+- Whisper runs on faster-whisper with LocalAgreement instead of SimulStreaming, and says so at startup. Words
+  are committed when two successive passes agree on them.
+- Translation then needs an explicit `--language`, as always with LocalAgreement.
+- `--backend whisper`, `--encoder-model-path`, `--decoder-model-path`, `--lora-path`, NLLB translation, Cohere,
+  Voxtral HF, Qwen3-ASR through Transformers or vLLM, FunASR, Canary, and diarization with NeMo or Diart need PyTorch.
+
+Keep PyTorch on a machine with an NVIDIA GPU, where SimulStreaming decodes with it. To add it later, run
+`uv tool install --reinstall whisperlivekit` without `--excludes`. pip has no option to leave a dependency out.
+
 ## Voxtral Backend
 
 WhisperLiveKit supports [Voxtral Mini](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602),

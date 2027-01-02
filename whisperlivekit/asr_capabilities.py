@@ -101,11 +101,12 @@ UNDECLARED_CAPABILITIES = AsrCapabilities(
 # Whisper follows the run's policy, and takes phrases under both: in the prompt of the
 # next pass with LocalAgreement, while it decodes with SimulStreaming.
 _WHISPER = replace(UNDECLARED_CAPABILITIES, takes_vocabulary=True)
+WHISPER_BACKENDS = frozenset({"auto", "whisper", "faster-whisper", "mlx-whisper", "openai-api"})
 
 # What is known before a model loads. Everything else is driven by the policy the run
 # asks for, so it needs no entry.
 _DECLARED_BY_BACKEND = {
-    **dict.fromkeys(("auto", "faster-whisper", "mlx-whisper", "openai-api", "whisper"), _WHISPER),
+    **dict.fromkeys(WHISPER_BACKENDS, _WHISPER),
     # SenseVoiceSmall through LocalAgreement: whole-window re-decodes commit the
     # agreed prefix, and its tokens carry their own times.
     "funasr": AsrCapabilities(

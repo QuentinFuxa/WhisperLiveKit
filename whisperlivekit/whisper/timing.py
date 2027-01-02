@@ -4,7 +4,6 @@ import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, List
 
-import numba
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -54,7 +53,6 @@ def median_filter(x: torch.Tensor, filter_width: int):
     return result
 
 
-@numba.jit(nopython=True)
 def backtrace(trace: np.ndarray):
     i = trace.shape[0] - 1
     j = trace.shape[1] - 1
@@ -79,28 +77,27 @@ def backtrace(trace: np.ndarray):
     return result[::-1, :].T
 
 
-@numba.jit(nopython=True, parallel=True)
 def dtw_cpu(x: np.ndarray):
+    """Cheapest path through ``x``, one anti-diagonal at a time.
+
+    The cells of an anti-diagonal only depend on the two before it, so NumPy computes
+    them together. On a tie the path moves along the frames, as in the original loop.
+    """
     N, M = x.shape
-    cost = np.ones((N + 1, M + 1), dtype=np.float32) * np.inf
-    trace = -np.ones((N + 1, M + 1), dtype=np.float32)
-
-    cost[0, 0] = 0
-    for j in range(1, M + 1):
-        for i in range(1, N + 1):
-            c0 = cost[i - 1, j - 1]
-            c1 = cost[i - 1, j]
-            c2 = cost[i, j - 1]
-
-            if c0 < c1 and c0 < c2:
-                c, t = c0, 0
-            elif c1 < c0 and c1 < c2:
-                c, t = c1, 1
-            else:
-                c, t = c2, 2
-
-            cost[i, j] = x[i - 1, j - 1] + c
-            trace[i, j] = t
+    trace = np.full((N + 1, M + 1), 2, dtype=np.int8)
+    # Costs of the last two anti-diagonals, by row: cell (i, d - i) is at index i.
+    before, last = np.full(N + 1, np.inf), np.full(N + 1, np.inf)
+    before[0] = 0
+    for d in range(2, N + M + 1):
+        i = np.arange(max(1, d - M), min(N, d - 1) + 1)
+        both, row, column = before[i - 1], last[i - 1], last[i]
+        move = np.full(len(i), 2, dtype=np.int8)
+        move[(row < both) & (row < column)] = 1
+        move[(both < row) & (both < column)] = 0
+        cost = np.full(N + 1, np.inf)
+        cost[i] = x[i - 1, d - i - 1] + np.choose(move, (both, row, column))
+        trace[i, d - i] = move
+        before, last = last, cost
 
     return backtrace(trace)
 

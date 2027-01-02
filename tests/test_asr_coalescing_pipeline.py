@@ -47,13 +47,13 @@ def sample():
 
 def test_sample_decodes_without_ffmpeg(sample, monkeypatch):
     """CI runners have no ffmpeg; the standard samples must not require it."""
-    from whisperlivekit import test_harness
+    from whisperlivekit import audio_formats
 
     def no_ffmpeg(*args, **kwargs):
         raise FileNotFoundError(2, "No such file or directory", "ffmpeg")
 
-    monkeypatch.setattr(test_harness.subprocess, "run", no_ffmpeg)
-    pcm = test_harness.load_audio_pcm(sample.path)
+    monkeypatch.setattr(audio_formats.subprocess, "run", no_ffmpeg)
+    pcm = audio_formats.load_audio_pcm(sample.path)
     assert len(pcm) > 16000 * 2, "expected more than one second of s16le audio"
 
 
