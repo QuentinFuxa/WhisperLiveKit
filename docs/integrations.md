@@ -66,8 +66,9 @@ events from WLK's VAC.
   (LocalAgreement with `faster-whisper` or `whisper`) and `0.0` otherwise.
   `languages` is sent only for `language=multi`, when the backend reports the
   language it detected.
-- Endpointing comes from WLK's VAC on the submitted audio, not from a model
-  trained for turn detection.
+- Endpointing comes from WLK's VAC on the submitted audio. Start the server with
+  `--smart-turn` to use a model trained for
+  [turn detection](API.md#end-of-turn-detection) instead of a fixed silence.
 
 ## Checking a setup
 

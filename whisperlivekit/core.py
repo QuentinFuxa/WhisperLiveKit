@@ -118,6 +118,13 @@ class TranscriptionEngine:
             from whisperlivekit.silero_vad_iterator import load_onnx_session
             self.vac_session = load_onnx_session()
 
+        self.smart_turn = None
+        if config.smart_turn:
+            if not config.vac:
+                raise ValueError("--smart-turn requires the VAC; remove --no-vac.")
+            from whisperlivekit.smart_turn import SmartTurnModel
+            self.smart_turn = SmartTurnModel()
+
         transcription_common_params = {
             "warmup_file": config.warmup_file,
             "min_chunk_size": config.min_chunk_size,

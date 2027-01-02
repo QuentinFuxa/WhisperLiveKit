@@ -431,6 +431,7 @@ async def websocket_endpoint(websocket: WebSocket):
 | `--pause-segmentation-seconds` | Create a stable transcript boundary when a VAD pause is longer than this many seconds. Use `0` to disable pause-based segmentation. | `5.0` |
 | `--vocabulary` | File of phrases to expect, one per line. Clients can change theirs while they stream. Whisper, Nemotron and TinyASR. See [Live Vocabulary](docs/API.md#live-vocabulary). | `None` |
 | `--asr-coalesce-min-s` | Defer an ASR call until this much new audio has accrued. Trades update cadence for fewer encoder passes; use `0` to disable. | `0` |
+| `--smart-turn` | End a speaker's turn when the sentence sounds finished instead of after a fixed silence, for voice agents on `/v1/listen` and `/v1/realtime`. See [End-of-Turn Detection](docs/API.md#end-of-turn-detection). | `False` |
 | `--no-vac` | Disable Voice Activity Controller. With LocalAgreement and `faster-whisper`, the VAD filter of `faster-whisper` then skips non-speech instead. NOT ADVISED | `False` |
 | `--no-vad` | With `--no-vac`, also disable that VAD filter, so all audio reaches the model (LocalAgreement with `faster-whisper` only). No effect while the VAC is enabled. NOT ADVISED | `False` |
 | `--warmup-file` | Audio file path for model warmup | `jfk.wav` |
