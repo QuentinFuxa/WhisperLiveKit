@@ -1,0 +1,32 @@
+{
+  "gpt-4o-transcribe/raw_asr": {
+    "value": 90.68,
+    "low": 84.4,
+    "high": 95.61
+  },
+  "whisper_v3/raw_asr": {
+    "value": 75.42,
+    "low": 63.93,
+    "high": 85.47
+  },
+  "parakeet_tdt_0.6b_v2/raw_asr": {
+    "value": 77.97,
+    "low": 66.96,
+    "high": 87.93
+  },
+  "parakeet_tdt_0.6b_v2/raw_asr_bias": {
+    "value": 83.05,
+    "low": 73.28,
+    "high": 91.67
+  },
+  "qwen2.5_omni_7b/raw_asr": {
+    "value": 81.36,
+    "low": 71.79,
+    "high": 90.16
+  },
+  "qwen2.5_omni_7b/raw_asr_bias": {
+    "value": 87.29,
+    "low": 78.4,
+    "high": 95.58
+  }
+}

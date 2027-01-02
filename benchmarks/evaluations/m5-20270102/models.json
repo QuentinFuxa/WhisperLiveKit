@@ -1,0 +1,21 @@
+[
+  {"id": "whisper-base", "name": "Whisper base", "family": "whisper", "backend": "mlx-whisper", "model": "base"},
+  {"id": "whisper-small", "name": "Whisper small", "family": "whisper", "backend": "mlx-whisper", "model": "small"},
+  {"id": "whisper-turbo", "name": "Whisper turbo", "family": "whisper", "backend": "mlx-whisper", "model": "large-v3-turbo"},
+  {"id": "whisper-small-la", "name": "Whisper small, LocalAgreement", "family": "whisper", "backend": "mlx-whisper", "model": "small",
+   "config": {"backend_policy": "localagreement"}},
+  {"id": "whisper-turbo-la", "name": "Whisper turbo, LocalAgreement", "family": "whisper", "backend": "mlx-whisper", "model": "large-v3-turbo",
+   "config": {"backend_policy": "localagreement"}},
+  {"id": "unified", "name": "Nemotron Unified", "family": "nvidia", "backend": "mlx-audio-asr",
+   "config": {"asr_model": "mlx-community/nemotron-labs-unified-asr-0.6b-8bit"}},
+  {"id": "unified-cpu", "name": "Nemotron Unified, CPU", "family": "nvidia", "backend": "nemotron-onnx"},
+  {"id": "nemotron-3.5", "name": "Nemotron 3.5", "family": "nvidia", "backend": "mlx-audio-asr"},
+  {"id": "parakeet", "name": "Parakeet v3", "family": "nvidia", "backend": "mlx-audio-asr",
+   "config": {"asr_model": "mlx-community/parakeet-tdt-0.6b-v3"}},
+  {"id": "tinyasr", "name": "TinyASR, CPU", "family": "other", "backend": "tinyasr"},
+  {"id": "voxtral", "name": "Voxtral Mini 4B", "family": "other", "backend": "voxtral-mlx"},
+  {"id": "qwen-0.6b", "name": "Qwen3-ASR 0.6B", "family": "other", "backend": "mlx-qwen3-asr"},
+  {"id": "qwen-1.7b", "name": "Qwen3-ASR 1.7B", "family": "other", "backend": "mlx-qwen3-asr",
+   "config": {"mlx_qwen3_asr_model": "Qwen/Qwen3-ASR-1.7B"}},
+  {"id": "cohere", "name": "Cohere Nano", "family": "other", "backend": "cohere-mlx"}
+]
