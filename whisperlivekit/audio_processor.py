@@ -8,6 +8,7 @@ from typing import Any, AsyncGenerator, List, Optional, Union
 
 import numpy as np
 
+from whisperlivekit.asr_capabilities import declared_capabilities
 from whisperlivekit.audio_input import AudioInput
 from whisperlivekit.caption_events import EventLog, EventSink, EventTap
 from whisperlivekit.config import validate_pause_segmentation_seconds
@@ -17,6 +18,7 @@ from whisperlivekit.core import (
     online_factory,
     online_translation_factory,
 )
+from whisperlivekit.dictation import DictationProcessor
 from whisperlivekit.metrics_collector import SessionMetrics
 from whisperlivekit.processing_queue import (
     SENTINEL,
@@ -43,6 +45,8 @@ from whisperlivekit.translation_processor import close_translation, run_translat
 from whisperlivekit.vocabulary import normalize_phrases
 
 logger = logging.getLogger(__name__)
+
+_NO_AUDIO = object()  # In place of an item of the queue, when none came for a while.
 
 MIN_DURATION_REAL_SILENCE = 5
 
@@ -229,7 +233,7 @@ class AudioProcessor:
             self.sep = self.transcription.asr.sep
             self._server_vocabulary = getattr(models, "vocabulary", ())
             if self._server_vocabulary:
-                self.transcription.set_vocabulary(self._server_vocabulary)
+                self._apply_vocabulary(self._server_vocabulary)
         if self.args.diarization:
             self.diarization = online_diarization_factory(self.args, models.diarization_model)
         if models.translation_model:
@@ -707,6 +711,8 @@ class AudioProcessor:
                         timeout=0.5,
                     )
                 except asyncio.TimeoutError:
+                    item = _NO_AUDIO
+                if item is _NO_AUDIO and not getattr(self.transcription, "waiting", False):
                     # No new audio — just refresh buffer for streaming backends
                     _buffer_transcript = self.transcription.get_buffer()
                     async with self.lock:
@@ -745,7 +751,7 @@ class AudioProcessor:
                 # token needs two agreeing passes to commit. Give deferred audio
                 # its first pass here so the handler's own pass is its second,
                 # exactly as when every chunk is inferred on arrival.
-                if deferred_audio_s > 0.0 and not isinstance(item, np.ndarray):
+                if deferred_audio_s > 0.0 and item is not _NO_AUDIO and not isinstance(item, np.ndarray):
                     new_tokens, current_audio_processed_upto = await self._run_counted_process_iter()
                     deferred_audio_s = 0.0
 
@@ -796,6 +802,10 @@ class AudioProcessor:
                     )
                     asr_processing_logs += f" + Speaker {item.speaker}"
                     audio_since_boundary = False
+                elif item is _NO_AUDIO:
+                    # The pause lasts: the name that had started will not go on.
+                    words_from_before_pause, current_audio_processed_upto = self.transcription.release()
+                    new_tokens = words_from_before_pause
                 elif isinstance(item, FlushRequest):
                     # A pause may already have flushed this utterance; calling the
                     # backend again would only repeat that boundary.
@@ -911,6 +921,9 @@ class AudioProcessor:
                         current_audio_processed_upto,
                         ref=item.ref,
                     )
+                if item is _NO_AUDIO and self.translation_queue:
+                    await self._flush_pending_translation_tokens()
+                    await self.translation_queue.put(Silence(start=current_audio_processed_upto, is_starting=True))
                 if isinstance(item, Silence) and self.translation_queue:
                     # The silence-start ASR call can commit the final words of
                     # the utterance. Forward those words before resetting the
@@ -1250,11 +1263,17 @@ class AudioProcessor:
         Takes effect on the audio not transcribed yet, at any time in the session.
         Returns how many phrases were kept, and how many were ignored.
         """
-        if not hasattr(self.transcription, "set_vocabulary"):
+        capabilities = declared_capabilities(self.args.backend, getattr(self.args, "asr_model", ""))
+        if not self.transcription or not capabilities.takes_vocabulary:
             raise ValueError("This server's backend takes no vocabulary.")
         kept, ignored = normalize_phrases(phrases)
-        self.transcription.set_vocabulary(self._server_vocabulary + kept)
+        self._apply_vocabulary(self._server_vocabulary + kept)
         return len(kept), ignored
+
+    def _apply_vocabulary(self, phrases) -> None:
+        if not isinstance(self.transcription, DictationProcessor):
+            self.transcription = DictationProcessor(self.transcription)
+        self.transcription.set_vocabulary(phrases)
 
     async def request_flush(self, ref: Optional[int] = None) -> bool:
         """Commit the pending ASR hypothesis without ending the session.

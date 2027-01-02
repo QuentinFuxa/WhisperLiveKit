@@ -14,6 +14,7 @@ from whisperlivekit.audio_processor import (
     get_all_from_queue,
 )
 from whisperlivekit.caption_events import EventTap
+from whisperlivekit.dictation import DictationProcessor
 from whisperlivekit.metrics_collector import SessionMetrics
 from whisperlivekit.timed_objects import (
     ASRToken,
@@ -267,6 +268,37 @@ async def test_text_read_ahead_is_shown_whole_and_never_committed():
     await processor.transcription_queue.put(SENTINEL)
     await running
     assert [token.text for token in processor.state.tokens] == [" a"]
+
+
+@pytest.mark.asyncio
+async def test_a_name_started_before_a_pause_is_committed_when_the_pause_lasts():
+    class _Backend(_ReadAheadBackend):
+        asr = SimpleNamespace(sep="")
+
+        def set_vocabulary(self, phrases):
+            pass
+
+        def start_silence(self):
+            return [ASRToken(0.1, 0.15, " slash"), ASRToken(0.15, self.end, " home")], self.end
+
+        def process_iter(self):
+            return [], self.end
+
+    processor = _processor_for(DictationProcessor(_Backend()))
+    processor.sep = ""
+    processor.args.asr_coalesce_min_s = 0
+    processor.transcription.set_vocabulary(["/home/user"])
+    running = asyncio.create_task(processor.transcription_processor())
+    await processor.transcription_queue.put(np.zeros(3_200, dtype=np.float32))
+    await processor.transcription_queue.put(Silence(start=0.2, is_starting=True))
+    await asyncio.sleep(0.1)
+    assert processor.state.tokens == [] and processor.state.buffer_transcription.text == " slash home"
+    await asyncio.sleep(0.7)
+    assert [token.text for token in processor.state.tokens] == [" slash", " home"]
+    assert processor.state.buffer_transcription.text == ""
+    await processor.transcription_queue.put(SENTINEL)
+    await running
+    assert len(processor.state.tokens) == 2
 
 
 @pytest.mark.asyncio
