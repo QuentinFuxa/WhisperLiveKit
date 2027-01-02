@@ -1,11 +1,17 @@
 <p align="center">
-  <img width="330" alt="wlk" src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/wlk.png" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/docs/images/logo-dark.svg" />
+    <img width="330" alt="WLK" src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/docs/images/logo.svg" />
+  </picture>
 </p>
 <p align="center"><b>WLK: Ultra-low-latency, self-hosted speech-to-text pipeline</b></p>
 
 
 <p align="center">
-<img src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/demo.png" alt="WhisperLiveKit Demo" width="730">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/docs/images/demo-dark.webp" />
+    <img width="730" alt="Two people talk in English: each sentence appears as it is spoken, with its speaker and its French translation" src="https://raw.githubusercontent.com/QuentinFuxa/WhisperLiveKit/refs/heads/main/docs/images/demo.webp" />
+  </picture>
 </p>
 
 
