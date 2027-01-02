@@ -86,7 +86,7 @@ def test_what_is_written_names_a_phrase(text, named):
     (" कल", ("काल",), []),
     ("ม้า", ("มา", "ม"), []),
     (" J.| K.| Rowling| and| Dr.| Jones", ("J.K. Rowling", "Dr Jones"), ["J.K. Rowling", "Dr Jones"]),
-    (" Atlas|—|the| one|...|and| Nova", ("Atlas", "One", "Nova"), ["Atlas", "One", "Nova"]),
+    (" Atlas|\u2014|the| one|...|and| Nova", ("Atlas", "One", "Nova"), ["Atlas", "One", "Nova"]),
 ])
 def test_names_that_differ_by_a_sign_are_not_the_same(text, entries, named):
     assert [phrase for phrase, _ in _said(text, *((entry, entry) for entry in entries))] == named

@@ -24,7 +24,7 @@ _ELISION = re.compile(
     r"\W*(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu|un|all|dall|dell|nell|sull|quell)['’](?=\w)", re.IGNORECASE)
 _POSSESSIVE = re.compile(r"(?<=\w)['’]s\W*$", re.IGNORECASE)
 # A name may end before a dash that has no space around it, and in Thai or Chinese anywhere.
-_PARTS = re.compile(f"([—–…]+|\\.{{2,}}|{_SPACELESS_CHAR_RE.pattern})")
+_PARTS = re.compile(f"([\u2014\u2013…]+|\\.{{2,}}|{_SPACELESS_CHAR_RE.pattern})")
 # The point of "J. K. Rowling" and "Dr. Jones" ends no sentence.
 _ABBREVIATION = re.compile(r"\W*(?:(?:[^\W\d_]\.)+|(?:dr|mrs?|ms|prof|st|jr|sr|mme|mlle)\.)", re.IGNORECASE)
 _MARK_INSIDE = re.compile(f"[{''.join(map(re.escape, PUNCTUATION_MARKS))}].")
