@@ -108,6 +108,20 @@ _DECLARED_BY_BACKEND = {
         has_word_timestamps=True,
         commit_shape=COMMIT_WINDOW,
     ),
+    # Nemotron Unified: symbols are final, and the audio ahead of them is provisional.
+    "nemotron-onnx": AsrCapabilities(
+        emits_provisionals=True,
+        has_word_timestamps=False,
+        commit_shape=COMMIT_TOKEN,
+        resolves_language_region=True,
+        takes_vocabulary=True,
+    ),
+    "tinyasr": AsrCapabilities(
+        emits_provisionals=True,
+        has_word_timestamps=False,
+        commit_shape=COMMIT_TOKEN,
+        takes_vocabulary=True,
+    ),
 }
 
 

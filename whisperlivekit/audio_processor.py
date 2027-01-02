@@ -620,7 +620,9 @@ class AudioProcessor:
             final_tokens = (pending_tokens or []) + finished_tokens
             synthetic_token_count = 0
             _buffer_transcript = self.transcription.get_buffer()
-            if not final_tokens and self.state.buffer_transcription and self.state.buffer_transcription.text:
+            exact_buffer = getattr(self.transcription, "exact_buffer", False)
+            if (not final_tokens and not exact_buffer
+                    and self.state.buffer_transcription and self.state.buffer_transcription.text):
                 pending = self.state.buffer_transcription
                 text = pending.text.strip()
                 if text:
@@ -837,7 +839,7 @@ class AudioProcessor:
                 _buffer_transcript = self.transcription.get_buffer()
                 buffer_text = _buffer_transcript.text
 
-                if new_tokens:
+                if new_tokens and not getattr(self.transcription, "exact_buffer", False):
                     validated_text = self.sep.join([t.text for t in new_tokens])
                     if buffer_text.startswith(validated_text):
                         _buffer_transcript.text = buffer_text[len(validated_text):].lstrip()

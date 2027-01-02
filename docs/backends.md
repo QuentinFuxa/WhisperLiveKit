@@ -70,6 +70,63 @@ control rather than enabling FunASR's internal VAD. This compatibility contract
 does not cover arbitrary FunASR models. SenseVoiceSmall is distributed under
 its [model license](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE).
 
+## Nemotron Unified
+
+[`nvidia/nemotron-labs-unified-asr-0.6b`](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b)
+covers 25 European languages with one model. It has no Chinese, Japanese or Korean: use
+Nemotron 3.5 or TinyASR for those.
+
+```bash
+# Any CPU: nothing to install besides whisperlivekit
+wlk --backend nemotron-onnx --language fr
+
+# Apple Silicon GPU
+pip install 'whisperlivekit[nemotron-mlx-asr]'
+wlk --backend mlx-audio-asr --asr-model mlx-community/nemotron-labs-unified-asr-0.6b-8bit --language fr
+```
+
+`nemotron-onnx` downloads 0.69 GB on first use: NVIDIA's weights in 8 bits, exported by the
+[Roundhouse](https://huggingface.co/getroundhouse/nemotron-labs-unified-asr-0.6b) project, at a pinned
+revision. The encoder runs in ONNX Runtime, the rest in NumPy. `--asr-model` takes a local copy of that
+repository. Both engines share the session, the pauses and the [live vocabulary](API.md#live-vocabulary).
+
+**Words are shown before they are final.** The model needs the audio that follows a word to be sure of
+it, so a word is committed about 1.3 s after it was said. That audio is encoded in the same step, so
+WhisperLiveKit reads it too and shows its words as `buffer_transcription`, at no cost.
+
+Seconds after the end of each spoken word, median and 95th percentile, in real time on an M5 MacBook:
+
+| Engine and speech | Shown for good | Committed | Rewritten words |
+|---|---|---|---|
+| MLX, read | 0.78 / 1.25 | 1.28 / 1.72 | 4% |
+| MLX, debates and meetings | 0.74 / 1.22 | 1.24 / 1.75 | 6% |
+| CPU, read | 0.85 / 1.33 | 1.38 / 1.83 | 5% |
+| CPU, debates and meetings | 0.81 / 1.33 | 1.31 / 1.80 | 8% |
+
+The MLX engine takes 0.1 s of computation per second of speech, the CPU one 0.23 s.
+
+**Context.** `--nemotron-mlx-asr-att-context LEFT CHUNK RIGHT` counts 80 ms frames. Every step encodes
+the 5.6 s before the chunk again:
+
+| Context | Commit latency | Read speech, en / fr | Debates, en / fr | Meetings, close / table microphone |
+|---|---|---|---|---|
+| `70 2 5` | 0.56 s | 9.7% / 9.7% | 6.7% / 12.7% | 15.3% / 32.8% |
+| `70 7 7` (default) | 1.12 s | 9.6% / 10.1% | 6.3% / 12.4% | 12.1% / 28.3% |
+| `70 13 13` | 2.08 s | 7.7% / 9.5% | 7.0% / 12.0% | 11.8% / 26.6% |
+
+Word error rates of the MLX model on 30 [FLEURS](../benchmarks/corpora/fleurs-90.json) clips per
+language, 40 VoxPopuli clips per language and 50 AMI utterances, in direct streaming. The shortest
+context costs accuracy on spontaneous speech. The longest one halves the computation of the commits.
+
+**Weights.** On 340 clips in five languages, the CPU engine makes 0.4 more errors per 100 words than the
+MLX one (95% interval 0.0 to 0.9), and the 8-bit MLX model makes as many errors as the original
+(-0.1 point, 95% interval -0.3 to +0.1) in 0.74 GB instead of 1.25. The 4-bit one loses words in French
+and German.
+
+Pass `--language` when it is known. With `auto`, the model follows a speaker who changes language after
+a pause of 0.8 s, but it does not report which language it heard, and it can miss words when the
+language changes without a pause.
+
 ## TinyASR (experimental)
 
 [TinyASR](https://github.com/dkaraush/tinyasr) is Telegram's int4 streaming recognizer: one pack of
@@ -83,8 +140,16 @@ export WLK_TINYASR_LIB=$PWD/target/release/libtinyasr.dylib   # .so on Linux
 wlk --backend tinyasr --language en
 ```
 
-The pack for the language downloads on first use from a pinned revision. An explicit `--language` is
-required. `--model` has no effect.
+The pack for the language downloads on first use from a pinned revision. `--model` has
+no effect.
+
+With `--language auto`, TinyLID, a 4 MB model of the same library, listens to the start of each
+utterance. A likely language is shown at once as provisional text, and its words are committed when
+TinyLID is sure, after 1 to 5 s of speech. At a pause the best guess has to do: its words are committed,
+and a language that turns out to be sure takes over after them. The language can also change after a pause
+of 0.8 s, and each new one loads its pack. Pass `--language` when it is known: on 138 clips in six
+languages, WER is 11.7% with the language given and 13.1% without, as three clips out of 138 come out in
+another language.
 
 TinyASR decodes the open sentence again every 0.32 s and freezes it only when it ends. WhisperLiveKit
 commits earlier: a word becomes final once the audio extends 1.5 s past it, as AlignAtt does with
@@ -249,33 +314,7 @@ of Nemotron 3.5, in 80 ms frames. Emitted token timestamps follow encoder frames
 and are clipped to received audio bounds; they are not forced word alignments,
 which is why the profile declares no word timestamps.
 
-### Nemotron Unified
-
-```bash
-wlk --backend mlx-audio-asr --asr-model mlx-community/nemotron-labs-unified-asr-0.6b-bf16 --language fr
-```
-
-[`nvidia/nemotron-labs-unified-asr-0.6b`](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b)
-covers 25 European languages with one model for offline and streaming use. It
-has no Chinese, Japanese or Korean: keep Nemotron 3.5 for those. It sees some
-audio after each chunk before committing it, and encodes 5.6 s of past audio
-again at every step instead of caching it. Its context therefore has three
-values, `LEFT CHUNK RIGHT`:
-
-| Model and context | English WER | French WER | Commit delay | ASR RTF |
-|---|---|---|---|---|
-| Unified `70 7 7` (default, 1.12 s) | 10.0% | 10.5% | 1.3 s | 0.05 |
-| Unified `70 2 5` (0.56 s) | 9.6% | 10.4% | 1.0 s | 0.12 |
-| Nemotron 3.5 `56 6` | 15.9% | 13.3% | 0.9 s | 0.11 |
-
-These come from the 30 clips per language of the fixed
-[corpus](../benchmarks/README.md) on an M5 MacBook. The commit delay is the median
-time from the end of a word, timed by a separate aligner, to its commit. It was
-measured on twelve sentences per language sent in real time.
-
-Pass `--language` when it is known. With `auto`, the model follows a speaker who
-changes language after a pause of 0.8 s, but it does not report which language it
-heard, and it can miss words when the language changes without a pause.
+[Nemotron Unified](#nemotron-unified) runs through the same backend.
 
 ### Nemotron 3.5
 

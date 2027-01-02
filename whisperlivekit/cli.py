@@ -112,6 +112,15 @@ BACKENDS = [
         "devices": ["cpu", "cuda"],
     },
     {
+        "id": "nemotron-onnx",
+        "name": "Nemotron Unified (CPU)",
+        "module": "onnxruntime",
+        "install": "pip install whisperlivekit",
+        "description": "NVIDIA Nemotron Unified in 8 bits on any CPU, 25 European languages",
+        "streaming": "native",
+        "devices": ["cpu"],
+    },
+    {
         "id": "tinyasr",
         "name": "TinyASR (experimental)",
         "module": "whisperlivekit.asr_tinyasr",
@@ -303,6 +312,7 @@ QWEN3_REPOS = {
 QWEN3_ALIGNER_REPO = "Qwen/Qwen3-ForcedAligner-0.6B"
 NEMOTRON_MLX_REPO = "mlx-community/nemotron-3.5-asr-streaming-0.6b"
 COHERE_MLX_REPO = "mlx-community/cohere-transcribe-2.0-nano-8bit"
+NEMOTRON_ONNX_REPO = "getroundhouse/nemotron-labs-unified-asr-0.6b"
 CANARY_REPO = "nvidia/canary-1b-v2"
 # NeMo loads only <repo name>.nemo from the Hugging Face cache.
 CANARY_CHECKPOINT = "canary-1b-v2.nemo"
@@ -342,6 +352,7 @@ MODEL_CATALOG = [
     {"name": "mlx-audio-asr", "family": "mlx-audio-asr", "params": "600M", "disk": "1.3 GB"},
     {"name": "nemotron-mlx-asr", "family": "nemotron-mlx-asr", "params": "600M", "disk": "1.3 GB"},
     {"name": "cohere-mlx", "family": "cohere-mlx", "params": "600M", "disk": "0.57 GB", "languages": 14},
+    {"name": "nemotron-onnx", "family": "nemotron-onnx", "params": "600M", "disk": "0.69 GB", "languages": 25},
     {"name": "canary", "family": "canary", "params": "978M", "disk": "6.4 GB", "languages": 25},
     {"name": "cohere", "family": "cohere", "params": "2B", "disk": "4.3 GB", "languages": 14},
     {"name": "cohere:nano", "family": "cohere", "params": "450M", "disk": "0.9 GB", "languages": 14},
@@ -511,6 +522,8 @@ def _model_is_downloaded(model_entry: dict, downloaded: dict) -> bool:
         return COHERE_MLX_REPO in downloaded
     elif family == "canary":
         return CANARY_REPO in downloaded
+    elif family == "nemotron-onnx":
+        return NEMOTRON_ONNX_REPO in downloaded
     elif family == "cohere":
         return COHERE_MODELS[name.partition(":")[2] or "base"] in downloaded
     elif family == "funasr":
@@ -532,7 +545,8 @@ def _best_backend_for_model(model_entry: dict) -> str:
     elif family == "qwen3-vllm":
         return "qwen3-vllm"
     elif family in ("mlx-qwen3-asr", "qwen3-streaming", "mlx-audio-asr",
-                   "nemotron-mlx-asr", "cohere-mlx", "canary", "cohere", "funasr"):
+                   "nemotron-mlx-asr", "cohere-mlx", "canary", "cohere", "funasr",
+                   "nemotron-onnx"):
         return family
     elif family == "whisper":
         if is_apple and _module_available("mlx_whisper"):
@@ -611,8 +625,9 @@ def cmd_models():
 
     # --- Quick start ---
     print("\n  Quick start:\n")
+    print("    wlk run nemotron-onnx             # Live captions on any CPU, 25 European languages")
     if is_apple_silicon:
-        print("    wlk run voxtral-mlx              # Best streaming on Apple Silicon")
+        print("    wlk run voxtral-mlx               # Native streaming on Apple Silicon")
         print("    wlk run large-v3-turbo            # Best quality/speed balance")
     else:
         print("    wlk run large-v3-turbo            # Best quality/speed balance")
@@ -635,7 +650,11 @@ def _hf_download(repo_id: str, label: str):
     allow_patterns = [CANARY_CHECKPOINT] if repo_id == CANARY_REPO else None
     if repo_id in COHERE_MODELS.values():
         allow_patterns = COHERE_FILES
-    path = snapshot_download(repo_id, allow_patterns=allow_patterns)
+    revision = None
+    if repo_id == NEMOTRON_ONNX_REPO:
+        from whisperlivekit.asr_onnx import MODEL_FILES, MODEL_REVISION
+        allow_patterns, revision = list(MODEL_FILES), MODEL_REVISION
+    path = snapshot_download(repo_id, revision=revision, allow_patterns=allow_patterns)
     print(f"  Saved to: {path}")
     return path
 
@@ -688,6 +707,10 @@ def _resolve_pull_target(spec: str):
 
     if spec == "cohere-mlx":
         targets.append(("cohere-mlx", COHERE_MLX_REPO, "Cohere Transcribe 2 Nano (MLX)"))
+        return targets
+
+    if spec == "nemotron-onnx":
+        targets.append(("nemotron-onnx", NEMOTRON_ONNX_REPO, "Nemotron Unified (ONNX, 8 bits)"))
         return targets
 
     if spec == "canary":
@@ -782,7 +805,7 @@ def _resolve_pull_target(spec: str):
             print(f"  Unknown model: {spec}")
             print(f"  Available sizes: {', '.join(WHISPER_SIZES)}")
             print(
-                "  Other models: voxtral, voxtral-mlx, mlx-audio-asr, nemotron-mlx-asr, canary, "
+                "  Other models: voxtral, voxtral-mlx, mlx-audio-asr, nemotron-mlx-asr, nemotron-onnx, canary, "
                 "cohere, cohere:nano, "
                 "qwen3-streaming:0.6b, qwen3-streaming:1.7b, qwen3-vllm:1.7b, qwen3-vllm:0.6b, "
                 "qwen3-vllm-metal:1.7b, qwen3-vllm-metal:0.6b"

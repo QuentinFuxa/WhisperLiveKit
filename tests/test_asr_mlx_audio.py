@@ -105,7 +105,7 @@ def test_a_backend_that_declares_nothing_is_left_to_the_run_s_policy():
 
 def test_online_factory_routes_a_token_commit_to_the_rnnt_loop(monkeypatch):
     """The declaration picks the processor: a token commit is the RNNT loop's."""
-    import whisperlivekit.asr_mlx_audio as mlx_audio
+    import whisperlivekit.transducer as transducer
 
     built = []
 
@@ -113,7 +113,7 @@ def test_online_factory_routes_a_token_commit_to_the_rnnt_loop(monkeypatch):
         def __init__(self, asr):
             built.append(asr)
 
-    monkeypatch.setattr(mlx_audio, "MlxAudioRnnOnlineProcessor", _Recorder)
+    monkeypatch.setattr(transducer, "RnntOnlineProcessor", _Recorder)
     asr = SimpleNamespace(
         backend_choice=MLX_AUDIO_BACKEND,
         capabilities=AsrCapabilities(emits_provisionals=False,
