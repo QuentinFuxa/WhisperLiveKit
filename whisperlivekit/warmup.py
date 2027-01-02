@@ -8,7 +8,10 @@ def load_file(warmup_file=None, timeout=5):
     import tempfile
     import urllib.request
 
-    import librosa
+    import numpy as np
+    import soundfile
+
+    from whisperlivekit.audio_formats import load_audio_pcm
 
     if warmup_file == "":
         logger.info("Skipping warmup.")
@@ -34,8 +37,13 @@ def load_file(warmup_file=None, timeout=5):
         return None
 
     try:
-        audio, _ = librosa.load(warmup_file, sr=16000)
-        return audio
+        try:
+            audio, rate = soundfile.read(warmup_file, dtype="float32", always_2d=True)
+        except soundfile.LibsndfileError:
+            return np.frombuffer(load_audio_pcm(warmup_file), dtype="<i2").astype(np.float32) / 32768
+        # Nobody reads this transcription: linear resampling is good enough.
+        times = np.arange(0, len(audio) / rate, 1 / 16_000)
+        return np.interp(times, np.arange(len(audio)) / rate, audio.mean(axis=1)).astype(np.float32)
     except Exception as e:
         logger.warning(f"Failed to load warmup file: {e}")
         return None

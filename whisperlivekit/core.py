@@ -4,7 +4,8 @@ import threading
 from argparse import Namespace
 from dataclasses import asdict
 
-from whisperlivekit.asr_capabilities import canonical_backend
+from whisperlivekit.asr_capabilities import WHISPER_BACKENDS, canonical_backend
+from whisperlivekit.backend_support import module_available
 from whisperlivekit.config import WhisperLiveKitConfig
 from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
 from whisperlivekit.timed_objects import ASRToken, TimedText, spaced_word
@@ -52,6 +53,20 @@ def _nllw_translation_session(translation_model, source_language, target_languag
     session = OnlineTranslation(translation_model, [source_language], [target_language])
     session.provides_drafts = True
     return session
+
+
+def _run_whisper_without_torch(config):
+    """An install that leaves PyTorch out still runs Whisper, with LocalAgreement."""
+    if not config.transcription or config.backend not in WHISPER_BACKENDS:
+        return
+    if config.backend == "whisper" or config.encoder_model_path or config.decoder_model_path or config.lora_path:
+        raise ImportError("PyTorch is not installed, and this Whisper configuration needs it.")
+    if config.backend_policy == "simulstreaming":
+        logger.warning(
+            "PyTorch is not installed: Whisper runs with LocalAgreement instead of SimulStreaming. "
+            "Install PyTorch for SimulStreaming."
+        )
+        config.backend_policy = "localagreement"
 
 
 class TranscriptionEngine:
@@ -103,6 +118,8 @@ class TranscriptionEngine:
                 config = kwargs.pop('config')
             else:
                 config = WhisperLiveKitConfig.from_kwargs(**kwargs)
+        if not module_available("torch"):
+            _run_whisper_without_torch(config)
         self.config = config
 
         # Backward compat: expose as self.args (Namespace-like) for AudioProcessor etc.
@@ -401,8 +418,8 @@ class TranscriptionEngine:
                     )
                 try:
                     from nllw import load_model
-                except ImportError:
-                    raise ImportError('To use translation, you must install nllw: `pip install nllw`')
+                except ImportError as error:
+                    raise ImportError(f'Translation needs nllw and PyTorch: `pip install nllw` ({error})') from error
                 source_language = _nllw_language_code(config.lan)
                 self.translation_model = load_model(
                     [source_language],

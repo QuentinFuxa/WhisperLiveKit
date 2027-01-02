@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from whisperlivekit.asr_capabilities import declared_capabilities
+from whisperlivekit.asr_capabilities import WHISPER_BACKENDS, declared_capabilities
 from whisperlivekit.processing_queue import PipelineClosed, PipelineOverloaded
 from whisperlivekit.timed_objects import join_buffers, join_texts
 
@@ -36,7 +36,6 @@ _MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
 _MIN_RATE = 8000
 _MAX_RATE = 192000
 _MAX_CHANNELS = 16
-_WHISPER_BACKENDS = frozenset({"auto", "whisper", "faster-whisper", "mlx-whisper", "openai-api"})
 _ATTRIBUTION = {"name": "WhisperLiveKit", "url": "https://github.com/QuentinFuxa/WhisperLiveKit"}
 
 
@@ -256,11 +255,11 @@ def supported_languages(config: Any) -> list[str]:
     if backend == "canary":
         from whisperlivekit.canary_backend import CANARY_LANGS
         return sorted(CANARY_LANGS)
-    if backend in _WHISPER_BACKENDS and str(getattr(config, "model_size", "")).endswith(".en"):
+    if backend in WHISPER_BACKENDS and str(getattr(config, "model_size", "")).endswith(".en"):
         return ["en"]
-    if backend not in _WHISPER_BACKENDS and lan != "auto":
+    if backend not in WHISPER_BACKENDS and lan != "auto":
         return [lan]
-    from whisperlivekit.whisper.tokenizer import LANGUAGES
+    from whisperlivekit.languages import LANGUAGES
     return sorted(LANGUAGES)
 
 

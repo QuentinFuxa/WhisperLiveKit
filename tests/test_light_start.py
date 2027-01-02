@@ -1,4 +1,4 @@
-"""A server that runs one engine does not load the libraries of the others."""
+"""A server that runs one engine neither loads nor needs the libraries of the others."""
 import subprocess
 import sys
 
@@ -28,6 +28,57 @@ print([m for m in {HEAVY!r} if m in sys.modules])"""
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.strip().splitlines()[-1] == "[]"
+
+
+def test_whisper_runs_without_pytorch():
+    # None in sys.modules is what Python sees for a package that is not installed.
+    code = """
+import sys
+sys.modules["torch"] = None
+import whisperlivekit.local_agreement.whisper_online as whisper_online
+whisper_online.FasterWhisperASR = lambda **kwargs: type("Model", (), {"transcribe": lambda self, audio: None})()
+from whisperlivekit.core import TranscriptionEngine
+engine = TranscriptionEngine(backend="faster-whisper", lan="en", warmup_file="")
+assert engine.args.backend_policy == "localagreement"
+TranscriptionEngine.reset()
+for needs_torch in ({"backend": "whisper"}, {"lora_path": "adapter"}):
+    try:
+        TranscriptionEngine(lan="en", **needs_torch)
+    except ImportError as error:
+        print(error)"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.count("PyTorch is not installed") == 2
+
+
+def test_word_times_follow_the_cheapest_path():
+    pytest.importorskip("torch")
+    from whisperlivekit.whisper.timing import dtw_cpu
+
+    def a_cell_at_a_time(costs):
+        """OpenAI's version, ties included."""
+        total = np.full((costs.shape[0] + 1, costs.shape[1] + 1), np.inf)
+        total[0, 0] = 0
+        came_from = {}
+        for i, j in np.ndindex(costs.shape):
+            both, row, column = total[i, j], total[i, j + 1], total[i + 1, j]
+            if both < row and both < column:
+                best, came_from[i, j] = both, (i - 1, j - 1)
+            elif row < both and row < column:
+                best, came_from[i, j] = row, (i - 1, j)
+            else:
+                best, came_from[i, j] = column, (i, j - 1)
+            total[i + 1, j + 1] = costs[i, j] + best
+        path = [(costs.shape[0] - 1, costs.shape[1] - 1)]
+        while path[-1] != (0, 0):
+            i, j = path[-1]
+            path.append((i, j - 1) if i == 0 else (i - 1, j) if j == 0 else came_from[i, j])
+        return np.array(path[::-1]).T
+
+    rng = np.random.default_rng(0)
+    for shape in ((1, 1), (1, 9), (9, 1), (7, 7), (12, 90), (40, 15)):
+        for costs in (-rng.random(shape), rng.integers(0, 3, shape).astype(float)):
+            np.testing.assert_array_equal(dtw_cpu(costs), a_cell_at_a_time(costs))
 
 
 def test_the_voice_detector_hears_where_speech_starts():

@@ -94,7 +94,7 @@ def _resolve_language(language):
         return None
     from mlx_qwen3_asr.tokenizer import canonicalize_language, language_is_known
 
-    from whisperlivekit.whisper.tokenizer import LANGUAGES, TO_LANGUAGE_CODE
+    from whisperlivekit.languages import LANGUAGES, TO_LANGUAGE_CODE
 
     # The native alias table covers fewer languages than the Qwen model. Reuse
     # WLK's names for the remaining ISO codes instead of sending "Cs" or "Pl".

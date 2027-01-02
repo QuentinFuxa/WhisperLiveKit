@@ -77,6 +77,32 @@ jobs:
       - name: Verify imports
         run: python -c "from whisperlivekit import TranscriptionEngine, AudioProcessor, TestHarness, TestState, transcribe_audio; print('All imports OK')"
 
+      # The engines load lazily, and the unit tests install more than the default.
+      - name: Verify the engines of the default install
+        run: python -c "import onnxruntime, whisperlivekit.simul_whisper, whisperlivekit.local_agreement.whisper_online, whisperlivekit.whisper.transcribe, whisperlivekit.asr_onnx, whisperlivekit.asr_tinyasr, whisperlivekit.warmup"
+
+  without-torch:
+    name: Transcribe without PyTorch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install as the documentation says
+        run: |
+          pip install "uv==0.10.*"
+          echo torch | uv tool install . --excludes -
+
+      - name: Transcribe a recording
+        run: |
+          wlk transcribe --model tiny.en --language en tests/fixtures/sortformer_2spk/7902-96591-0000.flac | tee transcript.txt
+          grep -i "cutter" transcript.txt
+
   diart-import:
     name: Diart dependency compatibility
     runs-on: ubuntu-latest
