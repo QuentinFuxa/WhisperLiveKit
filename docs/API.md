@@ -400,8 +400,9 @@ The session transcribes as described above. In addition:
   `response.create`. The answer waits for the transcript of the committed audio,
   even if the backend is late. It is empty if nothing was said
 - `instructions` replaces the server's system prompt (`--llm-instructions`);
-  `max_output_tokens` limits each answer. Both can change at any time.
-  `response.create` takes them too, for one answer, along with `metadata`
+  `max_output_tokens` limits each answer; `tools` and `tool_choice` are described
+  [below](#tools). They can change at any time. `response.create` takes them too,
+  for one answer, along with `metadata`
 - `conversation.item.create` adds a text message (`user`, `assistant` or
   `system`), to restore an earlier conversation or to give the model context
 - `response.cancel` stops the current answer
@@ -415,8 +416,43 @@ An answer is sent as `response.created`, `response.output_item.added`,
 with the reason in `status_details`. The session stays open after a failure, and
 the server's log has the details that the client does not get.
 
-Differences from OpenAI: answers are text only, and audio output, tools,
-`response.create` with `input` or outside the conversation, and editing items are
+#### Tools
+
+The model can ask your application to do something, or for something it does not
+know. Describe the functions in `session.tools`:
+
+```json
+{"type": "function", "name": "get_weather", "description": "Weather in a city, now.",
+ "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}
+```
+
+A call is an item of the answer, of type `function_call`, with its `name`,
+`arguments` (a JSON object, as a string) and `call_id`. It is sent as
+`response.function_call_arguments.delta` and `.done`, and again in
+`response.done`. Run the calls of a `completed` response, give each result back
+with `conversation.item.create`, then ask for the answer with `response.create`:
+
+```json
+{"type": "conversation.item.create", "item": {
+  "type": "function_call_output", "call_id": "call_...", "output": "{\"sky\": \"clear\"}"}}
+{"type": "response.create"}
+```
+
+- `tool_choice` is `auto`, `none`, `required` or `{"type": "function", "name": ...}`.
+  Some servers ignore the last two, Ollama among them
+- The answer that someone interrupts calls nothing: its calls are `incomplete`,
+  without an `arguments.done`, and the model forgets them
+- A tool can take its time. If someone speaks before its result is there, the model
+  answers and knows that the result is missing. `response.create` is refused while
+  an answer is in progress: wait for its `response.done`
+- Whether a tool is called at the right moment depends on the language model. Small
+  ones often describe the call instead of making it. vLLM needs
+  `--enable-auto-tool-choice` and a `--tool-call-parser`
+
+#### Limits
+
+Differences from OpenAI: answers are text only, and audio output, other tools than
+functions, `response.create` with `input` or outside the conversation, and editing items are
 refused or unsupported. The server chooses the language model; `usage` is `null`.
 The last 200 messages are sent to it, without counting tokens, and
 `max_output_tokens` as `max_tokens`. Beta and vLLM clients only get transcription.

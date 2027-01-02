@@ -64,7 +64,8 @@ async def talk(microphone) -> None:  # yields 24 kHz s16le mono chunks
         await sending
 ```
 
-The events and the limits are in
+The model can also act, by calling functions of your application: see
+[Tools](API.md#tools). The events and the limits are in
 [API.md](API.md#conversations-with-a-language-model).
 
 # Voice-agent frameworks

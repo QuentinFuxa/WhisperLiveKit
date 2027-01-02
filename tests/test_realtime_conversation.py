@@ -41,7 +41,7 @@ _REALTIME = {"type": "session.update", "session": {
 
 
 class FakeLLM:
-    """``answers`` holds, per request, the text chunks; None leaves the answer unfinished."""
+    """``answers`` holds, per request, the text chunks or deltas; None leaves the answer unfinished."""
 
     def __init__(self):
         self.answers = []
@@ -68,7 +68,8 @@ class FakeLLM:
                     return
                 # As vLLM does: characters such as U+2028 are not escaped.
                 # Half an emoji only exists escaped.
-                chunk = {"choices": [{"delta": {"content": text}, "finish_reason": None}]}
+                delta = text if isinstance(text, dict) else {"content": text}
+                chunk = {"choices": [{"delta": delta, "finish_reason": None}]}
                 escaped = json.dumps(chunk, ensure_ascii="\ud83d" in str(text))
                 yield f"data: {escaped}\n\n"
             yield 'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n\n'
@@ -320,8 +321,9 @@ async def test_a_character_cut_in_two_and_a_url_with_a_query():
     async with _llm() as llm:
         llm.answers = [["Hi \ud83d", "\ude00\ud83d"]]
         client = ChatClient(_config(llm.url + "/?api-version=1"))
+        conversation_options = {"max_output_tokens": None, "tools": [], "tool_choice": "auto"}
         try:
-            text = "".join([text async for text, _ in client.stream([], None)])
+            text = "".join([text async for text, _, _ in client.stream([], conversation_options)])
         finally:
             await client.close()
     assert text == "Hi 😀"
@@ -471,6 +473,111 @@ async def test_one_answer_at_a_time_and_cancel(fake_processor):  # noqa: F811
             await asyncio.wait_for(llm.hung_up.wait(), timeout=5)
 
 
+_LIGHT = {"type": "function", "name": "light", "description": "Switch a light.", "parameters": {
+    "type": "object", "properties": {"room": {"type": "string"}}, "required": ["room"],
+}}
+
+
+def _call(index, arguments, *, name=None, call_id=None):
+    return {"tool_calls": [{"index": index, "id": call_id, "function": {"name": name, "arguments": arguments}}]}
+
+
+@pytest.mark.asyncio
+async def test_the_model_calls_tools_and_answers_with_their_results(fake_processor):  # noqa: F811
+    pytest.importorskip("openai")
+    from openai.types.realtime import RealtimeServerEvent
+    from pydantic import TypeAdapter
+
+    async with _llm() as llm:
+        # Two calls in pieces, as vLLM sends them, then a whole one, as Ollama does, then the answer.
+        llm.answers = [
+            ["One moment.", _call(0, "", name="light", call_id="a"), _call(0, '{"room": "ki'), _call(0, 'tchen"}'),
+             _call(1, '{"room": "hall"}', name="light", call_id="b")],
+            [_call(0, "", name="time", call_id="a")],
+            ["Both are on."],
+        ]
+        async with _session(_config(llm.url)) as client:
+            client.ask({"type": "session.update", "session": {
+                **_REALTIME["session"], "tools": [_LIGHT, {"type": "function", "name": "time"}],
+            }})
+            client.ask({"type": "conversation.item.create", "item": {
+                "type": "message", "role": "user", "content": [{"type": "input_text", "text": "Lights!"}],
+            }})
+            client.ask({"type": "response.create", "response": {"tool_choice": "required"}})
+            output = (await client.until("response.done"))["response"]["output"]
+            assert [item["type"] for item in output] == ["message", "function_call", "function_call"]
+            assert [json.loads(item["arguments"])["room"] for item in output[1:]] == ["kitchen", "hall"]
+
+            # Someone speaks before the second result is there.
+            for item in (
+                {"type": "function_call_output", "call_id": "a", "output": "on"},
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Quick!"}]},
+            ):
+                client.ask({"type": "conversation.item.create", "item": item})
+            client.ask({"type": "response.create"})
+            (again,) = (await client.until("response.done"))["response"]["output"]
+            assert again["arguments"] == "{}"
+            assert again["call_id"] not in ("a", "b")  # this server counts from "a" in each answer
+
+            for call_id, result in (("b", "on"), (again["call_id"], "noon")):
+                client.ask({"type": "conversation.item.create", "item": {
+                    "type": "function_call_output", "call_id": call_id, "output": result,
+                }})
+            client.ask({"type": "response.create", "response": {"tool_choice": "none"}})
+            assert (await client.until("response.done"))["response"]["status"] == "completed"
+            client.ask({"type": "conversation.item.create", "item": {
+                "type": "function_call_output", "call_id": "unknown", "output": "on",
+            }})
+            assert (await client.until("error"))["error"]["param"] == "item.call_id"
+
+    validator = TypeAdapter(RealtimeServerEvent)
+    for event in client.sent:
+        validator.validate_python(event)
+    first, second, third = llm.requests
+    assert first["tool_choice"] == "required"
+    assert first["tools"][0] == {"type": "function", "function": {k: v for k, v in _LIGHT.items() if k != "type"}}
+    assert "tool_choice" not in second and "tools" not in third
+
+    def shape(request):
+        return [(m["role"], m["content"], [c["id"] for c in m.get("tool_calls", [])]) for m in request["messages"][1:]]
+
+    assert shape(second) == [
+        ("user", "Lights!", []), ("assistant", "One moment.", ["a", "b"]),
+        ("tool", "on", []), ("tool", "No result yet.", []), ("user", "Quick!", []),
+    ]
+    # The late result is where the model reads what is new.
+    assert shape(third) == [
+        ("user", "Lights!", []), ("assistant", "One moment.", ["a"]), ("tool", "on", []), ("user", "Quick!", []),
+        ("assistant", "", [again["call_id"], "b"]), ("tool", "noon", []), ("tool", "on", []),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_is_cut_or_broken_is_never_run():
+    async with _llm() as llm:
+        half = _call(0, '{"room": ', name="light", call_id="a")
+        llm.answers = [[half, None], [half], [_call(0, "{}")], ["Fine."]]
+        log = EventLog()
+        conversation = Conversation(log, _config(llm.url))
+        conversation.options = {**conversation.options, "tools": [_LIGHT]}
+        try:
+            for attempt, status in enumerate(("cancelled", "failed", "failed", "completed"), 1):
+                await conversation.handle({"type": "response.create"})
+                async with asyncio.timeout(5):
+                    if status == "cancelled":
+                        while not log.of("response.function_call_arguments.delta"):
+                            await asyncio.sleep(0.005)
+                        await conversation.speech_started()
+                    while len(log.of("response.done")) < attempt:
+                        await asyncio.sleep(0.005)
+                assert log.of("response.done")[-1]["response"]["status"] == status
+        finally:
+            await conversation.close()
+    assert log.of("response.function_call_arguments.done") == []
+    assert log.of("response.output_item.done")[0]["item"]["status"] == "incomplete"
+    assert [message["role"] for message in llm.requests[-1]["messages"]] == ["system"]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("config", "headers", "session", "param"),
@@ -478,7 +585,8 @@ async def test_one_answer_at_a_time_and_cancel(fake_processor):  # noqa: F811
         (WhisperLiveKitConfig(), None, {}, "session.type"),
         (_config(), {"origin": "https://evil.example", "host": "localhost:8000"}, {}, "session.type"),
         (_config(), None, {"output_modalities": ["audio"]}, "session.output_modalities"),
-        (_config(), None, {"tools": [{"type": "function", "name": "f"}]}, "session.tools"),
+        (_config(), None, {"tools": [{"type": "mcp"}]}, "session.tools"),
+        (_config(), None, {"tool_choice": {"type": "function", "name": "f"}}, "session.tool_choice"),
     ],
 )
 async def test_conversations_that_cannot_work_are_refused(fake_processor, config, headers, session, param):  # noqa: F811

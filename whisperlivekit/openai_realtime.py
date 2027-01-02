@@ -42,11 +42,9 @@ from whisperlivekit.realtime_responses import CLIENT_EVENTS as _CONVERSATION_EVE
 from whisperlivekit.realtime_responses import ClientError as _ClientError
 from whisperlivekit.realtime_responses import (
     Conversation,
-    check_text_only,
     has_words,
     origin_allowed,
-    parse_instructions,
-    parse_max_output_tokens,
+    parse_options,
 )
 from whisperlivekit.realtime_responses import new_id as _new_id
 from whisperlivekit.timed_objects import AudioStreamEvent
@@ -478,10 +476,9 @@ class _RealtimeSession:
                 object="realtime.session",
                 model=self.conversation.model,
                 output_modalities=["text"],
-                instructions=self.conversation.instructions,
-                max_output_tokens=self.conversation.max_output_tokens or "inf",
-                tools=[],
+                **self.conversation.options,
             )
+            payload["max_output_tokens"] = payload["max_output_tokens"] or "inf"
         return payload
 
     async def send_session(self, suffix: str) -> None:
@@ -639,12 +636,7 @@ class _RealtimeSession:
     async def _update_conversation(
         self, conversation: Conversation, session: dict, settings: _Settings
     ) -> None:
-        check_text_only(session, "session")
-        instructions, max_output_tokens = conversation.instructions, conversation.max_output_tokens
-        if session.get("instructions") is not None:
-            instructions = parse_instructions(session["instructions"], "session")
-        if "max_output_tokens" in session:
-            max_output_tokens = parse_max_output_tokens(session["max_output_tokens"], "session")
+        options = parse_options(session, "session", conversation.options)
         turn_detection = settings.turn_detection
         if turn_detection is not None:
             turn_detection = {"create_response": True, "interrupt_response": True, **turn_detection}
@@ -658,8 +650,7 @@ class _RealtimeSession:
         else:
             conversation_flags = (False, False)
         await self._apply(settings)
-        conversation.instructions = instructions
-        conversation.max_output_tokens = max_output_tokens
+        conversation.options = options
         conversation.answers_turns, conversation.interruptible = conversation_flags
         self.conversation = conversation
         await self.send_session("updated")
