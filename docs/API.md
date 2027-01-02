@@ -279,11 +279,11 @@ ws://localhost:8000/v2/listen?model=flux-general-en&encoding=linear16&sample_rat
 |---|---|---|
 | `encoding` | `linear16` | `linear16`, `mulaw` or `alaw`, mono |
 | `sample_rate` | required | 8000, 16000, 24000, 44100 or 48000 with `linear16`; 8000 otherwise |
-| `model` | none | `flux-general-en` sets the session language to English, `flux-general-multi` to `language_hint` or to language detection. Anything else keeps the server's language. The transcription is always done by the server's own backend |
+| `model` | none | `flux-general-en`, with or without a version, sets the session language to English, `flux-general-multi` to `language_hint` or to language detection. Anything else keeps the server's language. The transcription is always done by the server's own backend |
 | `language_hint` | none | One value sets the session language. With several, the backend detects it |
 | `eot_threshold` | 0.7 | Confidence that ends a turn, 0.5 to 1 |
 | `eager_eot_threshold` | none | Confidence that announces a likely end, 0.3 to 0.9, not above `eot_threshold`. Without it there is no `EagerEndOfTurn` and no `TurnResumed` |
-| `eot_timeout_ms` | 5000 | Ends a turn after this long without a new word, 500 to 60000 |
+| `eot_timeout_ms` | 5000 | Ends a turn after a pause this long, whatever the confidence, 500 to 60000. A noise without words also ends it, after 5 s or this long if it is longer |
 | `keyterm` | none | A phrase to expect, repeatable. The [live vocabulary](#live-vocabulary) of the session |
 
 Other parameters of Flux are accepted and ignored.
@@ -298,10 +298,11 @@ the `event`, the `turn_index`, the whole `transcript` of the turn so far, its
 | `Update` | New words, or 0.25 s of audio since the last message | |
 | `EagerEndOfTurn` | The turn is probably over | Start preparing the answer |
 | `TurnResumed` | It was not: the transcript has changed | Drop that answer |
-| `EndOfTurn` | The turn is over. The transcript is the one of the last `EagerEndOfTurn`, if there is one. `trigger` is `model`, `timeout` or `manual` | Answer |
+| `EndOfTurn` | The turn is over. The transcript is the one of the last `EagerEndOfTurn`, if there is one. It is empty if the backend withdrew the words that started the turn. `trigger` is `model`, `timeout` or `manual` | Answer |
 
 **Client messages:** binary audio, and JSON messages:
-- `{"type": "ForceEndTurn"}` ends the turn now, with the words said so far.
+- `{"type": "ForceEndTurn"}` ends the turn with the words said so far, once they
+  are transcribed. Send it at a pause: the rest of a word it cuts is lost.
 - `{"type": "Configure", "thresholds": {...}, "keyterms": [...]}` changes either
   during the session, answered by `ConfigureSuccess` or `ConfigureFailure`.
 - `{"type": "CloseStream"}` ends the session. A turn still open gets a last
@@ -336,7 +337,7 @@ callers often pause to think; expect fewer cuts in a fluent conversation.
 - `languages` is sent for `flux-general-multi`, and is empty when the backend does
   not report the language it detected.
 - The language cannot change during a session.
-- The VAC is required, and `opus` is not supported.
+- The VAC is required, `--diarization` is refused, and `opus` is not supported.
 
 ---
 

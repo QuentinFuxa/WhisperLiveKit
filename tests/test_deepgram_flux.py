@@ -117,17 +117,46 @@ async def test_words_transcribed_late_still_end_their_turn_at_the_pause():
 
 @pytest.mark.asyncio
 async def test_a_turn_times_out_when_the_microphone_hears_no_more_words():
-    call = Call(FluxOptions(eot_timeout_ms=2000))
+    call = Call(FluxOptions(eot_timeout_ms=500))
     await call.event("speech_started", 0.0)
     await call.say("Hello", 0.5)
-    await call.event("audio_advanced", 1.9)
+    # A slow backend, or a long word: the caller may still be speaking.
+    await call.event("audio_advanced", 4.9)
     assert not call.adapter.stalled()
-    await call.event("audio_advanced", 2.1)
+    await call.event("audio_advanced", 5.1)
     assert call.adapter.stalled()
     await call.adapter.end_turn("timeout")
     assert call.turns()[-1] == ("EndOfTurn", 0, "Hello")
     assert call.sent[-1]["trigger"] == "timeout"
     assert not call.adapter.stalled()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("forced", [True, False])
+async def test_a_turn_ends_even_if_its_only_word_is_withdrawn(forced):
+    call = Call()
+    await call.event("speech_started", 0.0)
+    await call.say("", 0.0, buffer=" Yeah.")
+    await call.say("", 0.0)
+    if forced:
+        await call.adapter.end_turn("manual")
+    else:
+        await call.pause(0.5, until=3.0)
+    assert call.turns() == [("StartOfTurn", 0, "Yeah."), ("EndOfTurn", 0, "")]
+
+
+@pytest.mark.asyncio
+async def test_turns_go_on_when_the_server_forgets_the_oldest_words():
+    call = Call()
+    for turn in range(4):
+        start = 10.0 * turn
+        # As --retention-seconds=15 does.
+        call.tokens = [token for token in call.tokens if token.start >= start - 15]
+        await call.event("speech_started", start)
+        await call.say(f"Turn number {turn}", start)
+        await call.pause(start + 1, until=start + 4)
+    ends = [transcript for event, _, transcript in call.turns() if event == "EndOfTurn"]
+    assert ends == [f"Turn number {turn}" for turn in range(4)]
 
 
 def test_confidence_grows_with_the_pause_and_with_the_model():
@@ -142,6 +171,7 @@ AUDIO = "encoding=linear16&sample_rate=16000"
 
 @pytest.mark.parametrize(("query", "expected"), [
     (f"model=flux-general-en&{AUDIO}", {"language": "en", "eager_eot_threshold": None}),
+    (f"model=flux-general-en-v1.5&{AUDIO}", {"language": "en"}),
     (f"model=flux-general-multi&{AUDIO}", {"language": "auto"}),
     (f"model=flux-general-multi&language_hint=fr&{AUDIO}", {"language": "fr"}),
     (f"model=flux-general-multi&language_hint=fr&language_hint=en&{AUDIO}", {"language": "auto"}),
@@ -162,6 +192,7 @@ def test_queries_of_the_stock_clients(query, expected):
     (f"model=flux-general-en&language_hint=fr&{AUDIO}", "language_hint"),
     (f"{AUDIO}&eot_threshold=0.2", "between"),
     (f"{AUDIO}&eot_threshold=nan", "between"),
+    (f"{AUDIO}&eot_timeout_ms=1e999", "between"),
     (f"{AUDIO}&eager_eot_threshold=0.9", "above"),
 ])
 def test_queries_the_server_cannot_honor(query, message):
@@ -186,7 +217,10 @@ class FakeProcessor:
     async def create_tasks(self):
         async def results():
             while (update := await self.results.get()) is not None:
-                yield update
+                if isinstance(update, AudioStreamEvent):
+                    await self.events.put(update)
+                else:
+                    yield update
 
         return results()
 
@@ -202,7 +236,8 @@ class FakeProcessor:
             await self.results.put(None)
 
     async def request_flush(self, ref=None):
-        await self.events.put(AudioStreamEvent("flush_complete", 0.0, ref=ref))
+        # After the words that came before it, as the pipeline does.
+        await self.results.put(AudioStreamEvent("flush_complete", 0.0, ref=ref))
         return True
 
     def set_vocabulary(self, phrases):
@@ -225,9 +260,6 @@ class FakeWebSocket:
         pass
 
     async def receive(self):
-        # Let the session answer one message before the next.
-        for _ in range(20):
-            await asyncio.sleep(0)
         if not self.incoming:
             await asyncio.Event().wait()
         message = self.incoming.pop(0)
@@ -258,7 +290,8 @@ async def test_a_session_forces_turns_reconfigures_and_closes_on_an_open_turn(mo
         f"model=flux-general-en&{AUDIO}&keyterm=Ada",
         {"type": "ForceEndTurn"},
         b"hello", {"type": "ForceEndTurn"},
-        {"type": "Configure", "thresholds": {"eager_eot_threshold": 0.4}, "keyterms": ["Grace"]},
+        {"type": "Configure", "thresholds": {"eager_eot_threshold": 0.4, "eot_threshold": None},
+         "keyterms": ["Grace"], "language_hints": None},
         {"type": "Configure", "thresholds": {"eot_threshold": 0.3}},
         {"type": "Configure", "language_hints": ["fr"]},
         b"again", {"type": "CloseStream"},
@@ -267,21 +300,30 @@ async def test_a_session_forces_turns_reconfigures_and_closes_on_an_open_turn(mo
     assert websocket.closed == 1000
     assert FakeProcessor.last.settings["language"] == "en"
     assert FakeProcessor.last.vocabulary == ["Grace"]
-    seen = [(m["type"], m.get("event") or m.get("code"), m.get("transcript")) for m in websocket.sent]
-    assert seen == [
-        ("Connected", None, None),
-        ("Warning", "FORCE_END_TURN_NO_ACTIVE_TURN", None),
-        ("TurnInfo", "StartOfTurn", "hello"),
-        ("TurnInfo", "EndOfTurn", "hello"),
-        ("ConfigureSuccess", None, None),
-        ("ConfigureFailure", "INVALID_CONFIGURE", None),
-        ("ConfigureFailure", "INVALID_CONFIGURE", None),
-        ("TurnInfo", "StartOfTurn", "again"),
+    turns = [message for message in websocket.sent if message["type"] == "TurnInfo"]
+    assert [(turn["event"], turn["transcript"], turn.get("trigger")) for turn in turns] == [
+        ("StartOfTurn", "hello", None),
+        ("EndOfTurn", "hello", "manual"),
+        ("StartOfTurn", "again", None),
     ]
-    assert websocket.sent[3]["trigger"] == "manual"
-    assert websocket.sent[4]["thresholds"] == {
-        "eot_threshold": 0.7, "eager_eot_threshold": 0.4, "eot_timeout_ms": 5000,
-    }
+    others = [message for message in websocket.sent if message["type"] != "TurnInfo"]
+    assert sorted((message["type"], message.get("code")) for message in others[1:]) == [
+        ("ConfigureFailure", "INVALID_CONFIGURE"),
+        ("ConfigureFailure", "INVALID_CONFIGURE"),
+        ("ConfigureSuccess", None),
+        ("Warning", "FORCE_END_TURN_NO_ACTIVE_TURN"),
+    ]
+    assert others[0]["type"] == "Connected"
+    success = next(message for message in others if message["type"] == "ConfigureSuccess")
+    assert success["thresholds"] == {"eot_threshold": 0.7, "eager_eot_threshold": 0.4, "eot_timeout_ms": 5000}
+    assert success["keyterms"] == ["Grace"]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_forced_just_before_the_end_of_the_stream_still_ends(monkeypatch):
+    websocket = await _session(monkeypatch, AUDIO, b"bye", {"type": "ForceEndTurn"}, {"type": "CloseStream"})
+    assert [message.get("event") for message in websocket.sent] == [None, "StartOfTurn", "EndOfTurn"]
+    assert websocket.closed == 1000
 
 
 @pytest.mark.asyncio
@@ -290,6 +332,8 @@ async def test_a_session_says_what_it_cannot_do(monkeypatch):
     assert refused.sent[0]["type"] == "Error" and refused.closed == 4400
     no_vac = await _session(monkeypatch, AUDIO, vac=False)
     assert "no-vac" in no_vac.sent[0]["description"] and no_vac.closed == 4400
+    diarization = await _session(monkeypatch, AUDIO, diarization=True)
+    assert "diarization" in diarization.sent[0]["description"] and diarization.closed == 4400
     idle = await _session(monkeypatch, AUDIO, session_idle_timeout=0.01)
     assert idle.sent[-1]["code"] == "SESSION_IDLE_TIMEOUT" and idle.closed == 1001
 

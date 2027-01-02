@@ -36,7 +36,8 @@ _ENGLISH_MODEL = "flux-general-en"
 _MULTILINGUAL_MODEL = "flux-general-multi"
 _PCM_RATES = (8000, 16000, 24000, 44100, 48000)
 _UPDATE_SECONDS = 0.25
-_FLUSH_TIMEOUT_S = 2.0
+# A voice that brings no word for this long is a noise: a television, a crowd, a fan.
+_WORDLESS_SECONDS = 5.0
 _STREAM_DONE = object()
 
 
@@ -63,7 +64,7 @@ class FluxOptions:
         """Read a Starlette ``QueryParams``, where keyterm and language_hint may repeat."""
         model = params.get("model") or ""
         hints = tuple(params.getlist("language_hint"))
-        if model == _ENGLISH_MODEL:
+        if model.startswith(_ENGLISH_MODEL):
             if hints:
                 raise _ClientError(f"language_hint needs model={_MULTILINGUAL_MODEL}.")
             language: Optional[str] = "en"
@@ -73,7 +74,7 @@ class FluxOptions:
             except ValueError as exc:
                 raise _ClientError(str(exc)) from exc
         else:
-            language = "auto" if hints or model == _MULTILINGUAL_MODEL else None
+            language = "auto" if hints or model.startswith(_MULTILINGUAL_MODEL) else None
 
         encoding = params.get("encoding") or "linear16"
         rates = _PCM_RATES if encoding == "linear16" else (8000,)
@@ -107,13 +108,12 @@ class FluxOptions:
         for name, raw in values.items():
             if name not in limits:
                 raise _ClientError(f"Unknown threshold: {name}.")
-            if raw is None and name == "eager_eot_threshold":
-                changes[name] = None
+            if raw is None:
                 continue
             kind, low, high = limits[name]
             try:
                 changes[name] = value = kind(raw)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 value = None
             if value is None or not low <= value <= high:
                 raise _ClientError(f"{name} must be between {low} and {high}.")
@@ -121,6 +121,10 @@ class FluxOptions:
         if options.eager_eot_threshold is not None and options.eager_eot_threshold > options.eot_threshold:
             raise _ClientError("eager_eot_threshold must not be above eot_threshold.")
         return options
+
+    @property
+    def multilingual(self) -> bool:
+        return self.model.startswith(_MULTILINGUAL_MODEL)
 
     def thresholds(self) -> dict[str, Any]:
         values = {"eot_threshold": self.eot_threshold, "eot_timeout_ms": self.eot_timeout_ms}
@@ -191,10 +195,23 @@ class FluxAdapter:
         })
 
     async def process_update(self, update: FrontData) -> None:
-        self._words, self._buffer, _, _ = _extract_update(
+        words, self._buffer, _, _ = _extract_update(
             update, tokens_carry_spacing=self.tokens_carry_spacing
         )
+        if words:
+            self._forget_pruned(words)
+            self._words = words
         await self._advance()
+
+    def _forget_pruned(self, words: list[dict[str, Any]]) -> None:
+        """With --retention-seconds the oldest words go away: count from the ones that stay."""
+        pruned = 0
+        while pruned < self._cursor and self._words[pruned]["start"] < words[0]["start"]:
+            pruned += 1
+        self._cursor -= pruned
+        for pause in self._pauses.values():
+            if pause.words is not None:
+                pause.words -= pruned
 
     async def process_stream_event(self, event: AudioStreamEvent) -> None:
         self._audio_time = max(self._audio_time, event.timestamp)
@@ -213,17 +230,17 @@ class FluxAdapter:
         await self._advance()
 
     def stalled(self) -> bool:
-        """A turn is open and no word came for the whole timeout, whatever the VAD hears."""
-        silent = self._audio_time - self._transcript_time
-        return self._speaking and silent * 1000 >= self.options.eot_timeout_ms
+        """A turn is open, and the VAD still hears something, but no word comes any more."""
+        limit = max(self.options.eot_timeout_ms / 1000.0, _WORDLESS_SECONDS)
+        return self._speaking and self._audio_time - self._transcript_time >= limit
 
     async def end_turn(self, trigger: str) -> None:
-        """End the turn with the words transcribed so far, after a flush."""
+        """End the turn with the words transcribed so far, once the pending ones were flushed."""
         if trigger == "timeout" and not self.stalled():
             return
         self._transcript_time = self._audio_time
         words, transcript = self._open_turn(len(self._words))
-        if _says_something(transcript):
+        if self._speaking or _says_something(transcript):
             await self._send_end_of_turn(words, transcript, trigger)
         elif trigger == "manual":
             await self.send(
@@ -261,7 +278,8 @@ class FluxAdapter:
             # Nobody has spoken since, whatever the times of the words say.
             pause.words = len(self._words)
         words, transcript = self._open_turn(pause.words)
-        if not _says_something(transcript):
+        spoken = _says_something(transcript)
+        if not spoken and not self._speaking:
             return over
         confidence = self._confidence(pause)
         seconds = (pause.end if over else self._audio_time) - pause.start
@@ -270,7 +288,7 @@ class FluxAdapter:
             await self._send_end_of_turn(words, transcript, trigger, confidence)
             return True
         eager = self.options.eager_eot_threshold
-        if not over and self._eager is None and eager is not None and confidence >= eager:
+        if spoken and not over and self._eager is None and eager is not None and confidence >= eager:
             await self._start_if_needed(words, transcript)
             await self._send_turn("EagerEndOfTurn", words, transcript, confidence)
             self._eager = transcript
@@ -326,7 +344,7 @@ class FluxAdapter:
         if confidence is None:
             pause = next(reversed(self._pauses.values()), None)
             confidence = self._confidence(pause if pause and pause.end is None else None)
-        if self.options.model == _MULTILINGUAL_MODEL:
+        if self.options.multilingual:
             languages = Counter(word["_language"] for word in words if word.get("_language"))
             fields["languages"] = [language for language, _ in languages.most_common()]
             fields["languages_hinted"] = list(self.options.language_hints)
@@ -360,8 +378,8 @@ class _Failure:
 
 
 @dataclass(frozen=True)
-class _FlushExpired:
-    ref: int
+class _Flushed:
+    ref: Optional[int]
 
 
 class _FluxSession:
@@ -372,6 +390,9 @@ class _FluxSession:
         self.engine = engine
         self.config = config
         self.events: asyncio.Queue[Any] = asyncio.Queue()
+        # Audio and flushes go in one at a time: both move the sample clock.
+        self.input_lock = asyncio.Lock()
+        # What asked for each flush in progress.
         self.flushes: dict[int, str] = {}
         self.last_flush = 0
         self.tasks: set[asyncio.Task] = set()
@@ -426,6 +447,9 @@ class _FluxSession:
 
         if not getattr(self.config, "vac", True):
             raise _ClientError("Turns need the voice activity detection: start the server without --no-vac.")
+        if getattr(self.config, "diarization", False):
+            # The last words of a turn would wait for their speaker until somebody speaks again.
+            raise _ClientError("Turns cannot wait for speaker labels: start the server without --diarization.")
         options = FluxOptions.from_query_params(
             self.websocket.query_params,
             keep_language_region=declared_capabilities(
@@ -473,12 +497,14 @@ class _FluxSession:
         while True:
             event = await self.events.get()
             if event is _STREAM_DONE:
+                for ref in list(self.flushes):
+                    await self._end_flushed_turn(ref)
                 return True
             if isinstance(event, _Failure):
                 await self._fail(event.code, event.description, event.close_code)
                 return False
             turn = self.adapter.turn_index
-            if isinstance(event, _FlushExpired):
+            if isinstance(event, _Flushed):
                 await self._end_flushed_turn(event.ref)
             elif isinstance(event, dict):
                 await self._control(event)
@@ -495,18 +521,13 @@ class _FluxSession:
                 await self._flush("timeout")
 
     async def _flush(self, trigger: str) -> None:
-        """Have the pending words transcribed, then end the turn."""
+        """Have the pending words transcribed. The turn ends when they are."""
         self.last_flush = ref = self.last_flush + 1
         self.flushes[ref] = trigger
-        if not await self.processor.request_flush(ref=ref):
-            await self._end_flushed_turn(ref)
-            return
-
-        async def expire() -> None:
-            await asyncio.sleep(_FLUSH_TIMEOUT_S)
-            await self.events.put(_FlushExpired(ref))
-
-        self._spawn(expire())
+        async with self.input_lock:
+            accepted = await self.processor.request_flush(ref=ref)
+        if not accepted:
+            await self.events.put(_Flushed(ref))
 
     async def _end_flushed_turn(self, ref: Optional[int]) -> None:
         trigger = self.flushes.pop(ref, None)
@@ -514,17 +535,14 @@ class _FluxSession:
             await self.adapter.end_turn(trigger)
 
     async def _control(self, message: dict[str, Any]) -> None:
-        kind = message.get("type")
-        if kind == "ForceEndTurn":
-            await self._flush("manual")
-        elif kind == "Configure":
+        if message.get("type") == "Configure":
             try:
                 options = self._configured(message)
             except (_ClientError, ValueError) as exc:
                 await self.adapter.send("ConfigureFailure", code="INVALID_CONFIGURE", description=str(exc))
                 return
             self.adapter.options = options
-            hints = {"language_hints": list(options.language_hints)} if options.model == _MULTILINGUAL_MODEL else {}
+            hints = {"language_hints": list(options.language_hints)} if options.multilingual else {}
             await self.adapter.send(
                 "ConfigureSuccess",
                 thresholds=options.thresholds(),
@@ -533,18 +551,20 @@ class _FluxSession:
             )
         else:
             await self.adapter.send(
-                "Warning", code="UNKNOWN_MESSAGE", description=f"Ignored a message of type {kind}."
+                "Warning", code="UNKNOWN_MESSAGE", description=f"Ignored a message of type {message.get('type')}."
             )
 
     def _configured(self, message: dict[str, Any]) -> FluxOptions:
         options = self.adapter.options
-        if "thresholds" in message:
+        if message.get("thresholds") is not None:
             options = options.with_thresholds(message["thresholds"])
-        if sorted(message.get("language_hints", options.language_hints)) != sorted(options.language_hints):
+        hints = message.get("language_hints")
+        if hints is not None and hints != list(options.language_hints):
             raise _ClientError("The language cannot change during a session: open another one.")
-        if "keyterms" in message:
-            self.processor.set_vocabulary(message["keyterms"])
-            options = replace(options, keyterms=tuple(message["keyterms"]))
+        keyterms = message.get("keyterms")
+        if keyterms is not None and keyterms != list(options.keyterms):
+            self.processor.set_vocabulary(keyterms)
+            options = replace(options, keyterms=tuple(keyterms))
         return options
 
     async def _receive(self, pump: asyncio.Task, consumer: asyncio.Task) -> None:
@@ -564,7 +584,8 @@ class _FluxSession:
                 audio = message["bytes"]
                 pcm = self.convert(audio) if self.convert else audio
                 if pcm:
-                    await self.processor.process_audio(pcm)
+                    async with self.input_lock:
+                        await self.processor.process_audio(pcm)
                 continue
             try:
                 control = json.loads(message.get("text") or "")
@@ -574,14 +595,18 @@ class _FluxSession:
                 control = {"type": "invalid JSON"}
             if control.get("type") == "CloseStream":
                 # The protocol leaves an open turn open: its words come in a last Update.
-                await self.processor.process_audio(b"")
+                async with self.input_lock:
+                    await self.processor.process_audio(b"")
                 await pump
                 await self.events.put(_STREAM_DONE)
                 await consumer
                 with suppress(RuntimeError):
                     await self.websocket.close(code=1000)
                 return
-            await self.events.put(control)
+            if control.get("type") == "ForceEndTurn":
+                await self._flush("manual")
+            else:
+                await self.events.put(control)
 
 
 async def handle_deepgram_flux_websocket(websocket: WebSocket, transcription_engine: Any, config: Any) -> None:
