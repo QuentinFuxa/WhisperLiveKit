@@ -1,10 +1,31 @@
 """Benchmark records. Failed and skipped samples remain in the report."""
 
 import platform
+import re
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
+
+
+def count_phrases(phrases, reference, hypothesis):
+    """``(found, said)``: occurrences of the phrases in the reference, and those of them in
+    the hypothesis. A name inside of a longer one, such as a file in its path, counts once."""
+    from whisperlivekit.metrics import normalize_text
+
+    def words(text):
+        return " ".join(re.findall(r"[\w']+", normalize_text(text)))
+
+    def occurrences(text):
+        text, counts = f" {words(text)} ", {}
+        for name in names:
+            counts[name] = text.count(f" {name} ")
+            text = text.replace(f" {name} ", " | ")
+        return counts
+
+    names = sorted(set(map(words, phrases)) - {""}, key=lambda name: (-len(name), name))
+    said, written = occurrences(reference), occurrences(hypothesis)
+    return sum(min(said[name], written[name]) for name in names), sum(said.values())
 
 
 @dataclass
@@ -53,6 +74,9 @@ class SampleResult:
     word_commit_delays_s: List[float] = field(default_factory=list)
     # Words shown and later changed or withdrawn, per word of the final text.
     rewritten_words: Optional[float] = None
+    # Of the names on the speaker's screen that were said, how many are in the transcript.
+    phrases_found: Optional[int] = None
+    phrases_said: Optional[int] = None
     # Translation half of an audio-to-translation run; empty without a target language.
     target_language: str = ""
     translation: str = ""
@@ -90,6 +114,7 @@ class BenchmarkReport:
     system_info: Dict[str, Any] = field(default_factory=dict)
     results: List[SampleResult] = field(default_factory=list)
     feed_speed: float = 0
+    context: bool = False
     warmup_results: List[SampleResult] = field(default_factory=list)
     corpus_sha256: str = ""
     model_artifacts: Dict[str, Any] = field(default_factory=dict)
@@ -225,6 +250,14 @@ class BenchmarkReport:
                             for delay in getattr(r, field_name)], quantile)
 
     @property
+    def phrases_found(self) -> Optional[int]:
+        return sum(r.phrases_found for r in self.successful_results if r.phrases_said) if self.phrases_said else None
+
+    @property
+    def phrases_said(self) -> Optional[int]:
+        return sum(r.phrases_said or 0 for r in self.successful_results) or None
+
+    @property
     def rewritten_words(self) -> Optional[float]:
         rows = [r for r in self.successful_results if r.rewritten_words is not None]
         return sum(r.rewritten_words for r in rows) / len(rows) if rows else None
@@ -236,7 +269,7 @@ class BenchmarkReport:
             "system_info": self.system_info,
             "config": {"asr": describe_asr_config(self.backend, self.model_size),
                        "translation": self.translation,
-                       "feed_speed": self.feed_speed},
+                       "feed_speed": self.feed_speed, "context": self.context},
             "measurement": {
                 "audio_pacing": "speed>0: absolute chunk-end deadlines; no post-feed sleep. speed=0: immediate",
                 "rtf": "successful ASR call time / audio duration",
@@ -252,6 +285,7 @@ class BenchmarkReport:
                 "invented_words": "words, or characters for Chinese and Japanese, transcribed from nonspeech samples",
                 "word_shown_delay": "from the end of a correctly recognized word, timed by a forced aligner, to the moment the shown text, provisional included, holds it for good; speed 1 only",
                 "word_commit_delay": "the same, in the committed text",
+                "phrases_found": "names written on the speaker's screen and said, that are in the transcript",
                 "rewritten_words": "words shown and later changed or withdrawn, per word of the final text; a word still growing does not count",
                 "by_category": "edit counts per language/category; reference_units are words, or characters where CER applies",
                 "chrf": "per-row chrF: sacrebleu's CHRF(char_order=6, word_order=0, beta=2) for the translation against the same sentence_id's reference in the target language, whitespace removed and case and punctuation kept; a reference with an empty translation is a 0% measurement, and null means the row was not scored at all (no reference for the target language, or the row already speaks it)",
@@ -282,6 +316,7 @@ class BenchmarkReport:
                 "word_commit_delay_p50_s": self.word_delay("word_commit_delays_s", .5),
                 "word_commit_delay_p95_s": self.word_delay("word_commit_delays_s", .95),
                 "rewritten_words": self.rewritten_words,
+                "phrases_found": self.phrases_found, "phrases_said": self.phrases_said,
                 "by_category": self.by_category,
                 "corpus_chrf_by_pair": self.corpus_chrf_by_pair,
                 "avg_chrf": self.avg_chrf,

@@ -47,6 +47,10 @@ def print_report(report: BenchmarkReport, out: TextIO = sys.stderr) -> None:
                       f"{group['substitutions']:>7} {group['insertions']:>6} {group['deletions']:>6}\n")
     if report.invented_words is not None:
         out.write(f"Words invented on audio without speech: {report.invented_words}\n")
+    if report.phrases_said:
+        out.write(f"Names on screen: {report.phrases_found}/{report.phrases_said} recognized "
+                  f"({report.phrases_found / report.phrases_said:.0%}), "
+                  f"{'with' if report.context else 'without'} the page as context\n")
     if report.rewritten_words is not None:
         def delay(field):
             return " / ".join(f"{_number(report.word_delay(field, quantile))} s" for quantile in (.5, .95))

@@ -1133,6 +1133,8 @@ def cmd_bench(args: list):
     parser.add_argument("--continuous", action="store_true", help="Use the manifest's continuous streams")
     parser.add_argument("--auto-language", action="store_true",
                         help="Let the backend detect the language instead of giving it each sample's")
+    parser.add_argument("--context", action="store_true",
+                        help="Give each sample everything written on the speaker's screen, as a live vocabulary")
     parser.add_argument("--compare", nargs="+", metavar="REPORT",
                         help="Compare JSON reports with the first one, without running a benchmark")
     parser.add_argument("--repeats", type=int, default=1, help="Measured passes over each sample")
@@ -1237,7 +1239,7 @@ async def _run_bench_new(parsed, languages, categories, engine_kwargs):
         on_progress=on_progress,
         samples=load_manifest(parsed.manifest, continuous=parsed.continuous) if parsed.manifest else None,
         repeats=parsed.repeats, warmup=parsed.warmup,
-        engine_kwargs=engine_kwargs or None, auto_language=parsed.auto_language,
+        engine_kwargs=engine_kwargs or None, auto_language=parsed.auto_language, context=parsed.context,
     )
 
     print("\n  Downloading benchmark samples (cached after first run)...",

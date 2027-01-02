@@ -49,6 +49,9 @@ class BenchmarkSample:
     translation_references: Dict[str, str] = field(default_factory=dict)
     # When each word of the reference ends, in seconds; characters for Chinese.
     word_ends: List[float] = field(default_factory=list)
+    # Names written on the speaker's screen, and everything that is written on it.
+    phrases: List[str] = field(default_factory=list)
+    page: List[str] = field(default_factory=list)
 
 
     def to_dict(self) -> Dict:
@@ -91,6 +94,8 @@ def load_manifest(path, *, continuous=False):
         sentence_id=row.get("sentence_id"),
         translation_references=dict(by_sentence_id.get(row.get("sentence_id"), {})),
         word_ends=word_ends.get(row["name"], []),
+        phrases=row.get("phrases", []),
+        page=row.get("phrases", []) + manifest.get("page", []),
     ) for row in rows]
 
 

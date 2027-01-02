@@ -12,6 +12,7 @@ from whisperlivekit.benchmark.datasets import BenchmarkSample, get_benchmark_sam
 from whisperlivekit.benchmark.metrics import (
     BenchmarkReport,
     SampleResult,
+    count_phrases,
     describe_translation_config,
     drafts_provisional_text,
     get_system_info,
@@ -81,7 +82,7 @@ class BenchmarkRunner:
         self, backend: str = "auto", model_size: str = "base",
         languages: Optional[List[str]] = None, categories: Optional[List[str]] = None,
         quick: bool = False, speed: float = 0, on_progress: Optional[Callable] = None,
-        samples=None, repeats=1, warmup=False, engine_kwargs=None, auto_language=False,
+        samples=None, repeats=1, warmup=False, engine_kwargs=None, auto_language=False, context=False,
     ):
         if not math.isfinite(speed) or speed < 0:
             raise ValueError("Benchmark speed must be finite and non-negative")
@@ -93,6 +94,7 @@ class BenchmarkRunner:
         self.samples, self.repeats, self.warmup = samples, repeats, warmup
         self.engine_kwargs = engine_kwargs or {}
         self.auto_language = auto_language
+        self.context = context
         from whisperlivekit.config import WhisperLiveKitConfig
         unknown = self.engine_kwargs.keys() - {field.name for field in fields(WhisperLiveKitConfig)}
         if unknown:
@@ -121,7 +123,7 @@ class BenchmarkRunner:
         kwargs = {"model_size": self.model_size, "pcm_input": True, "backend": self.backend,
                   **self.engine_kwargs}
         report = BenchmarkReport(backend=self.backend, model_size=self.model_size,
-                                 system_info=get_system_info(), feed_speed=self.speed)
+                                 system_info=get_system_info(), feed_speed=self.speed, context=self.context)
         if self.warmup:
             for language in dict.fromkeys(sample.language for sample in samples):
                 sample = next(sample for sample in samples if sample.language == language)
@@ -218,6 +220,8 @@ class BenchmarkRunner:
             with monitor:
                 startup = time.perf_counter()
                 async with TestHarness(**kwargs) as harness:
+                    if self.context and sample.page:
+                        harness._processor.set_vocabulary(sample.page)
                     harness.on_update(observe)
                     result.startup_time_s = time.perf_counter() - startup
                     result.effective_config = {
@@ -278,6 +282,9 @@ class BenchmarkRunner:
             if self.speed == 1 and sample.word_ends:
                 result.word_shown_delays_s, result.word_commit_delays_s, result.rewritten_words = word_delays(
                     sample.reference, sample.word_ends, snapshots, by_character=by_character)
+            if sample.phrases:
+                result.phrases_found, result.phrases_said = count_phrases(
+                    sample.phrases, sample.reference, result.hypothesis)
             if sample.category == "nonspeech":
                 invented = normalize_text(result.hypothesis).split()
                 result.invented_words = len("".join(invented)) if by_character else len(invented)
