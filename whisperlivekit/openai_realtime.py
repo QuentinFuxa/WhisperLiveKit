@@ -559,11 +559,11 @@ class _RealtimeSession:
         await self.send_session("updated")
 
     async def update_vllm_session(self, event: dict) -> None:
-        self.vllm = True
         transcription = _parse_transcription(
             {name: event.get(name) for name in ("model", "language", "prompt")}, "session"
         )
         await self._apply(_Settings(audio_format="pcm16_16k", transcription=transcription))
+        self.vllm = True
 
     async def _start(self) -> None:
         if self.adapter is not None:
