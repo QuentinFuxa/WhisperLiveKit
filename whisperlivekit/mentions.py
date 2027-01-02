@@ -24,12 +24,14 @@ _ELISION = re.compile(
     r"\W*(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu|un|all|dall|dell|nell|sull|quell)['’](?=\w)", re.IGNORECASE)
 _POSSESSIVE = re.compile(r"(?<=\w)['’]s\W*$", re.IGNORECASE)
 # A name may end before a dash that has no space around it, and in Thai or Chinese anywhere.
-_PARTS = re.compile(f"([\u2014\u2013…]+|\\.{{2,}}|{_SPACELESS_CHAR_RE.pattern})")
+_PARTS = re.compile(f"((?<!\\d),|,(?!\\d)|[\u2014\u2013…]+|\\.{{2,}}|{_SPACELESS_CHAR_RE.pattern})")
 # The point of "J. K. Rowling" and "Dr. Jones" ends no sentence.
-_ABBREVIATION = re.compile(r"\W*(?:(?:[^\W\d_]\.)+|(?:dr|mrs?|ms|prof|st|jr|sr|mme|mlle|vs|no)\.)", re.IGNORECASE)
+_ABBREVIATION = re.compile(r"\W*(?:(?:[^\W\d_]\.)+|(?:dr|mrs?|ms|prof|st|jr|sr|mme|mlle|vs)\.)", re.IGNORECASE)
 # What separates two names: "ask Ada, Martin is away" is not "Ada Martin".
-_SEPARATORS = f"[{''.join(map(re.escape, sorted(PUNCTUATION_MARKS)))}؟।۔,;:،、，；：]"
+_SEPARATORS = f"[{''.join(map(re.escape, sorted(PUNCTUATION_MARKS)))}؟।۔,;،、，；]"
 _SEPARATED = re.compile(_SEPARATORS + r"[\"'’”»)\]」』）】]*$")
+# What a comma or a point does not separate from the word before: "Atlas, Inc.", "No. 5".
+_TITLE = re.compile(r"jr|sr|inc|ltd|llc")
 _MARK_INSIDE = re.compile(_SEPARATORS + ".")
 _SYMBOLS = re.compile(r"[\W_]")
 # More than any phrase has: symbols without a letter must not keep the words open forever.
@@ -116,13 +118,18 @@ def _pieces(text):
 
 def _breaks(pieces):
     """Where a sentence or a part of it ends inside of a text, in letters and digits from its start."""
-    ends, length, closed = set(), 0, False
+    ends, length, closed, last = set(), 0, "", ""
     for piece in pieces:
         if piece.key and closed:
-            ends.add(length)
-            closed = False
+            goes_on = _TITLE.fullmatch(piece.key) if closed == "," else last == "no" and piece.key[0].isdigit()
+            if not goes_on:
+                ends.add(length)
+            closed = ""
         length += len(piece.key)
-        closed = closed or bool(_SEPARATED.search(piece.text)) and not _ABBREVIATION.fullmatch(piece.text)
+        last = piece.key or last
+        mark = _SEPARATED.search(piece.text)
+        if mark and not closed and not _ABBREVIATION.fullmatch(piece.text):
+            closed = mark[0][0]
     return ends
 
 
@@ -215,7 +222,11 @@ class MentionFinder:
                 self._mark(sep)
                 self.end()
             last = self._open[-1].text if self._open else ""
-            if (last.strip() and len(last) < _MOST_CHARS and not sep
+            if len(last) >= _MOST_CHARS:
+                self._mark(sep)
+                self.end()
+                last = ""
+            if (last.strip() and not sep
                     # Whisper writes the vowels and tones of Thai as tokens of their own.
                     and (_is_mark(text[:1]) or not TokensAlignment._opens_word(text, last[-1], True))):
                 self._open[-1].tokens.append(token)

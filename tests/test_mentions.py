@@ -91,6 +91,10 @@ def test_what_is_written_names_a_phrase(text, named):
     (" page| 1|,| 2| and| 3", ("Page 1", "Page 12"), ["Page 1"]),
     (" press| F|1| 2| times", ("F1", "F12"), ["F1"]),
     (" ask| Ada|,| Martin| is| away", ("Ada Martin", "Ada"), ["Ada"]),
+    (" ask| Ada|,|Martin", ("Ada Martin", "Ada"), ["Ada"]),
+    (" Call| of| Duty|:| Warzone| by| Atlas|,| Inc|.", ("Call of Duty", "Call of Duty Warzone", "Atlas Inc"),
+     ["Call of Duty Warzone", "Atlas Inc"]),
+    (" No|.| Reply| to| Chanel| No|.| 5", ("No Reply", "Reply", "Chanel No 5"), ["Reply", "Chanel No 5"]),
     (" Kramer| vs.| Kramer", ("Kramer vs Kramer",), ["Kramer vs Kramer"]),
     (" أطلس|؟| برو", ("أطلس برو", "أطلس"), ["أطلس"]),
     (" J.| K.| Rowling| and| Dr.| Jones", ("J.K. Rowling", "Dr Jones"), ["J.K. Rowling", "Dr Jones"]),
@@ -158,6 +162,9 @@ def test_only_the_last_words_are_read_again():
     for _ in range(2000):  # Nothing here ends a word or the start of a phrase.
         finder.read(_tokens(" ♪"), "")
         finder.read(_tokens("♪ha"), "")
+    finder.read(_tokens(" น"), "")
+    for _ in range(4000):
+        finder.read(_tokens("้"), "")
     assert len(finder._open) <= 250
     assert time.perf_counter() - started < 5
     # The same words in a single call, as at the end of a file.

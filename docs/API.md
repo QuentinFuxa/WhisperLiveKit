@@ -889,7 +889,8 @@ kinds can be in the same list.
 {"type": "vocabulary", "phrases": ["README.md", {"text": "Quentin Fuxa", "id": "contact-42"}]}
 ```
 
-An `id` is a string of at most 100 characters, or an integer below 2^53. Entries with the
+An `id` is a string of at most 100 characters, or an integer below 2^53. A
+list with another one, or with one that holds half of an emoji, is refused. Entries with the
 same text count as one phrase, which keeps its first 50 identifiers; the others are counted
 in `ignored`.
 
@@ -1101,10 +1102,11 @@ The lines that say one of them then have its identifier, in the order of the tex
   list without an `id`.
 - Case does not matter, nor does a space inside of a name: "whisper live kit" names
   `WhisperLiveKit`, "l'atlas" names `Atlas`. What makes another name does: `C`, `C++` and
-  `C#`, or `1.5`, `1 5` and `15`. A Latin accent more or less is accepted when no phrase is
+  `C#`, or `1.5`, `1 5` and `15`, so "10 000" does not name `10000`. A Latin accent more or less is accepted when no phrase is
   written the same way: "Jose" names `José`, unless `Jose` is in the list too.
 - A name does not go on after a comma or the end of a sentence, unless the phrase has one
-  there: "ask Ada, Martin is away" does not name `Ada Martin`. Words joined by a slash or a
+  there: "ask Ada, Martin is away" does not name `Ada Martin`. List both spellings of a name
+  that is often written with a comma, such as `Washington, D.C.` Words joined by a slash or a
   hyphen are one word: "Atlas-based" does not name `Atlas`.
 - Nothing is guessed from a word that looks like a phrase: what the model misheard, and the
   vocabulary did not correct, names nothing. Neither does a number written in another way,
