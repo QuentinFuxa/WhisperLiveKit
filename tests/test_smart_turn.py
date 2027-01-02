@@ -146,6 +146,15 @@ async def test_switching_detection_at_the_same_pause_length_is_refused_once_audi
         await session._apply(_Settings(turn_detection=fixed, smart_turn=True))
 
 
+@pytest.mark.asyncio
+async def test_a_model_only_session_update_keeps_the_end_of_turn_model_available():
+    engine = SimpleNamespace(smart_turn=object())
+    session = _RealtimeSession(SimpleNamespace(headers={}), engine, SimpleNamespace(vac=True))
+    await session.update_vllm_session({"model": "whisper-1"})
+    assert session.settings.turn_detection is None
+    assert session.settings.smart_turn
+
+
 def test_smart_turn_needs_the_vac():
     TranscriptionEngine.reset()
     with pytest.raises(ValueError, match="no-vac"):
