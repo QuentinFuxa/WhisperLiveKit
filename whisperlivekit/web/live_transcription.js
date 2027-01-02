@@ -65,7 +65,9 @@ const websocketDefaultSpan = document.getElementById("wsDefaultUrl");
 const linesTranscriptDiv = document.getElementById("linesTranscript");
 const timerElement = document.querySelector(".timer");
 const themeRadios = document.querySelectorAll('input[name="theme"]');
-const modeInputs = document.querySelectorAll('input[name="mode"]'); // empty without a language model
+// Both are missing without a language model.
+const modeInputs = document.querySelectorAll('input[name="mode"]');
+const newConversationButton = document.getElementById("newConversation");
 const microphoneSelect = document.getElementById("microphoneSelect");
 
 const settingsToggle = document.getElementById("settingsToggle");
@@ -904,8 +906,9 @@ async function toggleRecording() {
       return;
     }
     console.log("Connecting to WebSocket");
-    // The view decides where the audio goes: it cannot change half way.
-    for (const input of modeInputs) input.disabled = true;
+    // They decide where the audio goes: it cannot change half way.
+    const fixed = [...modeInputs, newConversationButton].filter(Boolean);
+    for (const control of fixed) control.disabled = true;
     try {
       if (websocket && websocket.readyState === WebSocket.OPEN) {
         await configReady;
@@ -919,7 +922,7 @@ async function toggleRecording() {
       statusText.textContent = err.refusal || "Could not connect to WebSocket or access mic. Aborted.";
       console.error(err);
     } finally {
-      for (const input of modeInputs) input.disabled = false;
+      for (const control of fixed) control.disabled = false;
     }
   } else {
     console.log("Stopping recording");

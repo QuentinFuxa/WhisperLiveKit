@@ -26,9 +26,10 @@ from whisperlivekit.config import WhisperLiveKitConfig
 from whisperlivekit.deepgram_compat import DeepgramOptions
 from whisperlivekit.openai_realtime import (
     RealtimeTranscriptAdapter,
+    _RealtimeSession,
     handle_openai_realtime_websocket,
 )
-from whisperlivekit.realtime_responses import Conversation, origin_allowed
+from whisperlivekit.realtime_responses import ChatClient, ClientError, Conversation, has_words, origin_allowed
 from whisperlivekit.timed_objects import AudioStreamEvent, FrontData
 
 _REALTIME = {"type": "session.update", "session": {
@@ -66,8 +67,10 @@ class FakeLLM:
                 if text == "<cut>":
                     return
                 # As vLLM does: characters such as U+2028 are not escaped.
+                # Half an emoji only exists escaped.
                 chunk = {"choices": [{"delta": {"content": text}, "finish_reason": None}]}
-                yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                escaped = json.dumps(chunk, ensure_ascii="\ud83d" in str(text))
+                yield f"data: {escaped}\n\n"
             yield 'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n\n'
 
         return StreamingResponse(stream(), media_type="text/event-stream")
@@ -233,7 +236,8 @@ async def test_speaking_again_stops_the_answer_and_the_model():
 
 
 @pytest.mark.asyncio
-async def test_an_answer_cut_by_a_noise_is_written_again_and_speech_still_stops_it():
+@pytest.mark.parametrize("noise", ["silent", "annotated", "committed"])
+async def test_an_answer_cut_by_a_noise_is_written_again_and_speech_still_stops_it(noise):
     async with _llm() as llm:
         llm.answers = [["Once upon", None], ["Once more", None]]
         log = EventLog()
@@ -243,7 +247,7 @@ async def test_an_answer_cut_by_a_noise_is_written_again_and_speech_still_stops_
         )
         adapter = RealtimeTranscriptAdapter(log, options, conversation=conversation)
         conversation.add_speech("item_question")
-        conversation.set_transcript("item_question", "Story")
+        await conversation.transcribed("item_question", "Story")
 
         async def deltas(count):
             async with asyncio.timeout(5):
@@ -255,7 +259,14 @@ async def test_an_answer_cut_by_a_noise_is_written_again_and_speech_still_stops_
             await deltas(1)
             await adapter.process_stream_event(AudioStreamEvent("speech_started", 0.2))
             (cut,) = log.of("response.done")
-            await _pause(adapter, 0.4, 1.0)  # a cough: no words, so the turn stays open
+            if noise == "committed":  # before the end of the pause
+                ref = await adapter.commit(0.5)
+                await adapter.process_stream_event(AudioStreamEvent("flush_complete", 0.5, ref=ref))
+                await _pause(adapter, 0.6, 1.2)
+            else:
+                if noise == "annotated":
+                    await adapter.process_update(FrontData(lines=[_line(_token(0.2, 0.4, " [coughs]"))]))
+                await _pause(adapter, 0.4, 1.0)
             await deltas(2)
             assert log.of("conversation.item.deleted")[0]["item_id"] == cut["response"]["output"][0]["id"]
             # The unfinished answer is not part of the question any more.
@@ -265,6 +276,55 @@ async def test_an_answer_cut_by_a_noise_is_written_again_and_speech_still_stops_
             assert [event["response"]["status"] for event in log.of("response.done")] == ["cancelled"] * 2
         finally:
             await conversation.close()
+
+
+@pytest.mark.asyncio
+async def test_words_that_are_still_being_decoded_are_not_a_noise():
+    async with _llm() as llm:
+        llm.answers = [["Once upon", None]]
+        log = EventLog()
+        conversation = Conversation(log, _config(llm.url))
+        options = DeepgramOptions(
+            language=None, interim_results=False, vad_events=True, endpointing_ms=500, utterance_end_ms=None
+        )
+        adapter = RealtimeTranscriptAdapter(log, options, conversation=conversation)
+        try:
+            await conversation.turn_ended()
+            async with asyncio.timeout(5):
+                while not log.of("response.output_text.delta"):
+                    await asyncio.sleep(0.005)
+            await adapter.process_stream_event(AudioStreamEvent("speech_started", 2.0))
+            await adapter.process_stream_event(AudioStreamEvent("silence_started", 2.6))
+            await adapter.process_stream_event(AudioStreamEvent("audio_advanced", 3.3))
+            ref = await adapter.commit(3.3)
+            await adapter.process_update(FrontData(lines=[_line(_token(2.1, 2.5, " Stop"))]))
+            await adapter.process_stream_event(AudioStreamEvent("silence_transcription_ready", 2.6))
+            await adapter.process_stream_event(AudioStreamEvent("flush_complete", 3.3, ref=ref))
+            await conversation.noise_ended()  # a later noise does not bring the old answer back either
+            assert log.of("conversation.item.deleted") == []
+            assert not conversation.active
+        finally:
+            await conversation.close()
+
+
+@pytest.mark.parametrize("transcript, spoken", [
+    ("[coughs]", False), ("Coughing] (", False), ("(speaking in foreign language).", False), ("", False),
+    ("[coughs] Stop.", True), ("Call (555) now", True), ("停", True),
+])
+def test_an_annotation_is_not_something_that_was_said(transcript, spoken):
+    assert has_words(transcript) is spoken
+
+
+@pytest.mark.asyncio
+async def test_a_character_cut_in_two_and_a_url_with_a_query():
+    async with _llm() as llm:
+        llm.answers = [["Hi \ud83d", "\ude00\ud83d"]]
+        client = ChatClient(_config(llm.url + "/?api-version=1"))
+        try:
+            text = "".join([text async for text, _ in client.stream([], None)])
+        finally:
+            await client.close()
+    assert text == "Hi 😀"
 
 
 @pytest.mark.asyncio
@@ -303,6 +363,11 @@ async def test_context_first_answers_in_parts_and_silence():
             return log.of("response.done")[-1]["response"]
 
         try:
+            with pytest.raises(ClientError):
+                await conversation.handle({
+                    "type": "conversation.item.create", "previous_item_id": ["root"],
+                    "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "?"}]},
+                })
             for text, after in (("And you?", None), ("Hi.", "root")):
                 await conversation.handle({
                     "type": "conversation.item.create", "previous_item_id": after,
@@ -314,7 +379,7 @@ async def test_context_first_answers_in_parts_and_silence():
 
             # Someone pressed the button and said nothing.
             conversation.add_speech("item_silent")
-            conversation.set_transcript("item_silent", "")
+            await conversation.transcribed("item_silent", "")
             silent = await answer()
             assert (silent["status"], silent["output"]) == ("completed", [])
             assert len(llm.requests) == 2
@@ -340,6 +405,22 @@ async def test_a_turn_whose_words_are_held_back_asks_for_them():
     await adapter.process_stream_event(AudioStreamEvent("flush_complete", 1.6))
     (completed,) = log.of("conversation.item.input_audio_transcription.completed")
     assert completed["transcript"] == "Bonjour"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("silence, flushes", [(None, 0), (object(), 1)])
+async def test_a_late_decode_does_not_flush_the_next_sentence(fake_processor, silence, flushes):  # noqa: F811
+    session = _RealtimeSession(RecordingWebSocket(), object(), _config())
+    try:
+        await session.append({"audio": "AAAA"})
+        session.processor.current_silence = silence
+        session.adapter.wants_flush = True
+        await session.append({"audio": "AAAA"})
+        assert session.processor.flushes.qsize() == flushes
+        assert not session.adapter.wants_flush
+    finally:
+        for task in session.tasks:
+            task.cancel()
 
 
 @pytest.mark.asyncio

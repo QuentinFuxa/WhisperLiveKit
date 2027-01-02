@@ -811,7 +811,8 @@ class AudioProcessor:
                     # backend again would only repeat that boundary.
                     if audio_since_boundary or self.transcription.get_buffer().text.strip():
                         flush = (
-                            getattr(self.transcription, "flush_utterance", None)
+                            (item.turn_over and getattr(self.transcription, "flush_turn", None))
+                            or getattr(self.transcription, "flush_utterance", None)
                             or self.transcription.start_silence
                         )
                         flushed, flush_processed_upto = (
@@ -1275,13 +1276,14 @@ class AudioProcessor:
             self.transcription = DictationProcessor(self.transcription)
         self.transcription.set_vocabulary(phrases)
 
-    async def request_flush(self, ref: Optional[int] = None) -> bool:
+    async def request_flush(self, ref: Optional[int] = None, *, turn_over: bool = False) -> bool:
         """Commit the pending ASR hypothesis without ending the session.
 
         Queued PCM is processed first. Encoded input may still be pending
         in the decoder when the request is queued. A ``flush_complete``
         stream event carrying ``ref`` follows the snapshot that holds the
-        flushed words. Returns False when there is nothing to flush into.
+        flushed words. ``turn_over`` says that the speaker has finished.
+        Returns False when there is nothing to flush into.
         """
         if self.is_stopping or not self.transcription_queue:
             return False
@@ -1289,7 +1291,7 @@ class AudioProcessor:
             # Raw PCM shorter than one chunk is still waiting in the input buffer.
             await self.audio_input.drain(final=True)
         try:
-            await self.transcription_queue.put(FlushRequest(ref=ref))
+            await self.transcription_queue.put(FlushRequest(ref=ref, turn_over=turn_over))
         except PipelineClosed:
             if getattr(self, "processing_error", None):
                 raise RuntimeError(self.processing_error) from None

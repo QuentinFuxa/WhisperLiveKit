@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import uuid
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -37,6 +38,13 @@ CLIENT_EVENTS = frozenset({"response.create", "response.cancel", "conversation.i
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:24]}"
+
+
+def has_words(transcript: str) -> bool:
+    """Whether someone said something, and not only ``[coughs]`` as Whisper writes it."""
+    said = re.sub(r"[\[(][^\])]*(?:[\])]|$)", "", transcript)
+    said = re.sub(r"^[^\])]*[\])]", "", said)  # the start of the note was not decoded
+    return any(character.isalnum() for character in said)
 
 
 class ClientError(Exception):
@@ -78,18 +86,19 @@ class ChatClient:
     def __init__(self, config: Any) -> None:
         self.model = config.llm_model
         self._options = config.llm_options or {}
-        self._url = config.llm_url
+        url = httpx.URL(config.llm_url)
+        # Some servers need a query, such as ?api-version=...
+        self._url = url.copy_with(path=url.path.rstrip("/") + "/chat/completions")
         self._api_key = (config.llm_api_key or os.environ.get("WLK_LLM_API_KEY") or "").strip()
         self._http: Optional[httpx.AsyncClient] = None
 
     def _connect(self) -> httpx.AsyncClient:
         if self._http is None:
             self._http = httpx.AsyncClient(
-                base_url=self._url,
                 timeout=_TIMEOUT,
                 headers={"Authorization": f"Bearer {self._api_key}".encode()} if self._api_key else {},
                 # HTTP_PROXY would send what is said to a local model through the proxy.
-                trust_env=urlsplit(self._url).hostname not in _LOOPBACK,
+                trust_env=self._url.host not in _LOOPBACK,
             )
         return self._http
 
@@ -105,8 +114,9 @@ class ChatClient:
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
         finished = False
+        half = ""  # of a character that the server cut in two, such as an emoji
         try:
-            async with self._connect().stream("POST", "chat/completions", json=body) as response:
+            async with self._connect().stream("POST", self._url, json=body) as response:
                 if response.status_code != 200:
                     detail = (await response.aread()).decode(errors="replace")[:2000]
                     logger.error("The LLM server answered HTTP %d: %s", response.status_code, detail)
@@ -124,7 +134,10 @@ class ChatClient:
                     for choice in (chunk.get("choices") or [])[:1]:
                         finish_reason = choice.get("finish_reason")
                         finished = finished or finish_reason is not None
-                        yield _text((choice.get("delta") or {}).get("content")), finish_reason
+                        text = half + _text((choice.get("delta") or {}).get("content"))
+                        half = text[-1:] if "\ud800" <= text[-1:] <= "\udbff" else ""
+                        text = text[: len(text) - len(half)]
+                        yield text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace"), finish_reason
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.error("The LLM server cannot be reached: %r", exc)
             raise LLMError("The language model server cannot be reached.") from exc
@@ -262,11 +275,16 @@ class Conversation:
         """Take the place of a spoken message whose transcript is still to come."""
         return self._add(_Message(item_id, "user", None))
 
-    def set_transcript(self, item_id: str, transcript: str) -> None:
+    async def transcribed(self, item_id: str, transcript: str) -> None:
+        said = has_words(transcript)
         for message in self._messages:
             if message.id == item_id:
-                message.text = transcript
+                message.text = transcript if said else ""
         self._transcribed.set()
+        if said:
+            self._interrupted = None
+        else:
+            await self.noise_ended()
 
     async def create_item(self, event: dict) -> None:
         item = event.get("item")
@@ -286,7 +304,7 @@ class Conversation:
         if not isinstance(item_id, str) or item_id in known:
             raise ClientError("id must be a new string.", param="item.id")
         after = event.get("previous_item_id")
-        if after not in (None, "root") and after not in known:
+        if after is not None and not (isinstance(after, str) and after in known | {"root"}):
             raise ClientError("No item has this id.", code="item_not_found", param="previous_item_id")
         text = "".join(part["text"] for part in content)
         previous = self._add(_Message(item_id, role, text), after)
@@ -325,7 +343,7 @@ class Conversation:
         if answer is not None:
             self._messages = [message for message in self._messages if message is not answer]
             await self._send("conversation.item.deleted", item_id=answer.id)
-        self._start(options)
+        self._start(options, again=True)
 
     async def turn_ended(self) -> None:
         self._interrupted = None
@@ -368,14 +386,14 @@ class Conversation:
             )
         self._start(options)
 
-    def _start(self, options: dict) -> None:
+    def _start(self, options: dict, *, again: bool = False) -> None:
         self._response_id = new_id("resp")
         self._cancel_reason = None
         self._answering = False
         self._closing_response = False
         self._answer_again = False
         self._interrupted = None
-        self._task = asyncio.create_task(self._answer(self._response_id, options))
+        self._task = asyncio.create_task(self._answer(self._response_id, options, again))
 
     async def cancel(self, reason: str) -> bool:
         """Stop the current answer and wait until the client has been told."""
@@ -393,7 +411,7 @@ class Conversation:
         await asyncio.wait({task})
         return True
 
-    async def _answer(self, response_id: str, options: dict) -> None:
+    async def _answer(self, response_id: str, options: dict, again: bool) -> None:
         self._answering = True
         instructions = self.instructions if options.get("instructions") is None else options["instructions"]
         max_tokens = parse_max_output_tokens(
@@ -420,7 +438,7 @@ class Conversation:
             await self._send("response.created", response=response)
             prompt = await self._prompt(messages, instructions)
             # Nobody spoke between the two presses of a button: there is nothing to answer.
-            silent = bool(messages) and messages[-1].role == "user" and not messages[-1].text
+            silent = not again and bool(messages) and messages[-1].role == "user" and not messages[-1].text
             async with aclosing(_nothing() if silent else self._llm.stream(prompt, max_tokens)) as chunks:
                 async for text, finish_reason in chunks:
                     if finish_reason in ("length", "content_filter"):

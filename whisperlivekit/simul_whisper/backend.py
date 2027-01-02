@@ -58,6 +58,7 @@ class SimulStreamingOnlineProcessor:
         self._last_word_end = 0.0
         self._recent_words = []
         self._audio_since_boundary = False
+        self._paused = False
 
         if asr.tokenizer:
             self.model.tokenizer = asr.tokenizer
@@ -78,6 +79,7 @@ class SimulStreamingOnlineProcessor:
     def start_silence(self):
         tokens, processed_upto = self.process_iter(is_last=True)
         self._audio_since_boundary = False
+        self._paused = True
         return tokens, processed_upto
 
     def finish(self) -> Tuple[List[ASRToken], float]:
@@ -86,12 +88,18 @@ class SimulStreamingOnlineProcessor:
 
     def flush_utterance(self) -> Tuple[List[ASRToken], float]:
         """Final decode on a client flush; the session continues afterwards."""
+        # In the middle of a sentence, words that wait for the language keep waiting:
+        # committing a guess would also cut the sentence in two.
+        return self.flush_turn() if self._paused else self._decode_at_cut()
+
+    def flush_turn(self) -> Tuple[List[ASRToken], float]:
+        """Final decode when the speaker has finished, even if no pause was heard."""
         tokens, processed_upto = self._decode_at_cut()
         held = self.buffer
         if tokens or not held:
             return tokens, processed_upto
-        # These words wait for more speech to tell the language, and the client
-        # does not. As in end_silence(), the guess is for them only.
+        # These words wait for more speech to tell the language, and none is coming.
+        # As in end_silence(), the guess is for them only.
         tokens, processed_upto = self._decode_at_cut(force_language=True)
         self.model.forget_language()
         if tokens:
@@ -135,6 +143,7 @@ class SimulStreamingOnlineProcessor:
         detected on what there is, and the words are returned to be committed.
         """
         pending_words: List[ASRToken] = []
+        self._paused = False
         self.end += silence_duration
         long_silence = silence_duration >= MIN_DURATION_REAL_SILENCE
         if not long_silence:
@@ -163,6 +172,7 @@ class SimulStreamingOnlineProcessor:
         """Append an audio chunk to be processed by SimulStreaming."""
         self.end = audio_stream_end_time
         self._audio_since_boundary = True
+        self._paused = False
         self.model.insert_audio(torch.from_numpy(audio).float())
 
     def new_speaker(

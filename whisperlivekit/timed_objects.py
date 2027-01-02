@@ -339,6 +339,7 @@ class FlushRequest:
     """
 
     ref: Optional[int] = None
+    turn_over: bool = False  # the speaker has finished
 
 
 @dataclass(frozen=True)

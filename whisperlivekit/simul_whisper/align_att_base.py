@@ -181,6 +181,9 @@ class AlignAttBase(ABC):
         self.state.last_attend_frame = -self.cfg.rewind_threshold
         self.state.cumulative_time_offset = 0.0
         self.init_context()
+        self.state.pending_incomplete_tokens = []
+        self.state.pending_incomplete_token_timestamps = []
+        self.state.pending_retries = 0
 
     def refresh_segment(self, complete=False):
         logger.debug("Refreshing segment:")
@@ -192,9 +195,6 @@ class AlignAttBase(ABC):
             logger.debug("removing all segments.")
             self.state.segments = []
         self.state.log_segments += 1
-        self.state.pending_incomplete_tokens = []
-        self.state.pending_incomplete_token_timestamps = []
-        self.state.pending_retries = 0
         if complete and hasattr(self.state, "release_gpu_memory"):
             self.state.release_gpu_memory()
 

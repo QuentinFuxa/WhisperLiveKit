@@ -43,6 +43,7 @@ from whisperlivekit.realtime_responses import ClientError as _ClientError
 from whisperlivekit.realtime_responses import (
     Conversation,
     check_text_only,
+    has_words,
     origin_allowed,
     parse_instructions,
     parse_max_output_tokens,
@@ -223,7 +224,7 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
 
     async def _evaluate_pause(self, pause) -> None:
         await super()._evaluate_pause(pause)
-        if pause.endpointed and self._conversation is not None:
+        if pause.endpointed and self._conversation is not None and not self._committing:
             if self._current is None or not self._current.transcript:
                 await self._conversation.noise_ended()
         # A backend may hold the words of a short turn, e.g. until it knows the
@@ -349,7 +350,7 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
                 item=self._item_payload(item, item.transcript),
             )
         if self._conversation is not None:
-            self._conversation.set_transcript(item.id, item.transcript)
+            await self._conversation.transcribed(item.id, item.transcript)
 
     async def _end_turn(self, message: dict) -> None:
         item, self._current = self._current, None
@@ -366,7 +367,7 @@ class RealtimeTranscriptAdapter(DeepgramAdapter):
         )
         await self._announce_commit(item)
         await self._complete(item)
-        if self._conversation is not None:
+        if self._conversation is not None and has_words(item.transcript):
             await self._conversation.turn_ended()
 
     async def commit(self, audio_time: float, *, discard: bool = False) -> int:
@@ -732,8 +733,8 @@ class _RealtimeSession:
             logger.exception("Realtime ordered event consumer failed")
             await self.failures.put("Transcription event stream failed.")
 
-    async def _flush(self, ref: int) -> None:
-        if await self.processor.request_flush(ref=ref):
+    async def _flush(self, ref: int, *, turn_over: bool = False) -> None:
+        if await self.processor.request_flush(ref=ref, turn_over=turn_over):
             async def expire_later() -> None:
                 await asyncio.sleep(
                     _FINALIZE_TIMEOUT_S if self.conversation is None else _CONVERSATION_FLUSH_TIMEOUT_S
@@ -761,7 +762,9 @@ class _RealtimeSession:
             await self.processor.process_audio(pcm)
             if self.adapter.wants_flush:
                 self.adapter.wants_flush = False
-                await self.processor.request_flush()
+                # The request comes from a late decode: someone may be speaking again.
+                if self.processor.current_silence:
+                    await self.processor.request_flush()
 
     async def commit(self) -> None:
         if self.adapter is None or self.appended_seconds <= self.adapter.buffer_start:
@@ -769,7 +772,11 @@ class _RealtimeSession:
                 "Error committing input audio buffer: the buffer is empty.",
                 code="input_audio_buffer_commit_empty",
             )
-        await self._flush(await self.adapter.commit(self.appended_seconds))
+        # Push-to-talk, or the end of a recording. Without a conversation, a client may
+        # also commit at regular intervals, in the middle of a sentence.
+        await self._flush(
+            await self.adapter.commit(self.appended_seconds), turn_over=self.conversation is not None
+        )
 
     async def clear(self) -> None:
         if self.adapter is not None and (

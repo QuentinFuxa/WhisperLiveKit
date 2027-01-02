@@ -392,9 +392,9 @@ The session transcribes as described above. In addition:
 - When turn detection ends a turn, the model answers it. When someone speaks
   again, the answer stops, `response.done` has the status `cancelled`, and the
   request to the language model is closed so that it stops computing. What was
-  already written stays in the conversation. If it was only a noise without words,
-  such as a cough, `conversation.item.deleted` removes the unfinished answer and a
-  new response starts. `create_response: false` and
+  already written stays in the conversation. If it was only a noise, transcribed as
+  nothing or as a note such as `[coughs]`, `conversation.item.deleted` removes the
+  unfinished answer and a new response starts. `create_response: false` and
   `interrupt_response: false` in `turn_detection` disable each behavior
 - With `"turn_detection": null`, send `input_audio_buffer.commit` then
   `response.create`. The answer waits for the transcript of the committed audio,
@@ -421,10 +421,11 @@ refused or unsupported. The server chooses the language model; `usage` is `null`
 The last 200 messages are sent to it, without counting tokens, and
 `max_output_tokens` as `max_tokens`. Beta and vLLM clients only get transcription.
 
-Without `--api-token`, a web page can start a conversation only if this server
-served it, or if its origin is in `--cors-origins`. Anyone who can reach the
-server can otherwise use the language model, so set `--api-token` before exposing
-it.
+Without `--api-token`, a web page can start a conversation only if it has the same
+host as this server, or if its origin is in `--cors-origins`. This is no access
+control: anyone who can reach the server can use the language model, and in a
+container a hostile site can pass for the server's own page. Set `--api-token`
+before exposing the server.
 
 ---
 

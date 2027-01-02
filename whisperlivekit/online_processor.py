@@ -68,6 +68,10 @@ class OnlineProcessor(Protocol):
     #     The client asks for what was said so far, without a pause.
     #     ``start_silence`` is called when it is missing.
     #
+    # flush_turn() -> Committed
+    #     The same, when the client says that the speaker has finished: nothing is worth
+    #     waiting for. ``flush_utterance`` is called when it is missing.
+    #
     # waiting, release() -> Committed
     #     Words held back after a pause has started, and how to commit them if it lasts.
     #     See ``dictation.DictationProcessor``, which wraps a backend.

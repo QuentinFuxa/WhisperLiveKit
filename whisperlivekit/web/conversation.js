@@ -5,7 +5,6 @@
 const conversationDiv = document.getElementById("conversation");
 const messagesDiv = document.getElementById("messages");
 const introText = document.querySelector(".conversation-intro");
-const newConversationButton = document.getElementById("newConversation");
 const conversationScroller = document.querySelector(".transcript-container");
 
 const CHUNK_BYTES = 2400; // 50 ms of 24 kHz PCM
@@ -70,6 +69,7 @@ class RealtimeSocket {
     this.pausedItem = null; // the last turn that the server ended by itself
     this.stopping = false; // the user stopped: finish the last turn, then close
     this.lastTurnPending = false; // its transcript is still to come
+    this.interrupted = false; // the server answers again if it was only a noise
     this.responding = null; // the placeholder or message of the current answer
     this.socket = new WebSocket(realtimeUrl());
     this.socket.onmessage = (event) => this.receive(JSON.parse(event.data));
@@ -177,12 +177,13 @@ class RealtimeSocket {
         if (this.lastTurnPending && event.item_id !== this.pausedItem) {
           this.lastTurnPending = false;
           // The server answers by itself when it hears a pause, not when the recording stops.
-          if (event.transcript) this.emit({ type: "response.create" });
-          else this.finishIfDone();
+          if (event.transcript) this.emit({ type: "response.create", event_id: "stop" });
+          else if (!this.interrupted) this.finishIfDone();
         }
         break;
 
       case "response.created":
+        this.interrupted = false;
         this.responding = messageFor(event.response.id, "assistant");
         showMessage(this.responding, "", "Thinking…");
         break;
@@ -193,6 +194,7 @@ class RealtimeSocket {
 
       case "response.done": {
         const { status, status_details: details } = event.response;
+        this.interrupted = details?.reason === "turn_detected";
         if (this.responding) {
           this.responding.itemId = event.response.output[0]?.id;
           this.endResponse({
@@ -214,7 +216,8 @@ class RealtimeSocket {
 
       case "error":
         if (event.error.event_id === "stop") {
-          this.lastTurnPending = false; // nothing was said since the last turn
+          // Nothing was said since the last turn, or it is being answered already.
+          this.lastTurnPending = false;
           this.finishIfDone();
           break;
         }
